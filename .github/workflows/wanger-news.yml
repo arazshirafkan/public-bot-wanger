@@ -14,9 +14,9 @@ name: Wanger News
 
 on:
   push:
-    paths: ["wanger-news/**", ".github/workflows/news.yml"]
+    paths: ["wanger-news/**", ".github/workflows/wanger-news.yml"]
   pull_request:
-    paths: ["wanger-news/**", ".github/workflows/news.yml"]
+    paths: ["wanger-news/**", ".github/workflows/wanger-news.yml"]
   schedule:
     - cron: "17 * * * *"
   workflow_dispatch:
