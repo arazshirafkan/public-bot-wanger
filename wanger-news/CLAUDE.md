@@ -1,8 +1,9 @@
 # Wanger News — working notes for Claude (read before every session)
 
-> **This folder is a Python project, not a tgcloud bot.** The repository root's `AGENTS.md` and the
-> other folders (`wanger-music/`, `aegis/`, …) are OTHER bots on Telegram Serverless: their rules
-> (no npm at runtime, `tgcloud push`, …) do not apply here, and you must never touch those folders.
+> **This folder is one bot in `public-bot-wanger`, the repository of Wanger's news-style Python
+> bots.** Read the repository root's `AGENTS.md` for the rules shared by all bots here. The other
+> folders are OTHER bots, each with its own workflow, secrets, database and channels: never touch
+> them. (The Telegram Serverless bots live in the separate `Wanger-bot` repository.)
 
 Read `PLAN.md` (phases, status, TODOs) and `ARCHITECTURE.md` (design + ADRs) first.
 

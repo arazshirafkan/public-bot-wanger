@@ -167,7 +167,7 @@ no separate `translations` table: the Persian summary is the translation (ADR-02
 
 ## 6. Deployment
 
-- **Option A (now):** `.github/workflows/news.yml`. `test` job on pushes (lint, mypy, offline
+- **Option A (now):** `.github/workflows/wanger-news.yml`. `test` job on pushes (lint, mypy, offline
   tests + PostgreSQL service, live dry run, migrate + run-once smoke). `run` job every 15 min and
   on demand (`run-once`, `run-once --dry-run`, `migrate`, `doctor`, `check-sources`). Secrets:
   `WANGER_NEWS_BOT_TOKEN`, `WANGER_NEWS_DATABASE_URL`; variables: channels and admin ids.
@@ -215,7 +215,8 @@ no separate `translations` table: the Persian summary is the translation (ADR-02
 Telegram Serverless (JS, SQLite, no cron). The spec asks for PostgreSQL + pgvector, Alembic,
 Pydantic, Gemini and a scheduled pipeline, which that platform cannot provide. So `wanger-news/`
 is a self-contained Python 3.11+ package; nothing outside it was changed except the new workflow
-file `.github/workflows/news.yml`.
+file `.github/workflows/news.yml`. (Since ADR-061 the folder lives in the `public-bot-wanger`
+repository and the workflow is `.github/workflows/wanger-news.yml`.)
 
 **ADR-002 — async SQLAlchemy 2 + psycopg 3, not asyncpg.** Neon/Supabase URLs
 (`postgresql://…?sslmode=require&channel_binding=require`) work unchanged with psycopg (libpq),
@@ -633,7 +634,8 @@ states the quota only when it is exceeded), so a higher real quota is set with `
 **ADR-053 — runs are started by an external timer.** GitHub's `schedule` started runs hours
 late for this repository (ADR-042's problem in production). Option A therefore uses a free
 external timer (cron-job.org) that calls the GitHub REST API every 10 minutes:
-`POST /repos/imkiimiw/Kimia/actions/workflows/news.yml/dispatches` with
+`POST /repos/imkiimiw/Kimia/actions/workflows/news.yml/dispatches` (since ADR-061:
+`POST /repos/arazshirafkan/public-bot-wanger/actions/workflows/wanger-news.yml/dispatches`) with
 `{"ref": <default branch>, "inputs": {"command": "run-once", "trigger": "cron"}}`, authorised by
 a fine-grained token limited to this repository and to "Actions: read and write". `trigger=cron`
 gives the timer's runs the scheduled-run behaviour (a setup problem warns instead of failing).
@@ -717,3 +719,18 @@ inserted as a text node, never parsed as HTML (article text is untrusted); stric
 (`default-src 'none'`, own script/style/connect only, `frame-ancestors 'none'`), nosniff,
 no-referrer. It runs with the API (option B), behind TLS.
 
+**ADR-061 — Wanger News moves to `public-bot-wanger`, the repository of news-style bots.**
+(2026-12-13.) The owner plans more bots of this kind (Python, GitHub Actions, AI summaries,
+Telegram publishing) and wants them apart from the Telegram Serverless bots in `Wanger-bot`.
+`public-bot-wanger` holds one folder per bot. It stays public: standard GitHub-hosted runners
+are free without a monthly quota only in public repositories, and this bot runs every few
+minutes. Several bots in one repository also keep it active, so GitHub's 60-day inactivity rule
+is less likely to switch the schedules off. The move brought the 24 commits that touched
+`wanger-news/` or the workflow, extracted with `git filter-repo`; the extracted files are
+byte-identical to Wanger-bot's, and afterwards only the documents that named the old repository
+were updated. The workflow is renamed `.github/workflows/wanger-news.yml` (one workflow per bot
+folder; only its `paths` filters changed). Secrets and variables keep their `WANGER_NEWS_` names
+but must be re-created in the new repository; the external timer's URL, token and `ref` (now
+`main`) change with it (README, step 7). Cut-over rule: only one repository may hold
+`WANGER_NEWS_DATABASE_URL` at a time — the `run` job does nothing without it — so the two copies
+can never run against the database together.

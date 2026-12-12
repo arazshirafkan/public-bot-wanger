@@ -134,7 +134,7 @@
    **Personal access tokens** ← **Fine-grained tokens** ← **Generate new token**.
 2. **Token name**: `wanger-news-timer` · **Expiration**: مثلاً ۹۰ روز یا یک سال (تاریخش را یادداشت کنید؛ بعد از
    انقضا ربات خودکار اجرا نمی‌شود و باید توکن تازه بسازید و در cron-job.org عوض کنید).
-3. **Repository access** ← **Only select repositories** ← فقط `imkiimiw/Kimia`.
+3. **Repository access** ← **Only select repositories** ← فقط `arazshirafkan/public-bot-wanger`.
 4. **Permissions** ← **Repository permissions** ← **Actions** ← **Read and write**. (Metadata خودش Read-only
    می‌شود.) هیچ اجازهٔ دیگری لازم نیست.
 5. **Generate token** ← توکن (`github_pat_…`) را کپی کنید. فقط یک بار نشان داده می‌شود؛ جایی منتشرش نکنید.
@@ -142,7 +142,7 @@
 *ب) job در cron-job.org*:
 1. در [cron-job.org](https://cron-job.org) ثبت‌نام کنید ← **Create cronjob**.
 2. **Title**: `Wanger News` · **URL**:
-   `https://api.github.com/repos/imkiimiw/Kimia/actions/workflows/news.yml/dispatches`
+   `https://api.github.com/repos/arazshirafkan/public-bot-wanger/actions/workflows/wanger-news.yml/dispatches`
 3. **Execution schedule**: **Every 10 minutes**.
 4. زبانهٔ **Advanced**: **Request method** = `POST`. در **Headers** این چهار سطر (Key / Value):
 
@@ -155,7 +155,7 @@
 
    **Request body**:
    ```json
-   {"ref":"claude/todo-bot-mandatory-channels-h9wcew","inputs":{"command":"run-once","trigger":"cron"}}
+   {"ref":"main","inputs":{"command":"run-once","trigger":"cron"}}
    ```
 5. **Create** ← دکمهٔ **Test run**: پاسخ درست `204 No Content` است و در زبانهٔ Actions یک اجرای تازهٔ
    «Wanger News» دیده می‌شود. `401` = توکن اشتباه یا منقضی؛ `403`/`404` = اجازهٔ Actions یا مخزن درست انتخاب

@@ -3,7 +3,7 @@
 Command: `python -m wanger_news check-sources --all --markdown` (real network, the project's own
 fetcher: SSRF guard, robots.txt, size cap, feedparser). Run from the development container;
 GitHub runners may see different results (geo-blocking, bot protection). The `test` job of
-`.github/workflows/news.yml` repeats a live dry run on every push.
+`.github/workflows/wanger-news.yml` repeats a live dry run on every push.
 
 Result: **26/29 RSS feeds OK**. All **16 active** sources work; 7 Persian candidates work too.
 
