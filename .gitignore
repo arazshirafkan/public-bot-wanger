@@ -1,0 +1,6 @@
+# Shared safety rules for every bot folder; each bot also keeps its own .gitignore.
+.env
+.venv/
+__pycache__/
+*.py[cod]
+*.log
