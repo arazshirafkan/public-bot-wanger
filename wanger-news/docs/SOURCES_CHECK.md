@@ -52,3 +52,9 @@ Notes
   runner inside Iran (option B) — the owner's decision.
 - "with image" counts entries whose feed itself carries an image (media:content / thumbnail /
   enclosure); only those images are ever posted, credited to the source.
+
+## Follow-up check — 2026-12-13
+
+GitHub Actions manual run #49079832799 returned **15/16 active feeds OK**. The only failure was `un-news`, HTTP 404. The same result occurred in the preceding manual run (#49073387745).
+
+The configured UN News URL is still reported as working by an external feed monitor checked on 2026-12-13. This does not prove that the GitHub runner can access it. Therefore the source is temporarily disabled in `config/sources.yaml`, and its URL is retained unchanged pending runner-side diagnosis. Do not substitute a different URL based only on the runner's 404 response.

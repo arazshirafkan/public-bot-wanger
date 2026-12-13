@@ -201,6 +201,8 @@ sources:
     category: world
     source_type: official_organization
     reliability_score: 85
+    active: false
+    inactive_reason: Temporarily disabled after two GitHub Actions check-sources runs returned HTTP 404 (2026-12-13); the same URL is still reported working by an external feed monitor, so do not replace the URL until runner-side access is diagnosed.
     rss_url: https://news.un.org/feed/subscribe/en/news/all/rss.xml
     priority: 55
     owner_group: united-nations
