@@ -298,7 +298,14 @@ class RetentionConfig(StrictModel):
 
 
 class WorkerConfig(StrictModel):
-    interval_seconds: int = Field(default=600, ge=30)
+    """The loop (``worker``) and the always-on server (``serve``, Phase 7)."""
+
+    interval_seconds: int = Field(default=600, ge=30)  # between two full pipeline runs
+    # Phase 7, serve: Telegram is read continuously (instant answers), the pipeline on a timer
+    long_poll_seconds: int = Field(default=15, ge=1, le=50)  # < telegram.request_timeout_seconds
+    heartbeat_seconds: int = Field(default=60, ge=10)
+    fallback_after_minutes: float = Field(default=15, gt=0)  # older heartbeat = server down
+    refresh_minutes: float = Field(default=5, gt=0)  # the listener re-reads panel settings
 
 
 class AIConfig(StrictModel):
@@ -634,6 +641,14 @@ class PipelineConfig(StrictModel):
     editions: EditionsConfig = EditionsConfig()
     mother_bot: MotherBotConfig = MotherBotConfig()
     public_api: PublicApiConfig = PublicApiConfig()
+
+    @model_validator(mode="after")
+    def _long_poll_fits(self) -> PipelineConfig:
+        if self.worker.long_poll_seconds >= self.telegram.request_timeout_seconds:
+            raise ValueError(
+                "worker.long_poll_seconds must be shorter than telegram.request_timeout_seconds"
+            )
+        return self
 
 
 # --------------------------------------------------------------------------------------------

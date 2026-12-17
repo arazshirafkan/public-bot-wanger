@@ -102,6 +102,10 @@ python -m wanger_news migrate | db-check | doctor | validate-config   # doctor c
   by `domain/editions.check_english`, else not posted. The mother bot gets signed reports
   (`adapters/mother.py`), never secrets or article text, and can never fail a run. `/api/v1` has
   its own read-only token; the dashboard inserts every value as text (never as HTML).
+- Phase 7: `serve` (`serve.py`) is the always-on server: the listener alone reads Telegram (the
+  `inbox` lock), timed runs use `skip_inbox`, the heartbeat makes scheduled Actions runs stand by
+  (`skipped_server`) and take over when it goes stale. Never let two processes call getUpdates.
+  The server kit for all bots is `deploy/` at the repository root (pull-based updates).
 - New migration per schema change (`alembic revision --autogenerate`, then freeze types: no app
   imports in migrations); upgrade AND downgrade must pass on SQLite and PostgreSQL.
 - Python 3.11+, full type hints, mypy strict, ruff. Tests never touch the network.

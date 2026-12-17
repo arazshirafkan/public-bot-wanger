@@ -28,6 +28,17 @@ the separate `Wanger-bot` repository.)
   public repositories, and these bots run every few minutes.
 - Tests never touch the network and never call a real AI API.
 
+## Always-on server (Phase 7)
+
+All bots run on one small free VM: `deploy/` (Persian guide in `deploy/README.md`). Each bot is a
+`<folder>-migrate` + `<folder>` service in `deploy/docker-compose.yml` (command `serve`), with a
+secrets file `/opt/wanger/env/<folder>.env` on the server (template: `deploy/env/<folder>.env.example`)
+and its folder name in `deploy/bots`. The server pulls `main` every 5 minutes. GitHub Actions runs
+stand by while the bot's heartbeat is fresh. `.github/workflows/deploy.yml` checks the kit.
+
+**Shared core:** the owner approved a shared core for the news-style bots (2026-12-17); it is built in
+Wanger News' Phase 8. Until then the "no shared package" rule above still holds.
+
 ## Adding a news-style bot
 
 1. Create `wanger-<topic>/` as a self-contained Python package, with `wanger-news/` as the

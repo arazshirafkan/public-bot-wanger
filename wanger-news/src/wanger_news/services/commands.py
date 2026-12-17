@@ -22,6 +22,7 @@ from wanger_news.services.ai_stage import DAILY_QUOTA_KEY, MODES_KEY, daily_quot
 from wanger_news.services.brief import BriefService
 from wanger_news.services.context import RunContext
 from wanger_news.services.review import ReviewService
+from wanger_news.services.server import read_heartbeat, status_line
 from wanger_news.services.trends import TrendService
 
 PAUSED_KEY = "publishing.paused"
@@ -161,7 +162,7 @@ class CommandService:
         return "\n".join(
             [
                 bold(f"Wanger News — فاز {to_persian_digits(str(PHASE))}"),
-                "پاسخ دستورها در اجرای بعدی (هر چند دقیقه) می‌رسد.",
+                "پاسخ دستورها با سرور همیشه‌روشن در چند ثانیه می‌رسد؛ بدون آن در اجرای بعدی.",
                 "",
                 "/panel — پنل مدیریت با دکمه (فقط مالک): کانال‌ها، منابع، حالت انتشار و …",
                 "/channel — کانال‌های تست/اصلی/منبع (فقط مالک)",
@@ -213,6 +214,9 @@ class CommandService:
             f"{to_persian_digits(str(int(usage['calls'])))} از سهمیهٔ روزانه "
             f"{to_persian_digits(str(quota))}",
         ]
+        lines.append(
+            esc(status_line(await read_heartbeat(repos), ctx.now(), self._cfg.pipeline.worker))
+        )
         if previous is not None:
             when = format_tehran(previous.started_at, self._cfg.pipeline.timezone)
             lines.append(f"اجرای قبلی: {esc(when)} — {esc(previous.status)}")

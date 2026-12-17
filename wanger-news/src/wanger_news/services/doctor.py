@@ -157,7 +157,35 @@ async def run_doctor(
             problems += await _chat_check(
                 bot, int(me["id"]), f"edition {edition.id}", edition.chat_ref, True, out
             )
-    return problems + await mother_check(settings, config, out)
+    return (
+        problems
+        + await mother_check(settings, config, out)
+        + await server_check(settings, config, out)
+    )
+
+
+async def server_check(settings: Settings, config: AppConfig, out: Callable[[str], None]) -> int:
+    """Phase 7: is an always-on server running (its heartbeat), or do scheduled runs do it?"""
+    if settings.database_url is None:
+        return 0
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+    from wanger_news.db.engine import create_engine
+    from wanger_news.db.repositories import Repositories
+    from wanger_news.ports import SystemClock
+    from wanger_news.services.server import read_heartbeat, status_line
+
+    engine = create_engine(settings.database_url.get_secret_value())
+    try:
+        async with AsyncSession(engine) as session:
+            beat = await read_heartbeat(Repositories(session))
+    except Exception as exc:  # the database check above already reports how it fails
+        out(f"• server: unknown ({type(exc).__name__})")
+        return 0
+    finally:
+        await engine.dispose()
+    out("• " + status_line(beat, SystemClock().now(), config.pipeline.worker))
+    return 0
 
 
 async def mother_check(settings: Settings, config: AppConfig, out: Callable[[str], None]) -> int:

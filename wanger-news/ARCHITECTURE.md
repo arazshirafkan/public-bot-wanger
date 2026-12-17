@@ -734,3 +734,43 @@ but must be re-created in the new repository; the external timer's URL, token an
 `main`) change with it (README, step 7). Cut-over rule: only one repository may hold
 `WANGER_NEWS_DATABASE_URL` at a time — the `run` job does nothing without it — so the two copies
 can never run against the database together.
+
+### Phase 7 — always-on (2026-12-17, repository `public-bot-wanger`)
+
+**ADR-061 — the server reads Telegram all the time; Actions stand by.** `python -m wanger_news serve`
+(`serve.py`) runs three loops in one process: a **listener** (`Pipeline.listen_once`: one long
+poll of `getUpdates`, `worker.long_poll_seconds`, then every update is handled at once — panel,
+commands, review buttons, source-channel posts — under the `inbox` lock, so one process only ever
+reads Telegram), a **scheduler** (a full run every `worker.interval_seconds` with
+`skip_inbox`), and a **heartbeat** (`settings["server.heartbeat"]` every `heartbeat_seconds`).
+`run-once` reads the heartbeat: while it is fresh (`fallback_after_minutes`), a scheduled
+(`cron`) run returns `skipped_server` at once and a manual run works without reading Telegram;
+when it is stale, scheduled runs do everything as before and tell the owner once per outage. A
+stop (SIGTERM) marks the heartbeat `stopped`, so the fallback starts at once and no outage is
+reported. Long polling instead of a webhook: no public port, no TLS certificate, no domain —
+the right shape for a free VM. File SQLite uses `BEGIN IMMEDIATE` (concurrent loops would
+otherwise fail with "database is locked"); production stays on PostgreSQL (Neon).
+
+**ADR-062 — one free VM for every bot, deployed by pulling.** Owner's choice «ج»: a free
+always-on VM (Oracle Cloud Always Free, ARM; or Google Cloud e2-micro). `deploy/` at the
+repository root: `bootstrap.sh` (Docker, swap on small machines, rotated logs, the checkout in
+`/opt/wanger`, one root-only secrets file per bot in `/opt/wanger/env`, systemd units),
+`docker-compose.yml` (per bot: a one-shot `migrate` service, then `serve` with a healthcheck on
+`health`), `update.sh` + `wanger-update.timer` (every 5 minutes: a new commit on `main` is
+checked out and rebuilt; a failed build leaves the running bots untouched). Pull-based: no SSH
+key or server address is stored in GitHub. The database stays Neon, shared with the Actions
+fallback (the heartbeat lives there). CI (`.github/workflows/deploy.yml`) shellchecks the scripts,
+validates the compose file and builds and starts the image on an arm64 runner.
+
+**ADR-063 — the owner's direction for the next phases (2026-12-17).** Work continues in
+`arazshirafkan/public-bot-wanger` (no longer `Kimia`). Decided: free VM (ADR-062); **free AI
+plan only**; summaries in 13 languages (Persian, English, Russian, Arabic, Chinese, Uzbek,
+Spanish, Ukrainian, French, Indonesian, German, Portuguese, Turkish), each in its own channel,
+with the **Persian** summary as the verified base the owner reviews; source-channel posts are
+**not** translated; a **shared core** for several news bots (approved; planned bots: rap, football,
+gaming news). Consequences recorded in PLAN.md: Phase 8 extracts the core (Wanger News becomes
+its first bot, behaviour unchanged); Phase 9 adds the languages inside the free quota — one
+batched AI request per story for all 12 other languages, a separate model's free quota where
+possible, a guard per language, Persian always first and other languages only when the quota
+allows (never posted unchecked).
+

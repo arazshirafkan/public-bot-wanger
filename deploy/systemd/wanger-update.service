@@ -1,0 +1,9 @@
+[Unit]
+Description=Wanger bots: deploy a new commit of main
+Requires=docker.service
+After=docker.service network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/bin/bash /opt/wanger/public-bot-wanger/deploy/update.sh
+TimeoutStartSec=1800

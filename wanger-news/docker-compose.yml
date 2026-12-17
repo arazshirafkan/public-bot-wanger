@@ -28,9 +28,9 @@ services:
         condition: service_healthy
     restart: "no"
 
-  worker:
+  worker:  # the always-on server (Phase 7); the server of all bots: ../deploy/
     build: .
-    command: ["worker", "--trigger", "worker"]
+    command: ["serve"]
     env_file: .env
     environment:
       WANGER_NEWS_DATABASE_URL: postgresql://wanger:${POSTGRES_PASSWORD}@postgres:5432/wanger_news

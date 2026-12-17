@@ -44,6 +44,10 @@ def create_engine(raw_url: str) -> AsyncEngine:
         if url in (MEMORY_URL, "sqlite+aiosqlite:///:memory:"):
             kwargs = {"poolclass": StaticPool, "connect_args": {"check_same_thread": False}}
     engine = create_async_engine(url, **kwargs)
+    # A file database used by several connections at once (the Phase 7 server's loops) takes the
+    # write lock at BEGIN: a read transaction upgrading to a write would fail with "database is
+    # locked" at once instead of waiting (busy_timeout). One shared in-memory connection does not.
+    begin = "BEGIN" if url in (MEMORY_URL, "sqlite+aiosqlite:///:memory:") else "BEGIN IMMEDIATE"
     if url.startswith("sqlite"):
         # pysqlite's own transaction handling breaks SAVEPOINT (used by the dry run): turn it
         # off and emit BEGIN ourselves (the recipe from the SQLAlchemy SQLite dialect docs).
@@ -56,7 +60,7 @@ def create_engine(raw_url: str) -> AsyncEngine:
 
         @event.listens_for(engine.sync_engine, "begin")
         def _sqlite_begin(conn: Any) -> None:
-            conn.exec_driver_sql("BEGIN")
+            conn.exec_driver_sql(begin)
 
     return engine
 

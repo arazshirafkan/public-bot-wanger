@@ -1,0 +1,35 @@
+# Wanger's always-on server: every bot of this repository on one small free VM (Phase 7).
+# Started by systemd (wanger-bots.service), updated by wanger-update.timer (update.sh).
+# Secrets live in ${WANGER_ENV_DIR:-/opt/wanger/env}/<bot>.env on the server, never in git.
+# Adding a bot: its folder name in `bots`, a <bot>-migrate and a <bot> service below.
+name: wanger
+
+x-bot: &bot
+  restart: unless-stopped
+  init: true                 # signals reach Python: a stop clears the heartbeat at once
+  stop_grace_period: 30s
+
+services:
+  # ------------------------------------------------------------------ Wanger News
+  wanger-news-migrate:
+    image: wanger-news:local
+    build: ../wanger-news
+    command: ["migrate"]
+    env_file: ["${WANGER_ENV_DIR:-/opt/wanger/env}/wanger-news.env"]
+    restart: "no"
+
+  wanger-news:
+    <<: *bot
+    image: wanger-news:local
+    build: ../wanger-news
+    command: ["serve"]
+    env_file: ["${WANGER_ENV_DIR:-/opt/wanger/env}/wanger-news.env"]
+    depends_on:
+      wanger-news-migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "python", "-m", "wanger_news", "health"]
+      interval: 2m
+      timeout: 30s
+      start_period: 3m
+      retries: 3

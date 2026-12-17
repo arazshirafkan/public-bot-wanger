@@ -2,6 +2,8 @@
 
 run-once        one full pipeline pass (GitHub Actions cron entrypoint)
 worker          run-once in a loop (option B: Docker)
+serve           always-on server: Telegram read all the time + timed runs (Phase 7)
+health          is the server's heartbeat fresh? (Docker healthcheck)
 check-sources   live-test feeds (fetch + robots.txt + parse), no database needed
 validate-config load and validate config/*.yaml
 doctor          check token, channels, webhook and database revision
@@ -13,8 +15,10 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import contextlib
 import json
 import logging
+import signal
 import sys
 import time
 from collections.abc import Coroutine, Sequence
@@ -95,6 +99,68 @@ async def _worker(settings: Settings, args: argparse.Namespace) -> int:
         except Exception:
             log.exception("worker_run_crashed")
         await asyncio.sleep(max(5.0, interval - (time.monotonic() - started)))
+
+
+# ---------------------------------------------------------------- serve (Phase 7)
+
+
+async def _serve(settings: Settings, _args: argparse.Namespace) -> int:
+    """The always-on server: instant answers in Telegram + a pipeline run on a timer."""
+    from wanger_news.serve import Server, factory_for
+
+    if settings.database_url is None:
+        _out("✖ WANGER_NEWS_DATABASE_URL is not set")
+        return EXIT_SETUP
+    config = _load(settings)
+    while (problem := await _revision_problem(settings)) is not None:
+        _out(f"✖ {problem} — retrying in a minute")  # e.g. a deploy whose migrate is running
+        await asyncio.sleep(60)
+    server = Server(
+        config,
+        factory_for(settings, config, _out),
+        settings.database_url.get_secret_value(),
+        out=_out,
+    )
+    loop = asyncio.get_running_loop()
+    main_task = asyncio.current_task()
+    assert main_task is not None
+    for sig in (signal.SIGTERM, signal.SIGINT):
+        with contextlib.suppress(NotImplementedError):  # not on Windows
+            loop.add_signal_handler(sig, main_task.cancel)
+    _out(f"✔ Wanger News {__version__} server started (Telegram read continuously)")
+    try:
+        await server.run()
+    except asyncio.CancelledError:
+        _out(f"■ server stopped after {server.runs} runs, {server.handled} updates handled")
+        return EXIT_OK
+    return EXIT_OK
+
+
+async def _health(settings: Settings, _args: argparse.Namespace) -> int:
+    """Docker healthcheck and a quick look: is this server's heartbeat fresh?"""
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+    from wanger_news.db.engine import create_engine
+    from wanger_news.db.repositories import Repositories
+    from wanger_news.domain.server import age
+    from wanger_news.ports import SystemClock
+    from wanger_news.services.server import read_heartbeat, status_line
+
+    if settings.database_url is None:
+        _out("✖ WANGER_NEWS_DATABASE_URL is not set")
+        return EXIT_SETUP
+    config = _load(settings)
+    engine = create_engine(settings.database_url.get_secret_value())
+    try:
+        async with AsyncSession(engine) as session:
+            beat = await read_heartbeat(Repositories(session))
+    finally:
+        await engine.dispose()
+    now = SystemClock().now()
+    _out(status_line(beat, now, config.pipeline.worker))
+    seen = age(beat, now)
+    fresh = seen is not None and seen.total_seconds() < 3 * config.pipeline.worker.heartbeat_seconds
+    return EXIT_OK if fresh else 1  # Docker: 0 healthy, 1 unhealthy (2 is reserved)
 
 
 # ---------------------------------------------------------------- check-sources
@@ -357,6 +423,8 @@ def parser() -> argparse.ArgumentParser:
         sp.add_argument("--trigger", default="manual", choices=["manual", "cron", "worker"])
 
     run_args(sub.add_parser("run-once", help="one full pipeline pass"))
+    sub.add_parser("serve", help="always-on server: instant Telegram answers + timed runs")
+    sub.add_parser("health", help="is the always-on server's heartbeat fresh? (exit 0/1)")
     worker = sub.add_parser("worker", help="run-once in a loop")
     run_args(worker)
     worker.add_argument("--interval", type=int, default=None)
@@ -389,6 +457,10 @@ def main(argv: Sequence[str] | None = None) -> int:
             return _run(_run_once(settings, args))
         if args.command == "worker":
             return _run(_worker(settings, args))
+        if args.command == "serve":
+            return _run(_serve(settings, args))
+        if args.command == "health":
+            return _run(_health(settings, args))
         if args.command == "check-sources":
             return _run(_check_sources(settings, args))
         if args.command == "doctor":

@@ -20,6 +20,7 @@ from wanger_news.config.models import AppConfig, EditionConfig, SourceConfig
 from wanger_news.db.repositories import Repositories
 from wanger_news.domain.chatref import ChatRef, ChatRefError
 from wanger_news.domain.enums import ArticleStatus, PublishMode, Transport
+from wanger_news.domain.server import alive
 from wanger_news.domain.text import to_ascii_digits as to_ascii
 from wanger_news.domain.text import to_persian_digits
 from wanger_news.formatting.telegram_html import bold, esc
@@ -28,6 +29,7 @@ from wanger_news.services.ai_stage import MODES_KEY, modes_from
 from wanger_news.services.commands import PAUSED_KEY, TARGET_KEY, CommandService
 from wanger_news.services.context import RunContext
 from wanger_news.services.overrides import Channel, Overrides
+from wanger_news.services.server import read_heartbeat, status_line
 
 PROMPT_KEY = "panel.prompt"
 PAGE_SIZE = 8
@@ -215,6 +217,8 @@ class PanelService:
     # ---------------------------------------------------------------- screens
     async def _home(self, repos: Repositories, ctx: RunContext) -> Screen:
         paused = bool(await repos.settings.get(PAUSED_KEY, False))
+        beat = await read_heartbeat(repos)
+        server_up = alive(beat, ctx.now(), self._cfg.pipeline.worker.fallback_after_minutes)
         counts = await repos.articles.status_counts()
         target_role = await self._target_role(repos, ctx)
         test, main = await self._effective_channels(repos, ctx)
@@ -225,8 +229,12 @@ class PanelService:
             + (f" ({esc(where.ref)})" if where else " (تنظیم نشده)"),
             f"منتظر بررسی: {fa(counts.get(ArticleStatus.PENDING_REVIEW.value, 0))} · "
             f"در صف انتشار: {fa(counts.get(ArticleStatus.QUEUED.value, 0))}",
+            esc(status_line(beat, ctx.now(), self._cfg.pipeline.worker)),
             "",
-            "ℹ️ ربات سرور همیشه‌روشن ندارد: هر دکمه در اجرای بعدی (چند دقیقه بعد) اثر می‌کند.",
+            "ℹ️ با سرور همیشه‌روشن دکمه‌ها در چند ثانیه اثر می‌کنند؛ بدون آن، در اجرای بعدی."
+            if server_up
+            else "ℹ️ ربات الان سرور همیشه‌روشن ندارد: هر دکمه در اجرای بعدی "
+            "(چند دقیقه بعد) اثر می‌کند.",
         ]
         keyboard = [
             [button("📊 وضعیت", "pn:status"), button("📡 کانال‌ها", "pn:ch")],

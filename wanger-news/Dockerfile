@@ -1,4 +1,5 @@
-# Option B (later): the same code as a long-running worker. Option A (now) runs on GitHub Actions.
+# The always-on server (Phase 7, deploy/ at the repository root): `serve` reads Telegram all the
+# time and runs the pipeline on a timer. GitHub Actions stays the fallback (option A).
 FROM python:3.12-slim
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
@@ -21,4 +22,4 @@ COPY prompts ./prompts
 
 USER app
 ENTRYPOINT ["python", "-m", "wanger_news"]
-CMD ["worker", "--trigger", "worker"]
+CMD ["serve"]

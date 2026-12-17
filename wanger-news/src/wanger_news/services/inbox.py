@@ -60,15 +60,17 @@ class InboxService:
         ]
 
     # ---------------------------------------------------------------- poll
-    async def poll(self, repos: Repositories, ctx: RunContext) -> int:
+    async def poll(self, repos: Repositories, ctx: RunContext, *, wait: int = 0) -> int:
+        """``wait``: long polling (Phase 7 server) — Telegram holds the first request open
+        until an update arrives or ``wait`` seconds pass."""
         if ctx.bot is None:
             return 0
         offset = int(await repos.settings.get(OFFSET_KEY, 0) or 0)
         pages = 1 if ctx.dry_run else self._cfg.pipeline.telegram.poll_max_pages
         stored = 0
-        for _ in range(pages):
+        for page in range(pages):
             payload: dict[str, Any] = {
-                "timeout": 0,
+                "timeout": wait if page == 0 else 0,
                 "limit": PAGE_SIZE,
                 "allowed_updates": ALLOWED_UPDATES,
             }
