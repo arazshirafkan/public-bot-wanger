@@ -23,6 +23,8 @@ from wanger_news.config.models import AppConfig
 from wanger_news.db.repositories import Repositories
 from wanger_news.domain.chatref import ChatRef
 from wanger_news.domain.enums import RunStatus, Transport
+from wanger_news.domain.server import alive
+from wanger_news.formatting.telegram_html import esc
 from wanger_news.ports import (
     BotApi,
     Clock,
@@ -48,6 +50,12 @@ from wanger_news.services.publish import PublishService
 from wanger_news.services.reliability import ReliabilityService
 from wanger_news.services.review import ReviewService
 from wanger_news.services.search import SearchService
+from wanger_news.services.server import (
+    DOWN_NOTICE_KEY,
+    INBOX_LOCK,
+    read_heartbeat,
+    status_line,
+)
 from wanger_news.services.stories import StoryService
 from wanger_news.services.targets import TargetError, resolve_target
 from wanger_news.services.trends import TrendService
@@ -64,6 +72,7 @@ class RunOptions:
     max_posts: int | None = None
     only_sources: frozenset[str] | None = None
     skip_telegram: bool = False
+    skip_inbox: bool = False  # Phase 7: the server's listener reads Telegram instead
 
 
 @dataclass(slots=True)
@@ -183,6 +192,14 @@ class Pipeline:
         cfg = self.d.config.pipeline
         async with self._session(opts.dry_run) as session:
             repos = Repositories(session)
+            beat = await read_heartbeat(repos)
+            server_up = opts.trigger != "server" and alive(
+                beat, ctx.now(), cfg.worker.fallback_after_minutes
+            )
+            if server_up and opts.trigger == "cron" and not opts.dry_run:
+                log.info("run_skipped_server_alive", extra={"run_id": run_id})
+                return RunSummary(run_id, RunStatus.SKIPPED_SERVER)
+            read_telegram = not (opts.skip_inbox or server_up)  # never two readers of Telegram
             ttl = timedelta(minutes=cfg.locks.pipeline_ttl_minutes)
             if not opts.dry_run:
                 if not await repos.locks.acquire(LOCK_NAME, run_id, ctx.now(), ttl):
@@ -197,7 +214,9 @@ class Pipeline:
                 await self._stage(repos, ctx, "sync", self._sync(repos, ctx))
                 ctx.target = await self._target(repos, ctx)
                 await self.dedup.prepare(repos, ctx.now())
-                if ctx.bot is not None:
+                if opts.trigger == "cron" and beat is not None and not server_up:
+                    await self._server_down_notice(repos, ctx, beat)
+                if ctx.bot is not None and read_telegram:
                     await self._stage(repos, ctx, "inbox", self._inbox(repos, ctx))
                 await self._stage(repos, ctx, "ingest", self._ingest(repos, ctx, summary))
                 await self._stage(repos, ctx, "classify", self._classify(repos, ctx))
@@ -236,6 +255,50 @@ class Pipeline:
             extra={"run_id": run_id, "status": summary.status.value, "counters": summary.counters},
         )
         return summary
+
+    # ---------------------------------------------------------------- Phase 7: server mode
+    async def listen_once(self, wait_seconds: int) -> dict[str, int]:
+        """The always-on server's listener: one long-poll of Telegram, then every update is
+        handled at once (panel, commands, review buttons, source-channel posts). Holds the
+        inbox lock, so only one process ever reads Telegram."""
+        ctx = self._context(f"listen-{uuid.uuid4().hex[:8]}", RunOptions(trigger="server"))
+        if ctx.bot is None:
+            return {}
+        cfg = self.d.config.pipeline
+        async with AsyncSession(self.d.engine, expire_on_commit=False) as session:
+            repos = Repositories(session)
+            ttl = timedelta(seconds=wait_seconds + cfg.telegram.request_timeout_seconds + 120)
+            if not await repos.locks.acquire(INBOX_LOCK, ctx.run_id, ctx.now(), ttl):
+                await repos.commit()
+                return {"locked": 1}
+            await repos.commit()
+            try:
+                ctx.target = await self._target(repos, ctx)
+                counts = {"stored": await self.inbox.poll(repos, ctx, wait=wait_seconds)}
+                if any(
+                    row.kind in ("channel_post", "edited_channel_post")
+                    for row in await repos.updates.pending()
+                ):
+                    await self.dedup.prepare(repos, ctx.now())  # source posts need the index
+                counts.update(await self.inbox.process(repos, ctx))
+            finally:
+                await repos.locks.release(INBOX_LOCK, ctx.run_id)
+                await repos.commit()
+        return counts
+
+    async def _server_down_notice(self, repos: Repositories, ctx: RunContext, beat: Any) -> None:
+        """Once per outage: the owner learns that Actions took over from the server."""
+        if await repos.settings.get(DOWN_NOTICE_KEY) == beat.at.isoformat():
+            return
+        await ctx.notify_owner(
+            repos,
+            "⚠️ <b>سرور همیشه‌روشن جواب نمی‌دهد</b>\n"
+            f"{esc(status_line(beat, ctx.now(), self.d.config.pipeline.worker))}\n"
+            "تا وقتی سرور برگردد، اجراهای زمان‌بندی‌شدهٔ GitHub کار را انجام می‌دهند.",
+            kind="server_down",
+        )
+        await repos.settings.set(DOWN_NOTICE_KEY, beat.at.isoformat(), ctx.now())
+        await repos.commit()
 
     async def _report_to_mother(
         self, summary: RunSummary, ctx: RunContext, opts: RunOptions

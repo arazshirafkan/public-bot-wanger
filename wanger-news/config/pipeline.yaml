@@ -101,7 +101,13 @@ retention:
   batch_size: 2000
 
 worker:
-  interval_seconds: 600            # option B (Docker): pause between two runs
+  interval_seconds: 600            # server / Docker: a full pipeline run every 10 minutes
+  # Phase 7, always-on server (`serve`): Telegram is read all the time, so buttons and commands
+  # answer in seconds; GitHub Actions runs stand by while the server's heartbeat is fresh.
+  long_poll_seconds: 15            # must stay below telegram.request_timeout_seconds
+  heartbeat_seconds: 60
+  fallback_after_minutes: 15       # no heartbeat for this long = server down: Actions take over
+  refresh_minutes: 5               # how often the listener re-reads the panel's settings
 
 # ---------------------------------------------------------------- Phase 2: AI
 ai:

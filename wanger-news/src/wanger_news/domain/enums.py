@@ -139,3 +139,4 @@ class RunStatus(StrEnum):
     PARTIAL = "partial"  # finished, but some sources or posts failed
     FAILED = "failed"
     SKIPPED_LOCKED = "skipped_locked"
+    SKIPPED_SERVER = "skipped_server"  # Phase 7: the always-on server is alive and does the work
