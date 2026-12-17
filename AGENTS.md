@@ -28,6 +28,17 @@ the separate `Wanger-bot` repository.)
   public repositories, and these bots run every few minutes.
 - Tests never touch the network and never call a real AI API.
 
+## Branches (every bot)
+
+What publishes is always `main`: the workflows run on `main` (the cron-job.org jobs start them there).
+
+1. **Start every change from the latest `origin/main`.** Continuing an older branch or session? First
+   `git pull --no-rebase origin main` into it and run the tests.
+2. **A branch never publishes.** Don't start a bot's `run` job on another branch, and never point a
+   cron-job.org job at one.
+3. **A finished branch goes to `main` through a pull request at once.** Work never stays only on a branch
+   (the owner merges, with a merge commit).
+
 ## Adding a news-style bot
 
 1. Create `wanger-<topic>/` as a self-contained Python package, with `wanger-news/` as the
