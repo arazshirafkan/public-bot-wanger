@@ -1,0 +1,365 @@
+# Seed file of sources (spec A5). `python -m wanger_sports seed` (and every run) mirrors it into
+# the `sources` table. Every feed below was tested live with `python -m wanger_sports sources
+# test --all`; the result is in docs/SOURCES_CHECK.md. A feed that failed stays here with
+# `active: false` and the reason — never silently removed or replaced.
+#
+# reliability_score (0–100) and priority are INITIAL VALUES TO BE CONFIRMED BY THE OWNER:
+# a human sets them; neither the system nor the AI ever changes them.
+# Usage terms: only public RSS feeds offered by the publisher for reading; the bot posts the
+# original title + a link (never the article text). Check each publisher's terms before the
+# main channel opens (PLAN.md TODO).
+#
+# sport: the default sport of a single-sport feed (null = a multi-sport feed: keywords decide)
+# league: the default competition of a single-league feed (an id of config/sports.yaml)
+version: 1
+sources:
+  # ------------------------------------------------------------------ multi-sport
+  - id: bbc-sport
+    name: BBC Sport
+    domain: bbc.co.uk
+    country: GB
+    language: en
+    source_type: sports_tv
+    reliability_score: 90
+    priority: 70
+    rss_url: https://feeds.bbci.co.uk/sport/rss.xml
+  - id: guardian-sport
+    name: The Guardian Sport
+    domain: theguardian.com
+    country: GB
+    language: en
+    source_type: sports_newspaper
+    reliability_score: 85
+    priority: 60
+    rss_url: https://www.theguardian.com/sport/rss
+  - id: espn
+    name: ESPN
+    domain: espn.com
+    country: US
+    language: en
+    source_type: sports_tv
+    reliability_score: 80
+    priority: 60
+    rss_url: https://www.espn.com/espn/rss/news
+  - id: sky-sports
+    name: Sky Sports
+    domain: skysports.com
+    country: GB
+    language: en
+    source_type: sports_tv
+    reliability_score: 80
+    priority: 60
+    rss_url: https://www.skysports.com/rss/12040
+
+  # ------------------------------------------------------------------ football
+  - id: bbc-football
+    name: BBC Sport — Football
+    domain: bbc.co.uk
+    country: GB
+    language: en
+    sport: football
+    source_type: sports_tv
+    reliability_score: 90
+    priority: 75
+    rss_url: https://feeds.bbci.co.uk/sport/football/rss.xml
+  - id: guardian-football
+    name: The Guardian — Football
+    domain: theguardian.com
+    country: GB
+    language: en
+    sport: football
+    source_type: sports_newspaper
+    reliability_score: 85
+    priority: 65
+    rss_url: https://www.theguardian.com/football/rss
+  - id: espn-soccer
+    name: ESPN FC
+    domain: espn.com
+    country: US
+    language: en
+    sport: football
+    source_type: sports_tv
+    reliability_score: 75
+    priority: 55
+    rss_url: https://www.espn.com/espn/rss/soccer/news
+  - id: uefa
+    name: UEFA
+    domain: uefa.com
+    country: INT
+    language: en
+    sport: football
+    source_type: official_federation
+    reliability_score: 95
+    priority: 70
+    active: false
+    inactive_reason: "Broken feed (2026-12-18): invalid XML (mismatched tag at line 46)"
+    rss_url: https://www.uefa.com/rssfeed/news/rss.xml
+
+  # ------------------------------------------------------------------ basketball
+  - id: espn-nba
+    name: ESPN — NBA
+    domain: espn.com
+    country: US
+    language: en
+    sport: basketball
+    league: nba
+    source_type: sports_tv
+    reliability_score: 80
+    priority: 55
+    rss_url: https://www.espn.com/espn/rss/nba/news
+  - id: bbc-basketball
+    name: BBC Sport — Basketball
+    domain: bbc.co.uk
+    country: GB
+    language: en
+    sport: basketball
+    source_type: sports_tv
+    reliability_score: 90
+    priority: 50
+    rss_url: https://feeds.bbci.co.uk/sport/basketball/rss.xml
+
+  # ------------------------------------------------------------------ tennis
+  - id: bbc-tennis
+    name: BBC Sport — Tennis
+    domain: bbc.co.uk
+    country: GB
+    language: en
+    sport: tennis
+    source_type: sports_tv
+    reliability_score: 90
+    priority: 55
+    rss_url: https://feeds.bbci.co.uk/sport/tennis/rss.xml
+  - id: espn-tennis
+    name: ESPN — Tennis
+    domain: espn.com
+    country: US
+    language: en
+    sport: tennis
+    source_type: sports_tv
+    reliability_score: 80
+    priority: 45
+    rss_url: https://www.espn.com/espn/rss/tennis/news
+
+  # ------------------------------------------------------------------ motor sport
+  - id: bbc-formula1
+    name: BBC Sport — Formula 1
+    domain: bbc.co.uk
+    country: GB
+    language: en
+    sport: formula1
+    source_type: sports_tv
+    reliability_score: 90
+    priority: 55
+    rss_url: https://feeds.bbci.co.uk/sport/formula1/rss.xml
+  - id: formula1-com
+    name: Formula1.com
+    domain: formula1.com
+    country: INT
+    language: en
+    sport: formula1
+    source_type: official_league
+    reliability_score: 95
+    priority: 55
+    rss_url: https://www.formula1.com/en/latest/all.xml
+  - id: autosport-f1
+    name: Autosport — F1
+    domain: autosport.com
+    country: GB
+    language: en
+    sport: formula1
+    source_type: specialized_media
+    reliability_score: 80
+    priority: 45
+    rss_url: https://www.autosport.com/rss/f1/news/
+  - id: motorsport-motogp
+    name: Motorsport.com — MotoGP
+    domain: motorsport.com
+    country: INT
+    language: en
+    sport: motogp
+    source_type: specialized_media
+    reliability_score: 75
+    priority: 40
+    rss_url: https://www.motorsport.com/rss/motogp/news/
+  - id: crash-motogp
+    name: Crash.net — MotoGP
+    domain: crash.net
+    country: GB
+    language: en
+    sport: motogp
+    source_type: specialized_media
+    reliability_score: 70
+    priority: 35
+    rss_url: https://www.crash.net/rss/motogp
+
+  # ------------------------------------------------------------------ combat sports
+  - id: bbc-boxing
+    name: BBC Sport — Boxing
+    domain: bbc.co.uk
+    country: GB
+    language: en
+    sport: boxing
+    source_type: sports_tv
+    reliability_score: 90
+    priority: 45
+    rss_url: https://feeds.bbci.co.uk/sport/boxing/rss.xml
+  - id: mma-fighting
+    name: MMA Fighting
+    domain: mmafighting.com
+    country: US
+    language: en
+    sport: mma
+    source_type: specialized_media
+    reliability_score: 75
+    priority: 40
+    active: false
+    inactive_reason: "Broken feed (2026-12-18): HTTP 404"
+    rss_url: https://www.mmafighting.com/rss/current
+  - id: espn-mma
+    name: ESPN — MMA
+    domain: espn.com
+    country: US
+    language: en
+    sport: mma
+    source_type: sports_tv
+    reliability_score: 80
+    priority: 40
+    rss_url: https://www.espn.com/espn/rss/mma/news
+
+  # ------------------------------------------------------------------ other sports
+  - id: bbc-athletics
+    name: BBC Sport — Athletics
+    domain: bbc.co.uk
+    country: GB
+    language: en
+    sport: athletics
+    source_type: sports_tv
+    reliability_score: 90
+    priority: 40
+    rss_url: https://feeds.bbci.co.uk/sport/athletics/rss.xml
+  - id: bbc-cycling
+    name: BBC Sport — Cycling
+    domain: bbc.co.uk
+    country: GB
+    language: en
+    sport: cycling
+    source_type: sports_tv
+    reliability_score: 90
+    priority: 35
+    rss_url: https://feeds.bbci.co.uk/sport/cycling/rss.xml
+  - id: cyclingnews
+    name: Cyclingnews
+    domain: cyclingnews.com
+    country: GB
+    language: en
+    sport: cycling
+    source_type: specialized_media
+    reliability_score: 75
+    priority: 30
+    rss_url: https://www.cyclingnews.com/feeds.xml
+  - id: swimswam
+    name: SwimSwam
+    domain: swimswam.com
+    country: US
+    language: en
+    sport: swimming
+    source_type: specialized_media
+    reliability_score: 70
+    priority: 30
+    rss_url: https://swimswam.com/feed/
+  - id: bbc-cricket
+    name: BBC Sport — Cricket
+    domain: bbc.co.uk
+    country: GB
+    language: en
+    sport: cricket
+    source_type: sports_tv
+    reliability_score: 90
+    priority: 40
+    rss_url: https://feeds.bbci.co.uk/sport/cricket/rss.xml
+  - id: espncricinfo
+    name: ESPNcricinfo
+    domain: espncricinfo.com
+    country: INT
+    language: en
+    sport: cricket
+    source_type: specialized_media
+    reliability_score: 80
+    priority: 35
+    rss_url: https://www.espncricinfo.com/rss/content/story/feeds/0.xml
+  - id: bbc-golf
+    name: BBC Sport — Golf
+    domain: bbc.co.uk
+    country: GB
+    language: en
+    sport: golf
+    source_type: sports_tv
+    reliability_score: 90
+    priority: 30
+    rss_url: https://feeds.bbci.co.uk/sport/golf/rss.xml
+  - id: espn-nfl
+    name: ESPN — NFL
+    domain: espn.com
+    country: US
+    language: en
+    sport: american_football
+    source_type: sports_tv
+    reliability_score: 80
+    priority: 35
+    rss_url: https://www.espn.com/espn/rss/nfl/news
+  - id: espn-mlb
+    name: ESPN — MLB
+    domain: espn.com
+    country: US
+    language: en
+    sport: baseball
+    source_type: sports_tv
+    reliability_score: 80
+    priority: 30
+    rss_url: https://www.espn.com/espn/rss/mlb/news
+  - id: espn-nhl
+    name: ESPN — NHL
+    domain: espn.com
+    country: US
+    language: en
+    sport: ice_hockey
+    source_type: sports_tv
+    reliability_score: 80
+    priority: 30
+    rss_url: https://www.espn.com/espn/rss/nhl/news
+  - id: hltv
+    name: HLTV (Counter-Strike)
+    domain: hltv.org
+    country: INT
+    language: en
+    sport: esports
+    source_type: specialized_media
+    reliability_score: 70
+    priority: 30
+    rss_url: https://www.hltv.org/rss/news
+
+  # ------------------------------------------------------------------ Persian (owner's choice)
+  # Persian-language sources would give Persian titles already in Phase 1. Off until the owner
+  # chooses (their terms of use and reliability are the owner's decision).
+  - id: varzesh3
+    name: ورزش سه
+    domain: varzesh3.com
+    country: IR
+    language: fa
+    source_type: specialized_media
+    reliability_score: 60
+    priority: 50
+    active: false
+    inactive_reason: "Candidate: waiting for the owner's choice (Persian source); not reachable from the build machine on 2026-12-18 (robots.txt blocked)"
+    rss_url: https://www.varzesh3.com/rss/all
+  - id: isna-sport
+    name: ایسنا — ورزشی
+    domain: isna.ir
+    country: IR
+    language: fa
+    source_type: sports_news_agency
+    reliability_score: 60
+    priority: 45
+    active: false
+    inactive_reason: "Candidate: waiting for the owner's choice (Persian source); timed out from the build machine on 2026-12-18"
+    rss_url: https://www.isna.ir/rss/tp/24

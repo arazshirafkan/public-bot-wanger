@@ -1,0 +1,165 @@
+# Wanger Sports — ARCHITECTURE
+
+A sports news bot: public RSS sources → normalize → classify the sport → dedup → publish a short
+Persian-framed post (title, source, link, hashtags) to Telegram. Phase 1 is built; the rest of the
+spec (section C) is designed below and scheduled in `PLAN.md`.
+
+## Runtime (Phase 1, free)
+
+```
+GitHub Actions (cron */15, or workflow_dispatch)            free managed PostgreSQL (Neon / Supabase)
+  python -m wanger_sports run-once ─────────────────────────▶ all state: sources, articles, posts,
+     │                                                         jobs, locks, logs, settings
+     ├─ fetch RSS (SafeFetcher: SSRF guard, robots.txt, ETag)
+     └─ Telegram Bot API (sendMessage, parse_mode=HTML) ──▶ the TEST channel only
+```
+
+Actions is stateless; every run is idempotent because the state is in the database: a run lock,
+`processing_jobs`, and a unique claim per (article, channel). Docker / compose are for
+development only. Redis is optional and not used: queue, lock and rate limit sit behind ports
+(`ports.py`) with PostgreSQL implementations.
+
+## Layers (ports & adapters)
+
+| Layer | Package | Rule |
+|---|---|---|
+| Domain (pure) | `domain/` — text, urls, fingerprint, normalize, language, sports, duplicates, freshness, article, enums | no I/O |
+| Formatting (pure) | `formatting/` — `telegram_html` (escape, split), `post` (B5) | every dynamic value escaped |
+| Ports | `ports.py` — Clock, FeedFetcher, BotApi, RunLock, RateLimiter; future AIProvider, EventMatcher, SportsDataProvider | interfaces only |
+| Adapters | `adapters/http` (fetcher, ssrf, robots), `adapters/feeds` (parser), `adapters/telegram` (client) | the only network code |
+| Persistence | `db/tables.py`, `db/repositories.py` | the only SQL |
+| Services | `services/` — ingest, queue, publish, dedup, health, coordination, pipeline, sources_check | get ports injected |
+| Composition | `runtime.py` (the only place that builds real adapters), `cli.py` | |
+
+## The run (`Pipeline.run_once`)
+
+1. **Lock** — a lease row `lock:pipeline` in `settings`, taken under `pg_advisory_xact_lock` (a
+   transaction-scoped lock works through poolers such as Neon's/Supabase's). A second concurrent
+   run returns `skipped_locked`. A crashed run frees the lease after 20 minutes.
+2. **Seed** — mirror `config/sports.yaml` and `config/sources.yaml` into the tables (a source
+   removed from the file stays, inactive; `reliability_score` always comes from the file).
+3. **Ingest** (each source isolated: one failing source is logged, the rest continue) — circuit
+   breaker → per-source rate limit → robots.txt → conditional GET → parse → normalize →
+   classify the sport → freshness (`baseline` on the first fetch, `stale` if too old) → dedup
+   (`duplicate` with level and score) → insert.
+4. **Queue** — `new` → `queued` + a `publish` job with the source's priority.
+5. **Publish** — check the channel once (getMe + getChatMember: admin with "Post messages");
+   claim jobs one by one (`FOR UPDATE SKIP LOCKED`); expire items older than the limit; render;
+   claim the post (unique key) → send → record. Stops on 429 (job re-pended), on a chat-level
+   error (attempt not counted), after `MAX_POSTS_PER_RUN`.
+6. **Log** — `run_finished` with counters into `system_logs` (warnings/errors are stored too).
+
+Article statuses: `new → queued → published | previewed | expired | failed | uncertain`, or at
+ingest `baseline | stale | duplicate | throttled | skipped`.
+
+## Sport classification (rule-based)
+
+Score per sport = 3 × title hits + 1 × body hits + 2 × feed-tag hits (keywords en/fa from
+`config/sports.yaml`; a competition hit counts for its sport). A single-sport source keeps its
+sport unless another leads by ≥ 6; a multi-sport source needs ≥ 2, else `other` (#ورزش). At most
+3 hashtags: sport, competition, … The result keeps `scores` and `matched` keywords
+(`articles.classification`) so every decision is explainable.
+
+## Security
+
+- Secrets only from env (`WANGER_SPORTS_*`), `SecretStr` in settings, a log redactor that masks
+  bot tokens and database URLs. `OWNER_ID` comes from env; admin commands (the Phase 6 admin bot) will
+  accept only `admin_id_set` (owner + `ADMIN_IDS`).
+- Every fetch: http/https only, ports 80/443, DNS resolved and private / loopback / link-local /
+  reserved addresses refused at every redirect hop (≤ 5), 5 MB cap, timeouts.
+- Telegram: `parse_mode=HTML`, everything escaped, links are `href`-escaped and only http(s).
+- Copyright: only title + source + link; no full text, no images in Phase 1.
+
+## ADRs
+
+**ADR-001 — "the same core" = a copy of Wanger News' core, for now.** The owner approved a shared
+core (2026-12-17), but it is built in Wanger News' Phase 8 and does not exist yet; AGENTS.md says
+that until then bots do not share a package. So the core modules (HTTP/SSRF/robots, feed parser,
+Telegram client, HTML formatting, text/url/fingerprint helpers, db base/engine, source health)
+were copied with the package renamed, and the architecture is the same (ports, repositories,
+claim → send → record). Phase 8 moves both bots onto the shared package. Until then a core bug
+is fixed in both copies.
+
+**ADR-002 — the core's own httpx Telegram client instead of aiogram.** Phase 1 only sends
+messages; the core client already classifies outcomes (sent / not sent / uncertain / 429) which
+is what "never post twice" needs, and it is tested. aiogram 3 is planned for the admin bot
+(Phase 6), where its router and filters help.
+
+**ADR-003 — run lock = lease in `settings` + transaction advisory lock**, not a session advisory
+lock: session locks break with transaction poolers (Neon/Supabase pooled URLs).
+
+**ADR-004 — dry run persists.** A dry run stores articles and writes a `dry_run` post row, so the
+article is `previewed` and never sent later (switching to `test` will not flood old items). With
+no database configured, a dry run uses a throwaway in-memory SQLite.
+
+**ADR-005 — classify at ingest**, for every stored item (also `baseline` and duplicates), so the
+statistics per sport are complete; the queue stage only moves `new` → `queued`.
+
+**ADR-006 — `fuzz.ratio` ≥ 92 for titles, not `token_sort_ratio`** (word order matters: "A beat B"
+≠ "B beat A"). Measured table in `PLAN.md`.
+
+**ADR-007 — pgvector deferred to Phase 3.** The image has the extension; migration 0001 does not
+create it or any vector column, so Phase 1 runs on any PostgreSQL. Phase 3 adds `CREATE EXTENSION
+vector` and an embedding column in a new migration.
+
+**ADR-008 — FastAPI not used in Phase 1** (nothing to serve). The API/webhook arrives with the
+admin bot or dashboard.
+
+**ADR-009 — not on the always-on server (`deploy/`) yet.** Phase 1 has no `serve` command; GitHub
+Actions is the production runner, as the spec asks.
+
+## Future (spec section C) — design, not built
+
+- **C1 taxonomy:** multi-sport from the start — a new sport is a row in `config/sports.yaml`
+  (→ `sports` table), not an architecture change. All 20 spec sports + `other` exist; football's
+  hierarchy (confederation → competition → season → team → player → match) arrives with the C2
+  tables.
+- **C2 models:** `articles` already has every C2 field except `embedding` (ADR-007): `teams`,
+  `players`, `coaches`, `entities`, `event_type`, `country`, `competition`, `league` are there,
+  nullable. `sources` has every C2 field; `SourceType` has the 9 types. Player, Team, Competition,
+  Match, Match Events and SportsStoryCluster become tables in Phases 2–4 (one migration each).
+- **C3 Persian names:** a `name_glossary` table (original_name, name_fa, aliases,
+  verified_by_human); the glossary first, AI only proposes new names, which stay unverified
+  until a human approves. The original name is always kept.
+- **C4 event types:** `EventType` enum has the full list; Breaking is a flag on the cluster.
+- **C5 pipeline:** each step is a `processing_jobs` stage (Phase 1: ingest, classify, publish).
+  New steps (entities, clustering, verification, importance, translation, summary, review gate)
+  are new `Stage` values and services. Before AI always: dedup, source filter, rule-based
+  classification, glossary matching; AI results cached; every call logged in `ai_runs`.
+- **C6 intelligence:** transfer / injury / suspension / lineup extractors, confidence (0–100,
+  documented formula in config), independent-source counting, contradiction detection,
+  claim/evidence, importance (weights from an admin-editable table), breaking, trending windows,
+  timelines — Phases 3 and 5, over story clusters.
+- **C7 sports data:** the `SportsDataProvider` port (get_matches, get_match, get_live_scores,
+  get_team, get_player, get_standings, get_lineups, get_statistics) is defined in `ports.py`,
+  separate from the news pipeline, which never depends on it. Live scores need an always-on
+  process (not Actions); a free option will be checked and reported in Phase 4.
+- **C8 channels:** the `channels` table already has the C8 fields (sports, leagues, categories,
+  minimum_importance, minimum_confidence, auto_publish, language, active); routing sport/league →
+  channel is evaluated in the publish stage when more than one channel exists.
+- **C9 human review:** enabled with Phase 2 at the latest (before any auto-publishing of
+  transfer rumours, deaths, important suspensions, medical news, accusations, legal matters, very
+  important news). Phase 1 posts only titles from the source, to the test channel.
+- **C10 admin bot — getUpdates vs webhook:**
+
+  | | getUpdates in each Actions run | webhook on a serverless function | getUpdates on the always-on server |
+  |---|---|---|---|
+  | Public URL needed | no | yes (HTTPS) | no |
+  | Reply delay | up to the cron interval (~15 min) | instant | instant |
+  | Cost | free | free tier (cold starts) | free (the existing VM, `deploy/`) |
+  | State | DB (update offset) | DB | DB |
+  | Fits Wanger | yes, as a fallback | needs a second runtime | **recommended** (as Wanger News Phase 7) |
+
+  Commands are accepted only from `admin_id_set` (OWNER_ID + ADMIN_IDS). The connection to the
+  "mother bot" (Wanger's central bot) gets its own integration adapter.
+- **C11 editorial rules engine:** rules as data (YAML first, DB later) with a small, documented
+  expression grammar (field, operator, value, AND/OR) → actions (human_review, priority, confidence
+  floor, merge); evaluated after scoring, before the review gate.
+- **C12 reports:** Wanger Sports Daily at a configured Tehran time (only sports with important
+  news) and a weekly report — Phase 6, from `articles`, clusters and `published_posts`.
+- **C13 other:** search (incl. semantic via pgvector), nothing deleted (corrections table),
+  monitoring counters (Phase 1 already logs per-run counters in `system_logs`), future languages,
+  the future tables list.
+- **C14 Persian style:** from Phase 2 — the templates (📰 / 🔄 / 🚨 / ⚽ / 🏥) as separate renderers
+  in `formatting/`, max 3–4 hashtags.
+- **C15 phase order:** in `PLAN.md`.

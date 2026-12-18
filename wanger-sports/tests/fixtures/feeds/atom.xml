@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom">
+  <title>Example Motorsport</title>
+  <id>urn:motor:wire</id>
+  <updated>2026-12-18T11:45:00Z</updated>
+  <entry>
+    <title>Verstappen takes pole position for the Formula 1 season finale</title>
+    <id>urn:motor:1</id>
+    <link rel="alternate" href="https://motor.example/f1/pole/"/>
+    <updated>2026-12-18T10:05:00Z</updated>
+    <summary type="html">&lt;p&gt;Max &lt;b&gt;Verstappen&lt;/b&gt; was fastest in qualifying.&lt;/p&gt;</summary>
+  </entry>
+  <entry>
+    <title>Bagnaia leads MotoGP practice in Valencia</title>
+    <id>urn:motor:2</id>
+    <link rel="alternate" href="https://motor.example/motogp/practice/"/>
+    <updated>2026-12-18T11:15:00Z</updated>
+    <summary>Pecco Bagnaia topped the first practice session.</summary>
+  </entry>
+</feed>
