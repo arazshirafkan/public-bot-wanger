@@ -11,6 +11,8 @@ from wanger_sports.adapters.http.fetcher import SafeFetcher
 from wanger_sports.adapters.http.robots import RobotsChecker
 from wanger_sports.adapters.http.ssrf import SystemResolver, UrlGuard
 from wanger_sports.adapters.telegram.client import TelegramClient
+from wanger_sports.ai.gemini import GeminiProvider
+from wanger_sports.ai.prompts import PromptLibrary
 from wanger_sports.config.models import AppConfig
 from wanger_sports.db.engine import MEMORY_URL, create_all, create_engine
 from wanger_sports.ports import SystemClock
@@ -58,12 +60,15 @@ async def build(
     out: Callable[[str], None] = print,
 ) -> AsyncIterator[Deps]:
     config = effective_config(settings, config)
+    ai_active = config.pipeline.ai.enabled and settings.gemini_api_key is not None
     target = resolve_target(
         settings.publish_mode,
         settings.test_channel_ref,
         settings.main_channel_ref,
         dry_run=dry_run,
+        ai_active=ai_active,
     )
+    prompts = PromptLibrary.load(settings.prompts_dir) if ai_active else None
     if settings.database_url is None:
         if target.mode.value != "dry_run":
             raise SetupError(
@@ -84,6 +89,10 @@ async def build(
         httpx.AsyncClient(
             timeout=httpx.Timeout(tg_timeout, connect=5), follow_redirects=False
         ) as tg_http,
+        httpx.AsyncClient(
+            timeout=httpx.Timeout(config.pipeline.ai.timeout_seconds, connect=10),
+            follow_redirects=False,
+        ) as ai_http,
     ):
         fetcher = safe_fetcher(config, feeds)
         http = config.pipeline.http
@@ -96,6 +105,9 @@ async def build(
                 base_url=settings.telegram_api_base,
                 rate_limit_max_wait=config.pipeline.telegram.rate_limit_max_wait_seconds,
             )
+        ai = None
+        if ai_active and settings.gemini_api_key is not None and prompts is not None:
+            ai = GeminiProvider(settings.gemini_api_key, ai_http, config.pipeline.ai, prompts)
         try:
             yield Deps(
                 config=config,
@@ -108,6 +120,9 @@ async def build(
                 lock=DbRunLock(engine, clock),
                 limiter=IntervalRateLimiter(config.pipeline.publish.min_interval_seconds),
                 out=out,
+                ai=ai,
+                owner_id=settings.owner_id,
+                admin_ids=settings.admin_id_set,
             )
         finally:
             await engine.dispose()

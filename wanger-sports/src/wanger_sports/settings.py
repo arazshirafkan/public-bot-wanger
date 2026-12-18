@@ -43,19 +43,20 @@ class Settings(BaseSettings):
 
     bot_token: SecretStr | None = None
     database_url: SecretStr | None = None
-    gemini_api_key: SecretStr | None = None  # Phase 2 (AI); unused in Phase 1
+    gemini_api_key: SecretStr | None = None  # Phase 2: Persian summaries (Gemini free tier)
     #: the owner's numeric Telegram id. Read from the environment, never hard-coded.
     owner_id: int | None = None
     admin_ids: str = ""  # comma-separated numeric ids, besides the owner
-    #: the main channel (numeric -100…). Phase 1 never posts there (spec B2).
+    #: the main channel (numeric -100…): only PUBLISH_MODE=main with the AI active (spec B2)
     telegram_channel_id: str = ""
-    #: the test channel (numeric -100…): the only place Phase 1 may post to
+    #: the test channel (numeric -100…): PUBLISH_MODE=test
     telegram_test_channel_id: str = ""
     publish_mode: PublishMode = PublishMode.DRY_RUN
     #: overrides of config/pipeline.yaml → publish (empty = the file's value)
     max_article_age_hours: float | None = Field(default=None, gt=0)
     max_posts_per_run: int | None = Field(default=None, ge=0, le=100)
     config_dir: Path = Path("config")
+    prompts_dir: Path = Path("prompts")
     log_level: str = "INFO"
     log_format: Literal["json", "text"] = "json"
     telegram_api_base: str = "https://api.telegram.org"

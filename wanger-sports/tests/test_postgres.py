@@ -156,3 +156,47 @@ async def test_only_one_of_many_concurrent_post_claims_wins(pg_harness: Harness)
 
     results = await asyncio.gather(*(claim(i) for i in range(8)))
     assert sum(results) == 1
+
+
+async def test_phase2_flow_on_postgres(pg_harness: Harness) -> None:
+    """AI summary → review card → approval over getUpdates → one post, on a real PostgreSQL
+    (JSON columns, glossary upserts, telegram_updates ON CONFLICT, job reset)."""
+    from .conftest import OWNER_ID
+    from .fake_ai import FakeAI
+
+    h = pg_harness
+    h.ai = FakeAI(drafts={"Lakers": {"event_type": "injury"}})
+    assert (await h.run()).status is RunStatus.OK
+    h.server.add(MULTI_URL, rss(later_multi_items()))
+    h.clock.advance(minutes=15)
+    assert (await h.run()).status is RunStatus.OK
+    async with h.repos() as repos:
+        rows = {
+            a.title_original: a for a in (await repos.session.scalars(sa.select(Article))).all()
+        }
+        assert await repos.glossary.all()  # glossary.yaml synced
+    lakers = next(a for t, a in rows.items() if t.startswith("Lakers"))
+    assert lakers.status == "pending_review"
+    assert sum(a.status == "published" for a in rows.values()) == 3
+    update = {
+        "update_id": 7,
+        "callback_query": {
+            "id": "cb",
+            "from": {"id": OWNER_ID, "first_name": "A"},
+            "data": f"rv:a:{lakers.id}",
+        },
+    }
+    h.telegram.updates = [update, update]  # a repeated update is stored once
+    h.clock.advance(minutes=15)
+    await h.run()
+    h.clock.advance(minutes=15)
+    await h.run()
+    async with h.repos() as repos:
+        article = await repos.articles.get(lakers.id)
+        posts = (
+            await repos.session.scalars(
+                sa.select(PublishedPost).where(PublishedPost.article_id == lakers.id)
+            )
+        ).all()
+    assert article is not None and article.status == "published"
+    assert len(posts) == 1

@@ -35,6 +35,8 @@ ROOT = Path(__file__).resolve().parents[1]
 FIXTURES = Path(__file__).parent / "fixtures"
 NOW = datetime(2026, 12, 18, 12, 0, tzinfo=UTC)
 TEST_CHANNEL = ChatRef.parse("-1001234567890")
+MAIN_CHANNEL = ChatRef.parse("-1009876543210")
+OWNER_ID = 5550001  # a made-up id (the real one is only ever read from the environment)
 PUBLIC_IP = ["93.184.216.34"]
 
 
@@ -126,6 +128,7 @@ class FakeTelegram:
     next_id: int = 1000
     member_status: str = "administrator"
     can_post: bool = True
+    updates: list[dict[str, Any]] = field(default_factory=list)  # served by getUpdates
 
     async def call(
         self, method: str, payload: dict[str, Any] | None = None, *, idempotent: bool = False
@@ -142,6 +145,11 @@ class FakeTelegram:
             return {"id": 42, "username": "wanger_sports_bot"}
         if method == "getChatMember":
             return {"status": self.member_status, "can_post_messages": self.can_post}
+        if method == "getUpdates":
+            offset = int(payload.get("offset") or 0)
+            return [u for u in self.updates if int(u["update_id"]) >= offset]
+        if method in ("answerCallbackQuery", "editMessageReplyMarkup"):
+            return True
         raise AssertionError(f"unexpected method {method}")
 
     def sent(self) -> list[dict[str, Any]]:
@@ -215,6 +223,10 @@ class Harness:
     mode: PublishMode = PublishMode.TEST
     output: list[str] = field(default_factory=list)
     robots: bool = False
+    ai: Any = None  # tests/fake_ai.FakeAI for Phase 2 tests
+    owner_id: int | None = OWNER_ID
+    admin_ids: frozenset[int] = frozenset({OWNER_ID})
+    chat: ChatRef | None = TEST_CHANNEL
 
     def deps(self) -> Deps:
         http_cfg = self.config.pipeline.http
@@ -229,10 +241,14 @@ class Harness:
             fetcher=fetcher,
             robots=RobotsChecker(fetcher, http_cfg.robots_user_agent) if self.robots else None,
             bot=self.telegram,
-            target=Target(self.mode, TEST_CHANNEL),
+            target=Target(self.mode, self.chat),
             lock=DbRunLock(self.engine, self.clock),
             limiter=IntervalRateLimiter(0, sleep=no_sleep),
             out=self.output.append,
+            ai=self.ai,
+            owner_id=self.owner_id,
+            admin_ids=self.admin_ids,
+            sleep=no_sleep,
         )
 
     def pipeline(self) -> Pipeline:

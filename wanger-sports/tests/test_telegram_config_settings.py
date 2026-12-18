@@ -209,12 +209,19 @@ def test_owner_is_not_hard_coded(monkeypatch: pytest.MonkeyPatch) -> None:
     assert Settings(_env_file=None).owner_id is None  # type: ignore[call-arg]
 
 
-def test_main_channel_is_refused_in_phase_one() -> None:
+def test_main_channel_needs_the_ai_and_its_own_id() -> None:
     from wanger_sports.domain.chatref import ChatRef
+    from wanger_sports.domain.enums import ChannelRole
 
     test, main = ChatRef.parse("-1001111111111"), ChatRef.parse("-1002222222222")
-    with pytest.raises(PublishSetupError, match="Phase 1"):
+    with pytest.raises(PublishSetupError, match="GEMINI_API_KEY"):
         resolve_target(PublishMode.MAIN, test, main, dry_run=False)
+    with pytest.raises(PublishSetupError, match="TELEGRAM_CHANNEL_ID"):
+        resolve_target(PublishMode.MAIN, test, None, dry_run=False, ai_active=True)
+    with pytest.raises(PublishSetupError, match="must not be"):
+        resolve_target(PublishMode.MAIN, main, main, dry_run=False, ai_active=True)
+    target = resolve_target(PublishMode.MAIN, test, main, dry_run=False, ai_active=True)
+    assert target.chat == main and target.role is ChannelRole.MAIN
     with pytest.raises(PublishSetupError, match="TEST_CHANNEL_ID"):
         resolve_target(PublishMode.TEST, None, main, dry_run=False)
     with pytest.raises(PublishSetupError, match="must not be"):

@@ -1,17 +1,22 @@
 # Wanger Sports — ARCHITECTURE
 
-A sports news bot: public RSS sources → normalize → classify the sport → dedup → publish a short
-Persian-framed post (title, source, link, hashtags) to Telegram. Phase 1 is built; the rest of the
-spec (section C) is designed below and scheduled in `PLAN.md`.
+A sports news bot: public RSS sources → normalize → classify the sport → dedup → a short Persian
+summary (AI, checked against the source) → scores → a human for anything sensitive → Telegram.
+Phases 1 and 2 are built; the rest of the spec (section C) is designed below and scheduled in
+`PLAN.md`.
 
-## Runtime (Phase 1, free)
+## Runtime (free)
 
 ```
 GitHub Actions (cron */15, or workflow_dispatch)            free managed PostgreSQL (Neon / Supabase)
   python -m wanger_sports run-once ─────────────────────────▶ all state: sources, articles, posts,
      │                                                         jobs, locks, logs, settings
      ├─ fetch RSS (SafeFetcher: SSRF guard, robots.txt, ETag)
-     └─ Telegram Bot API (sendMessage, parse_mode=HTML) ──▶ the TEST channel only
+     ├─ Gemini API (free tier, Phase 2) ──▶ Persian summary / verify / rewrite (JSON, validated)
+     └─ Telegram Bot API (parse_mode=HTML)
+          ├─ getUpdates ◀── admins' taps and commands (read at the start of every run)
+          ├─ review cards ──▶ the owner's / admins' private chats
+          └─ posts ──▶ the test channel, or the main channel (PUBLISH_MODE=main, AI on)
 ```
 
 Actions is stateless; every run is idempotent because the state is in the database: a run lock,
@@ -23,12 +28,12 @@ development only. Redis is optional and not used: queue, lock and rate limit sit
 
 | Layer | Package | Rule |
 |---|---|---|
-| Domain (pure) | `domain/` — text, urls, fingerprint, normalize, language, sports, duplicates, freshness, article, enums | no I/O |
-| Formatting (pure) | `formatting/` — `telegram_html` (escape, split), `post` (B5) | every dynamic value escaped |
-| Ports | `ports.py` — Clock, FeedFetcher, BotApi, RunLock, RateLimiter; future AIProvider, EventMatcher, SportsDataProvider | interfaces only |
-| Adapters | `adapters/http` (fetcher, ssrf, robots), `adapters/feeds` (parser), `adapters/telegram` (client) | the only network code |
+| Domain (pure) | `domain/` — text, urls, fingerprint, normalize, language, sports, duplicates, freshness, article, enums; Phase 2: summary, guard, transfer, glossary, scoring, editorial, quota | no I/O |
+| Formatting (pure) | `formatting/` — `telegram_html` (escape, split), `post` (B5), `templates_fa` (C14 + review card) | every dynamic value escaped |
+| Ports | `ports.py` — Clock, FeedFetcher, BotApi, RunLock, RateLimiter, AIProvider (`ai/provider.py`); future EventMatcher, SportsDataProvider | interfaces only |
+| Adapters | `adapters/http` (fetcher, ssrf, robots), `adapters/feeds` (parser), `adapters/telegram` (client, types), `ai/gemini.py` + `ai/prompts.py` | the only network code |
 | Persistence | `db/tables.py`, `db/repositories.py` | the only SQL |
-| Services | `services/` — ingest, queue, publish, dedup, health, coordination, pipeline, sources_check | get ports injected |
+| Services | `services/` — ingest, queue, ai_stage, review, inbox, commands, posts, publish, dedup, health, coordination, pipeline, sources_check | get ports injected |
 | Composition | `runtime.py` (the only place that builds real adapters), `cli.py` | |
 
 ## The run (`Pipeline.run_once`)
@@ -36,21 +41,36 @@ development only. Redis is optional and not used: queue, lock and rate limit sit
 1. **Lock** — a lease row `lock:pipeline` in `settings`, taken under `pg_advisory_xact_lock` (a
    transaction-scoped lock works through poolers such as Neon's/Supabase's). A second concurrent
    run returns `skipped_locked`. A crashed run frees the lease after 20 minutes.
-2. **Seed** — mirror `config/sports.yaml` and `config/sources.yaml` into the tables (a source
-   removed from the file stays, inactive; `reliability_score` always comes from the file).
+2. **Seed** — mirror `config/sports.yaml`, `config/sources.yaml` and `config/glossary.yaml` into
+   the tables (a source removed from the file stays, inactive; `reliability_score` always comes
+   from the file; a name an admin verified in the bot is never un-verified by the file).
+2b. **Inbox** (Phase 2) — getUpdates from the stored offset; every update is stored before the
+   offset moves; review taps, edit replies and admin commands are applied (admins only).
 3. **Ingest** (each source isolated: one failing source is logged, the rest continue) — circuit
    breaker → per-source rate limit → robots.txt → conditional GET → parse → normalize →
    classify the sport → freshness (`baseline` on the first fetch, `stale` if too old) → dedup
    (`duplicate` with level and score) → insert.
-4. **Queue** — `new` → `queued` + a `publish` job with the source's priority.
+4. **Queue** — with the AI active (enabled + a key): `new` → `ai_pending` + an `ai` job; without
+   it (Phase 1 path): `new` → `queued` + a `publish` job with the source's priority.
+4b. **AI** (Phase 2, `services/ai_stage.py`) — batches of 4: cache → `summarize` → guard layer 1
+   (deterministic) → `verify` (layer 2) → one `rewrite` (+ verify) on any issue → transfer level
+   checked (only lowered) → importance + confidence → sensitivity → route: `queued` (+ publish
+   job, priority = importance), `pending_review` or `held`. New names → unverified proposals.
+   Every call is an `ai_runs` row. Quota/outage → jobs back untouched; failures → a human after
+   `ai.max_attempts`.
+4c. **Review** (Phase 2) — waiting items that became too old expire; cards for new
+   `pending_review` items go to the owner/admins (✅ / 📤 / ✏️ / ❌).
 5. **Publish** — check the channel once (getMe + getChatMember: admin with "Post messages");
-   claim jobs one by one (`FOR UPDATE SKIP LOCKED`); expire items older than the limit; render;
+   claim jobs one by one (`FOR UPDATE SKIP LOCKED`); expire items older than the limit; render
+   (the Persian C14 template from the summary; without a summary the Phase 1 post — never in the
+   main channel, where such an item goes to a human);
    claim the post (unique key) → send → record. Stops on 429 (job re-pended), on a chat-level
    error (attempt not counted), after `MAX_POSTS_PER_RUN`.
 6. **Log** — `run_finished` with counters into `system_logs` (warnings/errors are stored too).
 
-Article statuses: `new → queued → published | previewed | expired | failed | uncertain`, or at
-ingest `baseline | stale | duplicate | throttled | skipped`.
+Article statuses: `new → ai_pending → queued | pending_review | held` → (`queued` after an
+approval, or `rejected`) → `published | previewed | expired | failed | uncertain`; without AI
+`new → queued`; at ingest `baseline | stale | duplicate | throttled | skipped`.
 
 ## Sport classification (rule-based)
 
@@ -63,12 +83,16 @@ sport unless another leads by ≥ 6; a multi-sport source needs ≥ 2, else `oth
 ## Security
 
 - Secrets only from env (`WANGER_SPORTS_*`), `SecretStr` in settings, a log redactor that masks
-  bot tokens and database URLs. `OWNER_ID` comes from env; admin commands (the Phase 6 admin bot) will
-  accept only `admin_id_set` (owner + `ADMIN_IDS`).
+  bot tokens, database URLs and the Gemini key (sent only in the `x-goog-api-key` header, never in
+  a URL). `OWNER_ID` comes from env; review taps, edits and commands are accepted only from
+  `admin_id_set` (owner + `ADMIN_IDS`); anyone else gets no answer.
+- Prompt injection: article text is data between random-boundary markers, declared as data; the
+  answer is JSON validated with Pydantic; only ids we sent are accepted; then the guard.
 - Every fetch: http/https only, ports 80/443, DNS resolved and private / loopback / link-local /
   reserved addresses refused at every redirect hop (≤ 5), 5 MB cap, timeouts.
 - Telegram: `parse_mode=HTML`, everything escaped, links are `href`-escaped and only http(s).
-- Copyright: only title + source + link; no full text, no images in Phase 1.
+- Copyright: a short rewritten Persian summary + source + link; never the full text (the AI gets
+  at most 4000 characters and is told to summarise, not translate); no images.
 
 ## ADRs
 
@@ -108,6 +132,48 @@ admin bot or dashboard.
 **ADR-009 — not on the always-on server (`deploy/`) yet.** Phase 1 has no `serve` command; GitHub
 Actions is the production runner, as the spec asks.
 
+**ADR-010 — the Phase 2 AI pieces come from the core, the stage is smaller.** The provider
+port, the Gemini adapter, prompt files with random-boundary markers, schemas, guard layer 1,
+verify/rewrite and the review service are copied from Wanger News Phase 2 (ADR-001). Wanger News'
+AI stage works on story clusters (its Phase 3); here every item is one source report, so the
+stage (`services/ai_stage.py`) is a smaller version with the same rules. Clusters arrive in
+Phase 3.
+
+**ADR-011 — AI budget.** Free-tier quotas are per Google project and change; `pipeline.yaml`
+holds conservative numbers (12 calls/run, 200/day) and the daily quota is spread over the day
+(`domain/quota.py`), counted from `ai_runs` since Google's reset (midnight Pacific). A daily
+limit stated in a 429 is stored and used. A batch starts only when summarize + verify fit.
+Same text + same prompt version → the stored summary is reused (no call). No key → no AI stage
+and the Phase 1 path (test channel only); the main channel is refused.
+
+**ADR-012 — transfer levels are only lowered, by keywords in the AI's evidence sentence.** The
+AI proposes a C6 level with a verbatim sentence (checked by the guard). `domain/transfer.py`
+keeps the level only if that sentence has words of that level and, for "official", no hedging
+word ("could", "interested", "reportedly" …). Anything below official is `transfer_rumor`, which
+C9 sends to a human. A rumour can never become official (A6).
+
+**ADR-013 — review over getUpdates in each Actions run.** No server and no public URL needed;
+taps are applied at the start of the next run (≤ ~15 min). The offset and every update are in the
+database (stored before the offset moves). Not a webhook (a second runtime) and not the
+always-on server yet (ADR-009; the core shows how: one listener, never two getUpdates).
+
+**ADR-014 — glossary: the owner's file + a table.** `config/glossary.yaml` (versioned, edited by
+the owner) is synced into `name_glossary`; the AI's new names are added as unverified proposals
+(only names really in the source); admins verify with `/names` and `/name ID [spelling]`. A
+verified spelling is mandatory: the prompt says so and the guard checks it (`glossary_mismatch`).
+The shipped file has only unverified proposals: only a human verifies.
+
+**ADR-015 — one source is never "confirmed".** Confidence = reliability (set by a human), primary
+source, guard result; capped at 69 for a single source (independent confirmation is Phase 3)
+and at 49 when the guard failed. So Phase 2 posts say at most «گزارش اولیه»; < 50 never goes out
+without a human.
+
+**ADR-016 — the main channel.** `PUBLISH_MODE=main` is allowed from Phase 2, only with the AI
+active (every post Persian and guard-checked or human-approved), only by the owner (a repository
+variable). The claim is per (article, channel), so the test channel and the main channel never
+block or repeat each other. Breaking (🚨) is a flag: importance ≥ 85 and ≤ 1 hour old; it changes
+the template only, never a safety check.
+
 ## Future (spec section C) — design, not built
 
 - **C1 taxonomy:** multi-sport from the start — a new sport is a row in `config/sports.yaml`
@@ -118,9 +184,7 @@ Actions is the production runner, as the spec asks.
   `players`, `coaches`, `entities`, `event_type`, `country`, `competition`, `league` are there,
   nullable. `sources` has every C2 field; `SourceType` has the 9 types. Player, Team, Competition,
   Match, Match Events and SportsStoryCluster become tables in Phases 2–4 (one migration each).
-- **C3 Persian names:** a `name_glossary` table (original_name, name_fa, aliases,
-  verified_by_human); the glossary first, AI only proposes new names, which stay unverified
-  until a human approves. The original name is always kept.
+- **C3 Persian names:** ✅ built in Phase 2 (ADR-014).
 - **C4 event types:** `EventType` enum has the full list; Breaking is a flag on the cluster.
 - **C5 pipeline:** each step is a `processing_jobs` stage (Phase 1: ingest, classify, publish).
   New steps (entities, clustering, verification, importance, translation, summary, review gate)
@@ -137,9 +201,8 @@ Actions is the production runner, as the spec asks.
 - **C8 channels:** the `channels` table already has the C8 fields (sports, leagues, categories,
   minimum_importance, minimum_confidence, auto_publish, language, active); routing sport/league →
   channel is evaluated in the publish stage when more than one channel exists.
-- **C9 human review:** enabled with Phase 2 at the latest (before any auto-publishing of
-  transfer rumours, deaths, important suspensions, medical news, accusations, legal matters, very
-  important news). Phase 1 posts only titles from the source, to the test channel.
+- **C9 human review:** ✅ basic review built in Phase 2 (`domain/editorial.py`, `services/review.py`;
+  the C9 event types cannot be removed from `editorial.yaml`). Later: per-league rules (C11).
 - **C10 admin bot — getUpdates vs webhook:**
 
   | | getUpdates in each Actions run | webhook on a serverless function | getUpdates on the always-on server |
@@ -160,6 +223,5 @@ Actions is the production runner, as the spec asks.
 - **C13 other:** search (incl. semantic via pgvector), nothing deleted (corrections table),
   monitoring counters (Phase 1 already logs per-run counters in `system_logs`), future languages,
   the future tables list.
-- **C14 Persian style:** from Phase 2 — the templates (📰 / 🔄 / 🚨 / ⚽ / 🏥) as separate renderers
-  in `formatting/`, max 3–4 hashtags.
+- **C14 Persian style:** ✅ built in Phase 2 (`formatting/templates_fa.py`, max 3 hashtags).
 - **C15 phase order:** in `PLAN.md`.

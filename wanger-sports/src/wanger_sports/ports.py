@@ -1,11 +1,11 @@
 """Ports (interfaces) the services depend on. Adapters implement them; tests fake them.
 
-Phase 1 implements Clock, FeedFetcher (adapters/http), BotApi (adapters/telegram). The ports of
-later phases are declared here so their place is fixed (ARCHITECTURE.md §3):
-AIProvider (Phase 2, Gemini free tier), EventMatcher (Phase 3, clustering), SportsDataProvider
-(Phase 4). The queue, the lock and the rate limiter are ports too; Phase 1 implements them on
-PostgreSQL (``services/coordination.py``) so a Redis version can be added without touching
-the services.
+Phase 1 implements Clock, FeedFetcher (adapters/http), BotApi (adapters/telegram). Phase 2:
+AIProvider (``ai/provider.py``, re-exported here; Gemini free tier in ``ai/gemini.py``). The ports
+of later phases are declared here so their place is fixed (ARCHITECTURE.md §3): EventMatcher
+(Phase 3, clustering), SportsDataProvider (Phase 4). The queue, the lock and the rate limiter
+are ports too; Phase 1 implements them on PostgreSQL (``services/coordination.py``) so a Redis
+version can be added without touching the services.
 """
 
 from __future__ import annotations
@@ -14,6 +14,9 @@ from datetime import UTC, datetime, timedelta
 from typing import Any, Protocol
 
 from wanger_sports.adapters.http.fetcher import FetchResult
+from wanger_sports.ai.provider import AIProvider
+
+__all__ = ["AIProvider"]
 
 
 class Clock(Protocol):
@@ -52,17 +55,6 @@ class RateLimiter(Protocol):
 
 
 # ---------------------------------------------------------------- later phases (interfaces only)
-
-
-class AIProvider(Protocol):
-    """Phase 2: translation/summary/entity extraction. JSON in, validated JSON out; every call is
-    an ``ai_runs`` row. Default implementation: Google Gemini (free tier)."""
-
-    name: str
-
-    async def generate_json(
-        self, operation: str, prompt: str, schema: dict[str, Any]
-    ) -> dict[str, Any]: ...
 
 
 class EventMatcher(Protocol):

@@ -1,6 +1,8 @@
-"""QUEUE stage: ``new`` (fresh, classified, not a duplicate) → ``queued`` + a pending publish job.
+"""QUEUE stage: ``new`` (fresh, classified, not a duplicate) → the next stage's job.
 
-The publish job lives in ``processing_jobs`` (claimed with ``FOR UPDATE SKIP LOCKED``).
+Phase 2 with AI active (enabled and a key): ``ai_pending`` + an AI job (Persian summary first).
+Without AI (Phase 1 path): ``queued`` + a publish job (original title; the test channel only).
+Jobs live in ``processing_jobs`` (claimed with ``FOR UPDATE SKIP LOCKED``).
 """
 
 from __future__ import annotations
@@ -14,8 +16,9 @@ BATCH = 200
 
 
 class QueueService:
-    def __init__(self, config: AppConfig) -> None:
+    def __init__(self, config: AppConfig, *, ai_active: bool = False) -> None:
         self._cfg = config
+        self._ai = ai_active
 
     async def run(self, repos: Repositories, ctx: RunContext) -> dict[str, int]:
         counts: dict[str, int] = {}
@@ -26,10 +29,15 @@ class QueueService:
             for article in batch:
                 now = ctx.now()
                 source = self._cfg.source(article.source_id)
-                await repos.articles.set_status(article, ArticleStatus.QUEUED, now, "queued")
-                await repos.jobs.enqueue(
-                    article.id, Stage.PUBLISH, now, source.priority if source else 50
-                )
+                priority = source.priority if source else 50
+                if self._ai:
+                    await repos.articles.set_status(
+                        article, ArticleStatus.AI_PENDING, now, "waiting for the AI"
+                    )
+                    await repos.jobs.enqueue(article.id, Stage.AI, now, priority)
+                else:
+                    await repos.articles.set_status(article, ArticleStatus.QUEUED, now, "queued")
+                    await repos.jobs.enqueue(article.id, Stage.PUBLISH, now, priority)
                 sport = article.sport or "other"
                 counts[sport] = counts.get(sport, 0) + 1
             await repos.commit()

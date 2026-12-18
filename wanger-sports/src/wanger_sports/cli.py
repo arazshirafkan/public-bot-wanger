@@ -237,13 +237,75 @@ async def _seed(settings: Settings, _args: argparse.Namespace) -> int:
 
 
 def _validate_config(settings: Settings, _args: argparse.Namespace) -> int:
+    from wanger_sports.ai.prompts import PromptError, PromptLibrary
+
     config = _load(settings)
+    try:
+        prompts = PromptLibrary.load(settings.prompts_dir)
+        for operation in ("summarize", "verify", "rewrite"):
+            prompts.get(operation, config.pipeline.ai.output_language)
+    except PromptError as exc:
+        _out(f"✖ prompts: {exc}")
+        return EXIT_SETUP
+    verified = sum(1 for n in config.glossary.names if n.verified)
     _out(
         f"✔ config OK: {len(config.sports.sports)} sports, "
         f"{sum(len(s.competitions) for s in config.sports.sports)} competitions, "
         f"{len(config.active_sources)}/{len(config.sources.sources)} sources active; "
+        f"glossary {len(config.glossary.names)} names ({verified} verified); "
+        f"prompts {', '.join(prompts.versions)}; "
+        f"AI {'on' if config.pipeline.ai.enabled else 'off'} "
+        f"(key {'set' if settings.gemini_api_key else 'not set'}); "
         f"publish mode {settings.publish_mode.value}"
     )
+    return EXIT_OK
+
+
+AI_CHECK_ITEM = {
+    "id": "check",
+    "language": "en",
+    "sport_hint": "football",
+    "text": (
+        "Example FC beat Sample United 2-1 on Saturday. Alex Example scored twice for Example FC."
+    ),
+    "glossary": [],
+}
+
+
+async def _ai_check(settings: Settings, _args: argparse.Namespace) -> int:
+    """One real summarize call on a made-up two-line report: is the key/model/quota working?
+    Nothing is stored or published. The key is never printed."""
+    import httpx
+
+    from wanger_sports.ai.gemini import GeminiProvider
+    from wanger_sports.ai.prompts import PromptLibrary
+    from wanger_sports.ai.provider import AIError
+
+    config = _load(settings)
+    if settings.gemini_api_key is None:
+        _out("✖ WANGER_SPORTS_GEMINI_API_KEY is not set")
+        return EXIT_SETUP
+    ai = config.pipeline.ai
+    async with httpx.AsyncClient(timeout=ai.timeout_seconds) as http:
+        provider = GeminiProvider(
+            settings.gemini_api_key, http, ai, PromptLibrary.load(settings.prompts_dir)
+        )
+        try:
+            result = await provider.summarize(
+                [AI_CHECK_ITEM],
+                event_types=["match_result", "other"],
+                sports=[s.id for s in config.sports.sports if s.active],
+            )
+        except AIError as exc:
+            _out(f"✖ AI check failed ({exc.status}): {str(exc)[:300]}")
+            return EXIT_SETUP
+    article = result.data.articles[0] if result.data.articles else None
+    _out(
+        f"✔ AI works: model {result.usage.model}, prompt {result.usage.prompt_version}, "
+        f"{result.usage.input_tokens} in / {result.usage.output_tokens} out tokens"
+    )
+    if article is not None:
+        _out(f"  {article.title}\n  {article.summary}")
     return EXIT_OK
 
 
@@ -296,6 +358,7 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser("seed", help="write sports and sources into the database")
     sub.add_parser("validate-config", help="load and validate config/*.yaml")
     sub.add_parser("db-check", help="is the database at the latest migration?")
+    sub.add_parser("ai-check", help="one real Gemini call on a made-up item (key/quota check)")
     mig = sub.add_parser("migrate", help="alembic upgrade (default) or downgrade")
     mig.add_argument("direction", nargs="?", choices=["upgrade", "downgrade"], default="upgrade")
     mig.add_argument("revision", nargs="?", default=None)
@@ -323,6 +386,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             return _validate_config(settings, args)
         if args.command == "db-check":
             return _run(_db_check(settings, args))
+        if args.command == "ai-check":
+            return _run(_ai_check(settings, args))
         if args.command == "migrate":
             return _migrate(settings, args)
     except ConfigError as exc:

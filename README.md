@@ -10,7 +10,7 @@
 | پوشه | ربات | workflow | پیشوند Secretها |
 |---|---|---|---|
 | [`wanger-news/`](wanger-news/) | Wanger News — جمع‌آوری، راستی‌آزمایی و انتشار خبر | `wanger-news.yml` | `WANGER_NEWS_` |
-| [`wanger-sports/`](wanger-sports/) | Wanger Sports — خبر ورزشی چندرشته‌ای (Phase 1) | `wanger-sports.yml` | `WANGER_SPORTS_` |
+| [`wanger-sports/`](wanger-sports/) | Wanger Sports — خبر ورزشی چندرشته‌ای (Phase 2) | `wanger-sports.yml` | `WANGER_SPORTS_` |
 
 ## سرور همیشه‌روشن
 

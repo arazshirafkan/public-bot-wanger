@@ -1,6 +1,6 @@
 name: Wanger Sports
 
-# Wanger Sports (wanger-sports/), Phase 1, free:
+# Wanger Sports (wanger-sports/), Phase 2, free:
 # - test: on every push/PR touching wanger-sports/ — lint, types, offline tests (+ a PostgreSQL
 #   service for migrations and concurrency), a live dry run of the real feeds on an in-memory
 #   database, and a migrate + run-once smoke on the service database (dry run: nothing is sent).
@@ -9,7 +9,10 @@ name: Wanger Sports
 #   optional external timer (cron-job.org → workflow_dispatch, trigger=cron), and on demand.
 #   Does nothing (apart from a read-only `sources test`) until the WANGER_SPORTS_DATABASE_URL
 #   secret exists. Publishing is a dry run unless the repository variable
-#   WANGER_SPORTS_PUBLISH_MODE is "test" (the test channel). "main" is refused in Phase 1.
+#   WANGER_SPORTS_PUBLISH_MODE is "test" (the test channel) or "main" (the main channel: only
+#   with the WANGER_SPORTS_GEMINI_API_KEY secret, so only Persian posts; the owner decides).
+#   Phase 2: Persian summaries (Gemini free tier), review cards to the owner/admins, and their
+#   taps/commands read with getUpdates at the start of every run (no server needed).
 
 on:
   push:
@@ -23,7 +26,7 @@ on:
       command:
         description: What to run
         type: choice
-        options: [run-once, run-once --dry-run, migrate, db-check, sources test]
+        options: [run-once, run-once --dry-run, migrate, db-check, ai-check, sources test]
         default: run-once
       trigger:
         description: Who started it (an external timer sends "cron")
@@ -103,6 +106,7 @@ jobs:
     env:
       WANGER_SPORTS_BOT_TOKEN: ${{ secrets.WANGER_SPORTS_BOT_TOKEN }}
       WANGER_SPORTS_DATABASE_URL: ${{ secrets.WANGER_SPORTS_DATABASE_URL }}
+      WANGER_SPORTS_GEMINI_API_KEY: ${{ secrets.WANGER_SPORTS_GEMINI_API_KEY }}
       # Public settings (not secrets): repository variables.
       WANGER_SPORTS_OWNER_ID: ${{ vars.WANGER_SPORTS_OWNER_ID }}
       WANGER_SPORTS_ADMIN_IDS: ${{ vars.WANGER_SPORTS_ADMIN_IDS }}
@@ -151,6 +155,7 @@ jobs:
             "run-once --dry-run") python -m wanger_sports run-once --dry-run --trigger "$TRIGGER" ;;
             "migrate")            python -m wanger_sports migrate ;;
             "db-check")           python -m wanger_sports db-check ;;
+            "ai-check")           python -m wanger_sports ai-check ;;
             "sources test")       python -m wanger_sports sources test ;;
             *) echo "unknown command: $COMMAND"; exit 1 ;;
           esac

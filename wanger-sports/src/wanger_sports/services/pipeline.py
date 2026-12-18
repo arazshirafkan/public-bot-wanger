@@ -1,4 +1,6 @@
-"""One full pass (``run-once``): lock → seed → ingest (incl. sport detection) → queue → publish.
+"""One full pass (``run-once``): lock → seed (sports, sources, glossary) → inbox (admin taps and
+commands) → ingest (incl. sport detection) → queue → AI (Persian summary, guard, scores, route)
+→ review cards → publish.
 
 Every stage is isolated: a failure is recorded and the next stage still runs. Every stage is
 resumable: its input is a status (or a pending job) in the database, so an interrupted run is
@@ -17,16 +19,22 @@ from typing import Any
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from wanger_sports.adapters.http.robots import RobotsChecker
+from wanger_sports.ai.provider import AIProvider
 from wanger_sports.config.models import AppConfig
 from wanger_sports.db.engine import session_factory
 from wanger_sports.db.repositories import Repositories
 from wanger_sports.domain.enums import RunStatus
 from wanger_sports.ports import BotApi, Clock, FeedFetcher, RateLimiter, RunLock
+from wanger_sports.services.ai_stage import AIStage
+from wanger_sports.services.commands import CommandService
 from wanger_sports.services.context import RunContext
 from wanger_sports.services.dedup import DedupService
+from wanger_sports.services.inbox import InboxService
 from wanger_sports.services.ingest import HealthSnapshot, IngestService
+from wanger_sports.services.posts import PostBuilder
 from wanger_sports.services.publish import PublishService, PublishSetupError, Target
 from wanger_sports.services.queue import QueueService
+from wanger_sports.services.review import ReviewService
 
 log = logging.getLogger("wanger_sports.pipeline")
 LOCK_NAME = "pipeline"
@@ -46,6 +54,8 @@ class RunSummary:
     counters: dict[str, int] = field(default_factory=dict)
     sources: dict[str, Any] = field(default_factory=dict)
     publish: dict[str, Any] = field(default_factory=dict)
+    ai: dict[str, Any] = field(default_factory=dict)
+    review: dict[str, Any] = field(default_factory=dict)
     errors: list[str] = field(default_factory=list)
 
     def as_dict(self) -> dict[str, Any]:
@@ -56,6 +66,8 @@ class RunSummary:
             "counters": self.counters,
             "sources": self.sources,
             "publish": self.publish,
+            "ai": self.ai,
+            "review": self.review,
             "errors": self.errors,
         }
 
@@ -72,6 +84,10 @@ class Deps:
     lock: RunLock
     limiter: RateLimiter
     out: Callable[[str], None] = print
+    ai: AIProvider | None = None  # Phase 2: None = no key (Phase 1 path, never the main channel)
+    owner_id: int | None = None
+    admin_ids: frozenset[int] = frozenset()
+    sleep: Callable[[float], Any] | None = None  # spacing of AI calls (tests: no wait)
 
 
 async def seed(repos: Repositories, config: AppConfig, clock: Clock) -> dict[str, int]:
@@ -79,7 +95,8 @@ async def seed(repos: Repositories, config: AppConfig, clock: Clock) -> dict[str
     now = clock.now()
     sports = await repos.sports.sync(config.sports, now)
     sources = await repos.sources.sync(config.sources.sources, now)
-    return {"sports": sports, "sources": sources}
+    names = await repos.glossary.sync_config(config.glossary.names, now)
+    return {"sports": sports, "sources": sources, "glossary": names}
 
 
 class Pipeline:
@@ -88,8 +105,16 @@ class Pipeline:
         self._sessions = session_factory(deps.engine)
         self.dedup = DedupService(deps.config.pipeline.dedup)
         self.ingest = IngestService(deps.config, deps.fetcher, deps.robots, self.dedup)
-        self.queue = QueueService(deps.config)
+        self.ai = (
+            AIStage(deps.config, deps.ai, deps.sleep)
+            if deps.sleep is not None
+            else AIStage(deps.config, deps.ai)
+        )
+        self.queue = QueueService(deps.config, ai_active=self.ai.active)
         self.publisher = PublishService(deps.config, deps.bot, deps.limiter)
+        self.review = ReviewService(deps.config, PostBuilder(deps.config))
+        self.commands = CommandService(deps.config, self.review)
+        self.inbox = InboxService(self.commands, self.review)
 
     async def run_once(self, opts: RunOptions | None = None) -> RunSummary:
         opts = opts or RunOptions()
@@ -103,6 +128,9 @@ class Pipeline:
             dry_run=dry_run,
             out=deps.out,
             only_sources=opts.only_sources,
+            owner_id=deps.owner_id,
+            admin_ids=deps.admin_ids,
+            bot=deps.bot,
         )
         ttl = timedelta(minutes=deps.config.pipeline.locks.run_ttl_minutes)
         if not await deps.lock.acquire(LOCK_NAME, run_id, ttl):
@@ -136,8 +164,11 @@ class Pipeline:
             counts = await seed(repos, ctx.config, ctx.clock)
             await repos.commit()
             ctx.count("sources_in_config", counts["sources"])
+        await self._stage(ctx, "inbox", self._inbox_stage, summary)
         await self._stage(ctx, "ingest", self._ingest_stage, summary)
         await self._stage(ctx, "queue", self._queue_stage, summary)
+        await self._stage(ctx, "ai", self._ai_stage, summary)
+        await self._stage(ctx, "review", self._review_stage, summary)
         await self._stage(ctx, "publish", self._publish_stage, summary)
 
     async def _stage(
@@ -188,6 +219,35 @@ class Pipeline:
             ctx.count("articles_new", report.new)
             if not report.ok:
                 ctx.error(f"source {fetch.source.id}: {(report.error or '')[:150]}")
+
+    async def _inbox_stage(self, ctx: RunContext, summary: RunSummary) -> None:
+        async with self._sessions() as session:
+            repos = Repositories(session)
+            stored = await self.inbox.poll(repos, ctx)
+            counts = await self.inbox.process(repos, ctx)
+        summary.review["updates"] = {"stored": stored, **counts}
+
+    async def _ai_stage(self, ctx: RunContext, summary: RunSummary) -> None:
+        async with self._sessions() as session:
+            repos = Repositories(session)
+            report = await self.ai.run(repos, ctx)
+            if report.skipped == "no_api_key":
+                await ctx.event(
+                    repos,
+                    "warning",
+                    "ai_skipped_no_key",
+                    hint="set WANGER_SPORTS_GEMINI_API_KEY for Persian posts (Phase 2)",
+                )
+                await repos.commit()
+        summary.ai = report.as_dict()
+        ctx.count("ai_calls", report.calls)
+        if report.stopped and report.stopped.startswith("error"):
+            ctx.error(f"ai: {report.stopped}")
+
+    async def _review_stage(self, ctx: RunContext, summary: RunSummary) -> None:
+        async with self._sessions() as session:
+            sent = await self.review.send_cards(Repositories(session), ctx)
+        summary.review["cards"] = sent
 
     async def _queue_stage(self, ctx: RunContext, summary: RunSummary) -> None:
         async with self._sessions() as session:

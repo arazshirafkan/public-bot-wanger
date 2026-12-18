@@ -7,8 +7,12 @@ claim (unique keys in ``published_posts``, committed) → send → record (commi
 - a claim left behind by a crashed run → ``uncertain`` as well
 - channel-level errors (bot not admin, chat not found) stop publishing for the run
 
-Phase 1 targets (spec B2): ``dry_run`` (default; the post is printed and the slot is recorded as
-``dry_run`` so it is never sent later) or ``test`` (the test channel only). ``main`` is refused.
+Targets (spec B2): ``dry_run`` (default; the post is printed and the slot is recorded as
+``dry_run`` so it is never sent later), ``test`` (the test channel) or, from Phase 2, ``main``
+(the main channel: only with the AI active, so only Persian posts; the owner sets it).
+Posts: the Persian template (C14) from the article's summary; without one, the Phase 1 post
+(original title) — never in the main channel. The slot is per channel, so a post in the test
+channel never blocks, nor repeats, the same article in the main channel.
 """
 
 from __future__ import annotations
@@ -43,6 +47,7 @@ from wanger_sports.formatting.post import render_post
 from wanger_sports.formatting.telegram_html import split_html
 from wanger_sports.ports import BotApi, RateLimiter
 from wanger_sports.services.context import RunContext
+from wanger_sports.services.posts import PostBuilder
 
 PREVIEW_CHAT = "preview"
 #: Telegram error descriptions that concern the channel, not the post: stop, don't burn attempts.
@@ -81,20 +86,35 @@ class Target:
 
     @property
     def role(self) -> ChannelRole:
-        return ChannelRole.PREVIEW if self.chat is None else ChannelRole.TEST
+        if self.chat is None:
+            return ChannelRole.PREVIEW
+        return ChannelRole.MAIN if self.mode is PublishMode.MAIN else ChannelRole.TEST
 
 
 def resolve_target(
-    mode: PublishMode, test: ChatRef | None, main: ChatRef | None, *, dry_run: bool
+    mode: PublishMode,
+    test: ChatRef | None,
+    main: ChatRef | None,
+    *,
+    dry_run: bool,
+    ai_active: bool = False,
 ) -> Target:
-    """Where Phase 1 may post. The main channel is never a target before Phase 2."""
+    """Where this run may post. The main channel (spec B2) only with Persian posts: AI active."""
     if dry_run or mode is PublishMode.DRY_RUN:
         return Target(PublishMode.DRY_RUN, test)
     if mode is PublishMode.MAIN:
-        raise PublishSetupError(
-            "PUBLISH_MODE=main is refused in Phase 1: the main channel opens only after the "
-            "Persian translation (Phase 2) and the owner's approval. Use dry_run or test."
-        )
+        if not ai_active:
+            raise PublishSetupError(
+                "PUBLISH_MODE=main needs the Persian summaries: set WANGER_SPORTS_GEMINI_API_KEY "
+                "(and keep ai.enabled). Without them use dry_run or test."
+            )
+        if main is None:
+            raise PublishSetupError(
+                "PUBLISH_MODE=main needs WANGER_SPORTS_TELEGRAM_CHANNEL_ID (the main channel)"
+            )
+        if test is not None and test == main:
+            raise PublishSetupError("the test channel must not be the main channel")
+        return Target(PublishMode.MAIN, main)
     if test is None:
         raise PublishSetupError("PUBLISH_MODE=test needs WANGER_SPORTS_TELEGRAM_TEST_CHANNEL_ID")
     if main is not None and test == main:
@@ -128,6 +148,7 @@ class PublishService:
         self._cfg = config
         self._bot = bot
         self._limiter = limiter
+        self._posts = PostBuilder(config)
 
     # ---------------------------------------------------------------- setup checks
     async def check_channel(self, target: Target) -> None:
@@ -135,7 +156,9 @@ class PublishService:
         if target.mode is PublishMode.DRY_RUN or target.chat is None:
             return
         if self._bot is None:
-            raise PublishSetupError("PUBLISH_MODE=test needs WANGER_SPORTS_BOT_TOKEN")
+            raise PublishSetupError(
+                f"PUBLISH_MODE={target.mode.value} needs WANGER_SPORTS_BOT_TOKEN"
+            )
         try:
             me = await self._bot.call("getMe", idempotent=True)
             member = await self._bot.call(
@@ -160,7 +183,11 @@ class PublishService:
             raise PublishSetupError(f"the bot is an admin of {target.chat} but cannot post")
 
     async def channel_row(self, repos: Repositories, ctx: RunContext, target: Target) -> Channel:
-        name = "dry-run preview" if target.chat is None else f"test channel {target.chat}"
+        name = (
+            "dry-run preview"
+            if target.chat is None
+            else f"{target.role.value} channel {target.chat}"
+        )
         return await repos.channels.ensure(target.key, target.role, name, ctx.now())
 
     # ---------------------------------------------------------------- the stage
@@ -192,8 +219,16 @@ class PublishService:
                 await repos.commit()
                 report.expired += 1
                 continue
+            text = await self.build(repos, article, target)
+            if text is None:  # no Persian text: never a title-only post in the main channel
+                article.review_reason = "no_persian_text"
+                await repos.articles.set_status(
+                    article, ArticleStatus.PENDING_REVIEW, ctx.now(), "no Persian text"
+                )
+                await repos.jobs.finish(job, JobStatus.SKIPPED, ctx.now(), error="no summary")
+                await repos.commit()
+                continue
             handled += 1
-            text = self.render(article)
             if target.mode is PublishMode.DRY_RUN:
                 await self._preview(repos, ctx, job, article, channel, text, report)
                 continue
@@ -201,6 +236,16 @@ class PublishService:
             if stop:
                 break
         return report
+
+    async def build(self, repos: Repositories, article: Article, target: Target) -> str | None:
+        """The Persian post (C14) when the article has a summary; the Phase 1 post otherwise,
+        except in the main channel (None)."""
+        persian = await self._posts.build(repos, article)
+        if persian is not None:
+            return persian
+        if target.role is ChannelRole.MAIN:
+            return None
+        return self.render(article)
 
     def render(self, article: Article) -> str:
         source = self._cfg.source(article.source_id)
@@ -329,7 +374,9 @@ class PublishService:
 
         now = ctx.now()
         await repos.posts.finish(post, PostStatus.SENT, now, message_ids=message_ids, text=text)
-        await repos.articles.set_status(article, ArticleStatus.PUBLISHED, now, "sent to test")
+        await repos.articles.set_status(
+            article, ArticleStatus.PUBLISHED, now, f"sent to {target.role.value}"
+        )
         await repos.jobs.finish(job, JobStatus.DONE, now, details={"message_ids": message_ids})
         await repos.commit()
         report.sent += 1

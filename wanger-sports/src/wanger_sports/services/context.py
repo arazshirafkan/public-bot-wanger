@@ -11,7 +11,7 @@ from typing import Any
 
 from wanger_sports.config.models import AppConfig
 from wanger_sports.db.repositories import Repositories
-from wanger_sports.ports import Clock
+from wanger_sports.ports import BotApi, Clock
 
 log = logging.getLogger("wanger_sports")
 
@@ -26,6 +26,10 @@ class RunContext:
     counters: Counter[str] = field(default_factory=Counter)
     errors: list[str] = field(default_factory=list)
     only_sources: frozenset[str] | None = None
+    #: Phase 2: who may decide (spec A4: numeric ids from the environment) and the bot to ask
+    owner_id: int | None = None
+    admin_ids: frozenset[int] = frozenset()
+    bot: BotApi | None = None
 
     def now(self) -> datetime:
         return self.clock.now()

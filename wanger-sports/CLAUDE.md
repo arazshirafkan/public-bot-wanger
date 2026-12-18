@@ -19,14 +19,24 @@ Read `PLAN.md` (phases, status, TODOs) and `ARCHITECTURE.md` (design + ADRs) fir
 
 ## Golden rules
 
-- Everything free: GitHub Actions + a free managed PostgreSQL; Gemini free tier from Phase 2.
+- Everything free: GitHub Actions + a free managed PostgreSQL; Gemini free tier (Phase 2).
 - Secrets only in `.env` / GitHub Secrets, every name prefixed `WANGER_SPORTS_`. The owner is
   `WANGER_SPORTS_OWNER_ID` (env, never hard-coded). Nothing secret in code or logs.
 - Only public RSS/API sources; robots.txt and terms respected; never the full text — title, short
-  summary, source name and link. No images in Phase 1 (only `image_url` stored); never generate one.
+  summary, source name and link. No images (only `image_url` stored); never generate one.
 - Never invent a feed URL. A failing feed is reported and set `active: false` with a reason.
 - `reliability_score` is set by a human in `config/sources.yaml`; code never changes it.
-- Default `PUBLISH_MODE=dry_run`; `test` = the test channel only; `main` is refused in Phase 1.
+- Default `PUBLISH_MODE=dry_run`; `test` = the test channel; `main` only with the AI active (the
+  owner switches it). Never a post without a Persian text in the main channel.
+- Phase 2 AI rules: a feed item reaches the main channel only with a guard-checked or
+  human-approved Persian summary. All AI goes through `AIProvider` (`ai/provider.py`); prompts are
+  versioned files in `prompts/` (a changed prompt = a new version file); article text is data
+  between random-boundary markers; answers are Pydantic-validated JSON; every call is an
+  `ai_runs` row. Guard failures go to a human, never to auto-publish. Safety reasons (guard,
+  insufficient, C9 sensitive, confidence < 50) win over the publish mode (`domain/editorial.py`).
+  Transfer levels are only lowered (`domain/transfer.py`). Only a human verifies a Persian name.
+  Tests use `tests/fake_ai.py`; never a real AI API in tests.
+- Review taps and admin commands: only ids in `admin_id_set`; strangers get no answer.
 
 ## Commands (inside `wanger-sports/`)
 
@@ -36,7 +46,7 @@ uv venv --python 3.12 .venv && uv pip install --python .venv/bin/python -e ".[de
 .venv/bin/ruff check . && .venv/bin/ruff format --check . && .venv/bin/mypy
 python -m wanger_sports run-once --dry-run # fetch + process, show posts, send nothing
 python -m wanger_sports sources list | sources test [ids] [--all]
-python -m wanger_sports seed | validate-config | db-check | migrate [upgrade|downgrade] [rev]
+python -m wanger_sports seed | validate-config | db-check | ai-check | migrate [upgrade|downgrade] [rev]
 ```
 
 ## Code rules

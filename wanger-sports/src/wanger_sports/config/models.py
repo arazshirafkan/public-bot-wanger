@@ -240,6 +240,7 @@ class AIConfig(StrictModel):
     max_output_tokens: int = Field(default=8192, ge=256)
     timeout_seconds: float = Field(default=90, gt=0)
     articles_per_call: int = Field(default=4, ge=1, le=10)
+    requests_per_minute: float = Field(default=10, gt=0)  # spacing between calls of one run
     max_input_chars_per_article: int = Field(default=4000, ge=500)
     max_calls_per_run: int = Field(default=12, ge=0)
     max_calls_per_day: int = Field(default=200, ge=0)  # assumed daily quota of the project
@@ -372,6 +373,9 @@ class EditorialFile(StrictModel):
     auto_publish: AutoPublishConfig = AutoPublishConfig()
     sensitive: SensitiveConfig = SensitiveConfig()
     review: ReviewConfig = ReviewConfig()
+    #: Breaking is a flag (spec C4): this important AND published within
+    #: ``scoring.recency_full_hours`` → 🚨 template
+    breaking_importance_at_least: int = Field(default=85, ge=0, le=101)
     #: hashtag per event type (added after the sport/competition ones, within the limit)
     event_hashtags: dict[EventType, str] = {}
 

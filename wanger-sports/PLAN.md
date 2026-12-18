@@ -4,8 +4,8 @@ Phases from the owner's spec. **One phase at a time; at the end of each, a repor
 
 | Phase | Scope (spec C15) | Status |
 |---|---|---|
-| 1 | Collection, normalization, rule-based sport classification, dedup levels 1–2, Telegram publishing to the **test** channel, CLI, Actions | ✅ built (2026-12-18), waiting for the owner's review |
-| 2 | AI (Gemini free tier) translation + summary, entity extraction with the glossary, importance and confidence, **basic human review**, publishing to the main channel (after the owner's approval) | ⏳ |
+| 1 | Collection, normalization, rule-based sport classification, dedup levels 1–2, Telegram publishing to the **test** channel, CLI, Actions | ✅ built (2026-12-18) |
+| 2 | AI (Gemini free tier) translation + summary, entity extraction with the glossary, importance and confidence, **basic human review**, publishing to the main channel (after the owner's approval) | ✅ built (2026-12-18), waiting for the owner's review |
 | 3 | Story clustering, transfer/injury intelligence, multi-source verification, contradictions, claim/evidence | ⏳ |
 | 4 | Sports data provider: fixtures, results, lineups, standings (live score if a free option exists) | ⏳ |
 | 5 | Breaking, trending, transfer sagas, timelines, related news | ⏳ |
@@ -42,6 +42,41 @@ The roadmap's design is in `ARCHITECTURE.md` §Future (spec section C).
 - **Actions:** `.github/workflows/wanger-sports.yml` (tests on push; cron every 15 min; gated on
   the database secret; concurrency group `wanger-sports-run`).
 
+## Phase 2 — what is built
+
+- **AI** behind the `AIProvider` port; Gemini (free tier) over REST: the key only in the
+  `x-goog-api-key` header, JSON schema output validated with Pydantic, safety settings, a fallback
+  model when the first is overloaded, quota errors classified (a stated daily limit is kept).
+  Prompts are versioned files (`prompts/summarize.fa.v1.md`, `verify.v1.md`, `rewrite.fa.v1.md`);
+  article text is data between random-boundary markers.
+- **AI stage** (`services/ai_stage.py`): batches of 4; cache by (text, prompt version);
+  summarize → guard layer 1 → verify → one rewrite → else a human; every call in `ai_runs`
+  (tokens, cost, prompt version, status). Budget: 12 calls/run, 200/day paced over the day;
+  dry runs ≤ 2 calls.
+- **Accuracy (A6):** `domain/guard.py` — numbers, Latin names, entities, «quotes», claim /
+  transfer / injury evidence must be in the source; verified glossary spellings; Persian text,
+  length limits, no links/markup. Transfer levels only lowered (`domain/transfer.py`).
+  «اطلاعات کافی برای تأیید این مورد وجود ندارد.» / «زمان بازگشت هنوز مشخص نیست.» are used.
+- **Entities + glossary (C3):** entities (fa + original + type) on `articles` (teams, players,
+  coaches); `config/glossary.yaml` (37 unverified proposals) → `name_glossary`; new names →
+  proposals; `/names`, `/name`.
+- **Scores:** importance (source priority, sport and competition weights, AI factors, recency)
+  and confidence (reliability, primary source, guard; single source ≤ 69), each with its
+  breakdown in `articles.scores`.
+- **Human review (C9):** `config/editorial.yaml` — sensitive event types (transfer rumours,
+  deaths, suspensions, injuries, legal; cannot be removed), sensitive words in the source,
+  importance ≥ 90, confidence < 50, guard failures, insufficient information → a card to the
+  owner/admins with ✅ تأیید · 📤 انتشار فوری · ✏️ ویرایش · ❌ رد; per-event-type mode
+  auto / semi / manual. Taps and commands are read with getUpdates at the next run (ADR-013).
+  Commands: /start /help /status /pending /approve /publish /reject /names /name.
+- **Templates (C14):** normal 📰, transfer 🔄 + level, result ⚽ + 🏆, injury 🏥 + return,
+  breaking 🚨; max 3 hashtags; status line «📌 وضعیت».
+- **Main channel (B2):** `PUBLISH_MODE=main` (owner's switch) only with the AI on; never a post
+  without a Persian text there.
+- **Migration 0002** (ai_runs, summaries, review_requests, name_glossary, telegram_updates, new
+  `articles` columns); queued Phase 1 items go back to `new` so they get a Persian text.
+- **CLI:** `ai-check` (one real call on a made-up item), `validate-config` checks the prompts.
+
 ## Dedup thresholds (measured on `tests/fixtures/dedup_pairs.yaml`)
 
 Level 1 — exact: the same canonical URL key, the same feed GUID, or the same content hash (only
@@ -71,6 +106,27 @@ same numbers. Window: 72 hours.
 test `tests/test_dedup.py` checks every pair, so a threshold change that breaks one fails CI.
 
 ## Real TODOs
+
+Phase 2:
+
+- **Owner:** create a Gemini API key in Google AI Studio (free tier) and save it as the secret
+  `WANGER_SPORTS_GEMINI_API_KEY`; run `ai-check` from Actions. **Not tested with the real API
+  yet** (no key in the build environment): every test uses `tests/fake_ai.py`. The first real
+  outputs must be read in the test channel before `main`.
+- **Owner:** check the 37 Persian spellings in `config/glossary.yaml` and set `verified: true`
+  (or verify them in the bot with `/names`).
+- **Owner:** press Start once in the bot (and each admin), or review cards cannot reach you.
+- **Owner:** decide when to switch `WANGER_SPORTS_PUBLISH_MODE` to `main` (and set
+  `WANGER_SPORTS_TELEGRAM_CHANNEL_ID`).
+- Free-tier numbers (requests per day/minute) differ by model and change; `pipeline.yaml` →
+  `ai` holds conservative values. If `ai_runs` shows `quota` often, lower `max_calls_per_run`
+  or raise the interval.
+- Taps wait for the next run (≤ ~15 min). Instant answers need the always-on server (`deploy/`,
+  a `serve` command) — later, when the owner wants it.
+- Single source → confidence ≤ 69 («گزارش اولیه»): multi-source confirmation is Phase 3.
+- Team/player popularity for importance (C6) is an admin table — later phase.
+
+Phase 1:
 
 - **Owner:** confirm or change the proposed `reliability_score` and `priority` of each source.
 - **Owner:** choose the Persian sources (`varzesh3`, `isna-sport` are candidates; both unreachable
