@@ -21,28 +21,28 @@ sports:
       fa: [فوتبال, فوتبالیست, دروازه‌بان, مهاجم, هافبک, پرسپولیس, استقلال, سپاهان, تراکتور,
            "تیم ملی فوتبال", "نقل و انتقالات"]
     competitions:
-      - {id: premier_league, name_en: Premier League, name_fa: لیگ برتر انگلیس, hashtag: لیگ_برتر_انگلیس, country: GB,
+      - {id: premier_league, weight: 85, name_en: Premier League, name_fa: لیگ برتر انگلیس, hashtag: لیگ_برتر_انگلیس, country: GB,
          keywords: {en: [epl], fa: [لیگ جزیره]}}
-      - {id: efl_championship, name_en: EFL Championship, name_fa: چمپیونشیپ, hashtag: چمپیونشیپ, country: GB,
+      - {id: efl_championship, weight: 50, name_en: EFL Championship, name_fa: چمپیونشیپ, hashtag: چمپیونشیپ, country: GB,
          keywords: {en: ["sky bet championship"]}}
-      - {id: fa_cup, name_en: FA Cup, name_fa: جام حذفی انگلیس, hashtag: جام_حذفی_انگلیس, country: GB}
-      - {id: la_liga, name_en: La Liga, name_fa: لالیگا, hashtag: لالیگا, country: ES, keywords: {en: [laliga]}}
-      - {id: serie_a, name_en: Serie A, name_fa: سری آ, hashtag: سری_آ, country: IT}
-      - {id: bundesliga, name_en: Bundesliga, name_fa: بوندسلیگا, hashtag: بوندسلیگا, country: DE,
+      - {id: fa_cup, weight: 65, name_en: FA Cup, name_fa: جام حذفی انگلیس, hashtag: جام_حذفی_انگلیس, country: GB}
+      - {id: la_liga, weight: 80, name_en: La Liga, name_fa: لالیگا, hashtag: لالیگا, country: ES, keywords: {en: [laliga]}}
+      - {id: serie_a, weight: 75, name_en: Serie A, name_fa: سری آ, hashtag: سری_آ, country: IT}
+      - {id: bundesliga, weight: 75, name_en: Bundesliga, name_fa: بوندسلیگا, hashtag: بوندسلیگا, country: DE,
          keywords: {fa: [بوندس لیگا]}}
-      - {id: ligue_1, name_en: Ligue 1, name_fa: لوشامپیونه, hashtag: لیگ_یک_فرانسه, country: FR}
-      - {id: champions_league, name_en: Champions League, name_fa: لیگ قهرمانان اروپا, hashtag: لیگ_قهرمانان_اروپا, country: UEFA,
+      - {id: ligue_1, weight: 70, name_en: Ligue 1, name_fa: لوشامپیونه, hashtag: لیگ_یک_فرانسه, country: FR}
+      - {id: champions_league, weight: 90, name_en: Champions League, name_fa: لیگ قهرمانان اروپا, hashtag: لیگ_قهرمانان_اروپا, country: UEFA,
          keywords: {en: [ucl]}}
-      - {id: europa_league, name_en: Europa League, name_fa: لیگ اروپا, hashtag: لیگ_اروپا, country: UEFA}
-      - {id: conference_league, name_en: Conference League, name_fa: لیگ کنفرانس, hashtag: لیگ_کنفرانس, country: UEFA}
-      - {id: world_cup, name_en: FIFA World Cup, name_fa: جام جهانی فوتبال, hashtag: جام_جهانی, country: FIFA}
-      - {id: afc_champions_league, name_en: AFC Champions League, name_fa: لیگ نخبگان آسیا, hashtag: لیگ_نخبگان_آسیا, country: AFC,
+      - {id: europa_league, weight: 70, name_en: Europa League, name_fa: لیگ اروپا, hashtag: لیگ_اروپا, country: UEFA}
+      - {id: conference_league, weight: 60, name_en: Conference League, name_fa: لیگ کنفرانس, hashtag: لیگ_کنفرانس, country: UEFA}
+      - {id: world_cup, weight: 100, name_en: FIFA World Cup, name_fa: جام جهانی فوتبال, hashtag: جام_جهانی, country: FIFA}
+      - {id: afc_champions_league, weight: 75, name_en: AFC Champions League, name_fa: لیگ نخبگان آسیا, hashtag: لیگ_نخبگان_آسیا, country: AFC,
          keywords: {en: ["afc champions league elite"], fa: [لیگ قهرمانان آسیا]}}
-      - {id: persian_gulf_pro_league, name_en: Persian Gulf Pro League, name_fa: لیگ برتر ایران, hashtag: لیگ_برتر_ایران, country: IR,
+      - {id: persian_gulf_pro_league, weight: 80, name_en: Persian Gulf Pro League, name_fa: لیگ برتر ایران, hashtag: لیگ_برتر_ایران, country: IR,
          keywords: {fa: [لیگ برتر خلیج فارس, لیگ برتر فوتبال ایران]}}
-      - {id: saudi_pro_league, name_en: Saudi Pro League, name_fa: لیگ عربستان, hashtag: لیگ_عربستان, country: SA,
+      - {id: saudi_pro_league, weight: 55, name_en: Saudi Pro League, name_fa: لیگ عربستان, hashtag: لیگ_عربستان, country: SA,
          keywords: {en: ["roshn saudi league"]}}
-      - {id: mls, name_en: MLS, name_fa: ام‌ال‌اس, hashtag: MLS, country: US, keywords: {en: ["major league soccer"]}}
+      - {id: mls, weight: 45, name_en: MLS, name_fa: ام‌ال‌اس, hashtag: MLS, country: US, keywords: {en: ["major league soccer"]}}
 
   - id: basketball
     name_en: Basketball
@@ -53,9 +53,9 @@ sports:
       en: [basketball, hoops, "point guard", "three-pointer", lakers, celtics, warriors, knicks]
       fa: [بسکتبال]
     competitions:
-      - {id: nba, name_en: NBA, name_fa: ان‌بی‌ای, hashtag: NBA, country: US}
-      - {id: wnba, name_en: WNBA, name_fa: دبلیو ان‌بی‌ای, hashtag: WNBA, country: US}
-      - {id: euroleague, name_en: EuroLeague, name_fa: یورولیگ, hashtag: یورولیگ, country: INT}
+      - {id: nba, weight: 85, name_en: NBA, name_fa: ان‌بی‌ای, hashtag: NBA, country: US}
+      - {id: wnba, weight: 45, name_en: WNBA, name_fa: دبلیو ان‌بی‌ای, hashtag: WNBA, country: US}
+      - {id: euroleague, weight: 60, name_en: EuroLeague, name_fa: یورولیگ, hashtag: یورولیگ, country: INT}
 
   - id: tennis
     name_en: Tennis
@@ -66,11 +66,11 @@ sports:
       en: [tennis, "grand slam", djokovic, alcaraz, sinner, sabalenka, swiatek]
       fa: [تنیس]
     competitions:
-      - {id: atp, name_en: ATP, name_fa: ای‌تی‌پی, hashtag: ATP, country: INT, keywords: {en: ["atp tour"]}}
-      - {id: wta, name_en: WTA, name_fa: دبلیو تی‌ای, hashtag: WTA, country: INT, keywords: {en: ["wta tour"]}}
-      - {id: wimbledon, name_en: Wimbledon, name_fa: ویمبلدون, hashtag: ویمبلدون, country: GB}
-      - {id: australian_open, name_en: Australian Open, name_fa: اوپن استرالیا, hashtag: اوپن_استرالیا, country: AU}
-      - {id: roland_garros, name_en: Roland Garros, name_fa: رولان گاروس, hashtag: رولان_گاروس, country: FR,
+      - {id: atp, weight: 60, name_en: ATP, name_fa: ای‌تی‌پی, hashtag: ATP, country: INT, keywords: {en: ["atp tour"]}}
+      - {id: wta, weight: 60, name_en: WTA, name_fa: دبلیو تی‌ای, hashtag: WTA, country: INT, keywords: {en: ["wta tour"]}}
+      - {id: wimbledon, weight: 85, name_en: Wimbledon, name_fa: ویمبلدون, hashtag: ویمبلدون, country: GB}
+      - {id: australian_open, weight: 80, name_en: Australian Open, name_fa: اوپن استرالیا, hashtag: اوپن_استرالیا, country: AU}
+      - {id: roland_garros, weight: 80, name_en: Roland Garros, name_fa: رولان گاروس, hashtag: رولان_گاروس, country: FR,
          keywords: {en: ["french open"]}}
 
   - id: formula1
@@ -110,7 +110,7 @@ sports:
       en: [mma, "mixed martial arts", octagon, bellator, pfl]
       fa: [ام ام ای, هنرهای رزمی ترکیبی]
     competitions:
-      - {id: ufc, name_en: UFC, name_fa: یو اف سی, hashtag: UFC, country: US}
+      - {id: ufc, weight: 70, name_en: UFC, name_fa: یو اف سی, hashtag: UFC, country: US}
 
   - id: wrestling
     name_en: Wrestling

@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from wanger_sports.domain.enums import SourceType, Transport
+from wanger_sports.domain.enums import EventType, SourceType, Transport
 
 
 class StrictModel(BaseModel):
@@ -96,6 +96,7 @@ class CompetitionConfig(StrictModel):
     name_fa: str
     hashtag: str = Field(pattern=r"^[^\s#]+$")
     country: str | None = None  # a country code, or a confederation (UEFA, FIFA …)
+    weight: int = Field(default=50, ge=0, le=100)  # importance input (Phase 2)
     keywords: KeywordSet = KeywordSet()
 
 
@@ -223,6 +224,86 @@ class TelegramConfig(StrictModel):
     rate_limit_max_wait_seconds: float = Field(default=30, ge=0)
 
 
+class AIConfig(StrictModel):
+    """The AI stage (Phase 2, Gemini free tier). Quota numbers are conservative: free-tier limits
+    are per Google project (AI Studio → rate limits) and can be raised here."""
+
+    enabled: bool = True
+    provider: Literal["gemini"] = "gemini"
+    model: str = "gemini-3.5-flash-lite"
+    verify_model: str | None = None  # None → same as model
+    fallback_models: list[str] = ["gemini-3.6-flash"]  # tried when the model is overloaded
+    api_base: str = "https://generativelanguage.googleapis.com/v1beta"
+    schema_mode: Literal["json_schema", "prompt_only"] = "json_schema"
+    thinking_level: str | None = "minimal"
+    temperature: float = Field(default=0.2, ge=0, le=2)
+    max_output_tokens: int = Field(default=8192, ge=256)
+    timeout_seconds: float = Field(default=90, gt=0)
+    articles_per_call: int = Field(default=4, ge=1, le=10)
+    max_input_chars_per_article: int = Field(default=4000, ge=500)
+    max_calls_per_run: int = Field(default=12, ge=0)
+    max_calls_per_day: int = Field(default=200, ge=0)  # assumed daily quota of the project
+    pace_daily_quota: bool = True  # spread the daily quota over the runs left today
+    run_interval_minutes: float = Field(default=15, gt=0)
+    dry_run_max_calls: int = Field(default=2, ge=0)
+    quota_reset_timezone: str = "America/Los_Angeles"  # Gemini's daily reset
+    max_attempts: int = Field(default=3, ge=1)
+    verify: bool = True  # guard layer 2: an AI check of each claim
+    rewrite_on_failure: bool = True
+    output_language: Literal["fa"] = "fa"
+    price_input_per_million: float = Field(default=0.10, ge=0)  # planning only (free tier = 0)
+    price_output_per_million: float = Field(default=0.40, ge=0)
+
+    @property
+    def verifier(self) -> str:
+        return self.verify_model or self.model
+
+
+class GuardConfig(StrictModel):
+    """Hallucination guard, layer 1 (deterministic, spec A6)."""
+
+    quote_min_similarity: float = Field(default=0.85, gt=0, le=1)
+    evidence_min_similarity: float = Field(default=0.85, gt=0, le=1)
+    max_title_chars: int = Field(default=140, ge=20)
+    max_summary_chars: int = Field(default=900, ge=200)
+    max_key_points: int = Field(default=3, ge=0)
+
+
+class ScoringConfig(StrictModel):
+    """Explainable importance and confidence (0–100). Weights are relative."""
+
+    importance_weights: dict[str, float] = {
+        "source_priority": 1.0,
+        "sport_weight": 1.0,
+        "competition_weight": 1.0,
+        "significance": 1.5,
+        "stage": 1.0,
+        "international_scope": 1.0,
+        "rarity": 0.5,
+        "recency": 0.5,
+    }
+    recency_full_hours: float = Field(default=1, ge=0)
+    recency_zero_hours: float = Field(default=6, gt=0)
+    confidence_weights: dict[str, float] = {
+        "reliability": 0.55,
+        "primary_source": 0.15,
+        "guard": 0.3,
+    }
+    primary_source_types: list[SourceType] = [
+        SourceType.OFFICIAL_LEAGUE,
+        SourceType.OFFICIAL_CLUB,
+        SourceType.OFFICIAL_FEDERATION,
+        SourceType.OFFICIAL_PLAYER_ACCOUNT,
+    ]
+    primary_source_score: int = Field(default=100, ge=0, le=100)
+    secondary_source_score: int = Field(default=60, ge=0, le=100)
+    guard_scores: dict[str, int] = {"passed": 100, "after_rewrite": 80, "human": 90, "failed": 0}
+    #: one source is never "confirmed": independent confirmation arrives with Phase 3
+    single_source_cap: int = Field(default=69, ge=0, le=100)
+    guard_failed_cap: int = Field(default=49, ge=0, le=100)
+    label_thresholds: dict[str, int] = {"confirmed": 90, "likely": 70, "preliminary": 50}
+
+
 class PipelineConfig(StrictModel):
     timezone: str = "Asia/Tehran"
     http: HttpConfig = HttpConfig()
@@ -233,12 +314,100 @@ class PipelineConfig(StrictModel):
     publish: PublishConfig = PublishConfig()
     locks: LockConfig = LockConfig()
     telegram: TelegramConfig = TelegramConfig()
+    ai: AIConfig = AIConfig()
+    guard: GuardConfig = GuardConfig()
+    scoring: ScoringConfig = ScoringConfig()
+
+
+# --------------------------------------------------------------------------------------------
+# editorial.yaml (Phase 2: where a prepared item goes — spec C9; owner-edited)
+# --------------------------------------------------------------------------------------------
+
+#: spec C9: never published automatically before human review exists for them
+C9_SENSITIVE_EVENTS: tuple[EventType, ...] = (
+    EventType.TRANSFER_RUMOR,
+    EventType.DEATH_OBITUARY,
+    EventType.SUSPENSION,
+    EventType.INJURY,
+    EventType.LEGAL_DISCIPLINARY,
+)
+#: confidence below this is "unconfirmed" and never goes out without a human
+NEVER_AUTO_BELOW = 50
+
+
+class AutoPublishConfig(StrictModel):
+    min_confidence: int = Field(default=50, ge=NEVER_AUTO_BELOW, le=100)
+    min_importance: int = Field(default=0, ge=0, le=100)
+
+
+class ReviewConfig(StrictModel):
+    max_cards_per_run: int = Field(default=5, ge=0, le=50)
+    send_to: Literal["owner", "all_admins"] = "all_admins"
+    preview_chars: int = Field(default=2500, ge=300, le=3500)
+
+
+class SensitiveConfig(StrictModel):
+    """Always to a human, whatever the publish mode (spec C9)."""
+
+    event_types: list[EventType] = list(C9_SENSITIVE_EVENTS)
+    #: "very important news" (C9) also waits for a human
+    importance_at_least: int = Field(default=90, ge=0, le=101)
+    #: words in the SOURCE text (any language) that make an item sensitive
+    keywords: list[str] = []
+
+    @model_validator(mode="after")
+    def _c9_minimum(self) -> SensitiveConfig:
+        missing = [e.value for e in C9_SENSITIVE_EVENTS if e not in self.event_types]
+        if missing:
+            raise ValueError(f"spec C9: these event types must stay sensitive: {missing}")
+        return self
+
+
+class EditorialFile(StrictModel):
+    version: int = 1
+    #: auto (published when every check passes) | semi (a human approves every item) |
+    #: manual (held until an admin publishes it); per event type, else ``default_mode``
+    default_mode: Literal["auto", "semi", "manual"] = "semi"
+    modes: dict[EventType, Literal["auto", "semi", "manual"]] = {}
+    auto_publish: AutoPublishConfig = AutoPublishConfig()
+    sensitive: SensitiveConfig = SensitiveConfig()
+    review: ReviewConfig = ReviewConfig()
+    #: hashtag per event type (added after the sport/competition ones, within the limit)
+    event_hashtags: dict[EventType, str] = {}
+
+    def mode_for(self, event_type: str) -> str:
+        try:
+            return self.modes.get(EventType(event_type), self.default_mode)
+        except ValueError:
+            return self.default_mode
+
+
+# --------------------------------------------------------------------------------------------
+# glossary.yaml (spec C3: Persian names; owner-edited)
+# --------------------------------------------------------------------------------------------
+
+
+class GlossaryEntry(StrictModel):
+    original: str = Field(min_length=2)
+    fa: str = Field(min_length=1)
+    kind: Literal["player", "team", "coach", "competition", "venue", "organization", "person"]
+    sport: str | None = None
+    aliases: list[str] = []
+    #: True only when a human checked the Persian spelling (never set by the AI)
+    verified: bool = False
+
+
+class GlossaryFile(StrictModel):
+    version: int = 1
+    names: list[GlossaryEntry] = []
 
 
 class AppConfig(StrictModel):
     sources: SourcesFile
     sports: SportsFile
     pipeline: PipelineConfig
+    editorial: EditorialFile = EditorialFile()
+    glossary: GlossaryFile = GlossaryFile()
 
     @model_validator(mode="after")
     def _references(self) -> AppConfig:
@@ -258,6 +427,14 @@ class AppConfig(StrictModel):
 
     def source(self, source_id: str) -> SourceConfig | None:
         return next((s for s in self.sources.sources if s.id == source_id), None)
+
+    def with_ai(self, **changes: Any) -> AppConfig:
+        ai = self.pipeline.ai.model_copy(update=changes)
+        pipeline = self.pipeline.model_copy(update={"ai": ai})
+        return self.model_copy(update={"pipeline": pipeline})
+
+    def with_editorial(self, **changes: Any) -> AppConfig:
+        return self.model_copy(update={"editorial": self.editorial.model_copy(update=changes)})
 
     def with_publish(self, **changes: Any) -> AppConfig:
         """A copy with publish settings replaced (env overrides: MAX_POSTS_PER_RUN …)."""

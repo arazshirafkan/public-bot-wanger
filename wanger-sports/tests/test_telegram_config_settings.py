@@ -176,7 +176,7 @@ def test_real_config_is_valid() -> None:
 
 
 def test_invalid_sport_reference(tmp_path: Path) -> None:
-    for name in ("sports.yaml", "pipeline.yaml"):
+    for name in ("sports.yaml", "pipeline.yaml", "editorial.yaml", "glossary.yaml"):
         (tmp_path / name).write_text((ROOT / "config" / name).read_text("utf-8"), "utf-8")
     (tmp_path / "sources.yaml").write_text(
         "sources:\n  - {id: bad, name: Bad, language: en, sport: quidditch,"

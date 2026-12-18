@@ -28,8 +28,12 @@ class Transport(StrEnum):
 
 
 class ArticleStatus(StrEnum):
-    NEW = "new"  # stored, waiting for classification
-    QUEUED = "queued"  # classified, waiting for its publish job
+    NEW = "new"  # stored, waiting for the queue stage
+    AI_PENDING = "ai_pending"  # waiting for its Persian summary (Phase 2)
+    PENDING_REVIEW = "pending_review"  # waiting for a human decision (Phase 2, spec C9)
+    HELD = "held"  # manual mode: held until an admin publishes it
+    REJECTED = "rejected"  # an admin said no
+    QUEUED = "queued"  # ready, waiting for its publish job
     PUBLISHED = "published"  # sent to a channel
     PREVIEWED = "previewed"  # a dry run showed it instead of sending it (never sent later)
     BASELINE = "baseline"  # first fetch of a source: stored and marked seen, never published
@@ -73,7 +77,7 @@ class PublishMode(StrEnum):
 
     DRY_RUN = "dry_run"  # default: everything but the send; posts are printed
     TEST = "test"  # send to WANGER_SPORTS_TELEGRAM_TEST_CHANNEL_ID only
-    MAIN = "main"  # refused until Phase 2 (translation) and the owner's go
+    MAIN = "main"  # Phase 2: the main channel, switched on by the owner (Persian posts only)
 
 
 class JobStatus(StrEnum):
@@ -87,7 +91,22 @@ class JobStatus(StrEnum):
 class Stage(StrEnum):
     INGEST = "ingest"
     CLASSIFY = "classify"
+    AI = "ai"  # Phase 2: Persian summary + guard + scores
+    REVIEW = "review"  # Phase 2: human decisions
     PUBLISH = "publish"
+
+
+class SummaryOrigin(StrEnum):
+    AI = "ai"
+    REWRITE = "rewrite"
+    HUMAN = "human"
+
+
+class ReviewAction(StrEnum):
+    APPROVE = "approve"
+    PUBLISH = "publish"
+    EDIT = "edit"
+    REJECT = "reject"
 
 
 class RunStatus(StrEnum):
@@ -98,7 +117,7 @@ class RunStatus(StrEnum):
 
 
 class EventType(StrEnum):
-    """Spec C4. Phase 1 does not detect it (Phase 2/3 does); the column exists already."""
+    """Spec C4. Detected by the AI from Phase 2 ("Breaking" is a flag, not a type)."""
 
     MATCH_RESULT = "match_result"
     MATCH_PREVIEW = "match_preview"

@@ -27,6 +27,8 @@ PHASE1_TABLES = {
     "system_logs",
     "settings",
 }
+PHASE2_TABLES = {"ai_runs", "summaries", "review_requests", "name_glossary", "telegram_updates"}
+ALL_TABLES = PHASE1_TABLES | PHASE2_TABLES
 
 
 def alembic_config(url: str) -> Config:
@@ -66,18 +68,22 @@ def drift(url: str) -> list[object]:
 def roundtrip(url: str) -> None:
     cfg = alembic_config(url)
     command.downgrade(cfg, "base")  # a clean start even after an interrupted earlier run
-    command.upgrade(cfg, "head")
+    command.upgrade(cfg, "0001")
     assert tables(url) == PHASE1_TABLES
+    command.upgrade(cfg, "head")
+    assert tables(url) == ALL_TABLES
     assert drift(url) == []
+    command.downgrade(cfg, "0001")
+    assert tables(url) == PHASE1_TABLES
     command.downgrade(cfg, "base")
     assert tables(url) == set()
     command.upgrade(cfg, "head")  # and up again: downgrade left nothing behind
-    assert tables(url) == PHASE1_TABLES
+    assert tables(url) == ALL_TABLES
     command.downgrade(cfg, "base")
 
 
-def test_metadata_has_only_phase1_tables() -> None:
-    assert set(Base.metadata.tables) == PHASE1_TABLES
+def test_metadata_has_phase1_and_phase2_tables() -> None:
+    assert set(Base.metadata.tables) == ALL_TABLES
 
 
 def test_sqlite_upgrade_downgrade(tmp_path: Path) -> None:
