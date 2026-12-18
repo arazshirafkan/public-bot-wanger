@@ -70,6 +70,22 @@ def normalize_url(raw: str, policy: UrlPolicy) -> str | None:
     return urlunsplit((scheme, netloc, _normalize_path(parts.path), query, ""))
 
 
+def clean_link(raw: str, policy: UrlPolicy) -> str:
+    """The link to show people: the original URL with only the tracking parameters removed
+    (host, path and the other parameters untouched, unlike ``normalize_url``)."""
+    try:
+        parts = urlsplit(raw)
+    except ValueError:
+        return raw
+    if not parts.query:
+        return raw
+    pairs = parse_qsl(parts.query, keep_blank_values=True)
+    kept = [(k, v) for k, v in pairs if not policy.is_tracking(k)]
+    if len(kept) == len(pairs):
+        return raw
+    return urlunsplit((parts.scheme, parts.netloc, parts.path, urlencode(kept), parts.fragment))
+
+
 def url_key(canonical_url: str) -> str:
     """Scheme-less form, so http:// and https:// copies of a link match each other."""
     return canonical_url.split("://", 1)[-1]

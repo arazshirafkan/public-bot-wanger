@@ -36,7 +36,7 @@ dedup:
   # Level 1: normalized URLs. Parameters dropped from every URL (case-insensitive):
   tracking_params: [fbclid, gclid, dclid, msclkid, yclid, mc_cid, mc_eid, ocid, cmpid, cmp, ito,
                     smid, s_cid, ref, ref_src, refsrc, src, source, feature, igshid, spm, rss,
-                    xtor, guccounter, __twitter_impression, _ga, _gl, mkt_tok, sh, sr_share]
+                    xtor, guccounter, __twitter_impression, _ga, _gl, mkt_tok, sh, sr_share, ex_cid]
   tracking_param_prefixes: [utm_, at_, ns_, pk_, mtm_, hsa_, oly_]
   strip_host_prefixes: ["www.", "m."]
   # Level 2a (text): SimHash prefilter over 2-word shingles, then token-set Jaccard and the

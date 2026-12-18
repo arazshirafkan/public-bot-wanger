@@ -14,6 +14,10 @@ command runs in Actions as the read-only `sources test`.
 | `varzesh3` | robots.txt unreachable from the build machine (blocked) | owner: choose Persian sources; try from another network |
 | `isna-sport` | robots.txt timed out from the build machine | as above |
 
+**From GitHub Actions** (the CI smoke run, same day): 28 ok — `hltv` answered **HTTP 403** to the
+GitHub-hosted runner (it works from the build machine). It stays active for now: the run goes on
+without it, and its circuit breaker pauses it after 4 failed runs. Owner: keep, or deactivate.
+
 Notes: `formula1-com` items carry no dates (they are stored with the fetch time) and the feed
 declares `us-ascii` while being UTF-8 (parsed fine). Multi-sport feeds put items they cannot
 classify into `other` (#ورزش) — by design, rather than guessing.

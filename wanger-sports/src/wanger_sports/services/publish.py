@@ -37,6 +37,8 @@ from wanger_sports.domain.enums import (
     Stage,
 )
 from wanger_sports.domain.freshness import too_old
+from wanger_sports.domain.normalize import url_policy
+from wanger_sports.domain.urls import clean_link
 from wanger_sports.formatting.post import render_post
 from wanger_sports.formatting.telegram_html import split_html
 from wanger_sports.ports import BotApi, RateLimiter
@@ -206,7 +208,7 @@ class PublishService:
         return render_post(
             title=article.title_original,
             source_name=source.name if source else article.source_id,
-            url=article.url,
+            url=clean_link(article.url, url_policy(self._cfg.pipeline.dedup)),
             hashtags=hashtags,
             limit=self._cfg.pipeline.publish.message_limit,
         )

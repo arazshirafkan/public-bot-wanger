@@ -139,3 +139,19 @@ def test_atom_feed() -> None:
         "https://motor.example/motogp/practice/",
     ]
     assert "<b>" in parsed.entries[0].summary_html  # sanitized HTML, removed at normalize
+
+
+def test_posted_link_drops_only_tracking_params() -> None:
+    from wanger_sports.config.loader import load_config
+    from wanger_sports.domain.urls import clean_link
+
+    from .conftest import ROOT
+
+    policy = url_policy(load_config(ROOT / "config", env={}).pipeline.dedup)
+    raw = "https://www.bbc.co.uk/sport/football/articles/x1/?at_medium=RSS&at_campaign=rss"
+    assert clean_link(raw, policy) == "https://www.bbc.co.uk/sport/football/articles/x1/"
+    assert clean_link("https://m.ex.com/a?id=7&utm_source=x#top", policy) == (
+        "https://m.ex.com/a?id=7#top"
+    )
+    untouched = "https://www.ex.com/a/?b=2&a=1"
+    assert clean_link(untouched, policy) == untouched

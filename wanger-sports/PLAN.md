@@ -77,6 +77,8 @@ test `tests/test_dedup.py` checks every pair, so a threshold change that breaks 
   from the build machine) and decide on `uefa` (invalid XML) and `mma-fighting` (HTTP 404).
 - **Owner:** create the bot, the test channel (bot as admin with "Post messages"), the free
   database, the secrets and variables (README).
+- `hltv` returns HTTP 403 to GitHub's runners (works elsewhere): the circuit breaker pauses it;
+  the owner decides whether to keep it.
 - `formula1-com` items are undated: they get the fetch time, so the freshness rule cannot see
   their real age (low risk: the first fetch is baseline, and later items really are new).
 - Multi-sport feeds put many items into `other` (BBC Sport: 23 of 50) — by design (no guessing);
