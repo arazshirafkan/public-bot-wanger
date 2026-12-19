@@ -309,6 +309,37 @@ async def _ai_check(settings: Settings, _args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+async def _data_check(settings: Settings, _args: argparse.Namespace) -> int:
+    """One real football-data.org request (today's matches): is the key working? Nothing is
+    stored or published. The key is never printed."""
+    from datetime import UTC, datetime
+
+    import httpx
+
+    from wanger_sports.adapters.sportsdata.football_data import (
+        FootballDataProvider,
+        SportsDataError,
+    )
+
+    config = _load(settings)
+    if settings.football_data_key is None:
+        _out("✖ WANGER_SPORTS_FOOTBALL_DATA_KEY is not set (sports data is optional)")
+        return EXIT_SETUP
+    cfg = config.pipeline.sports_data
+    today = datetime.now(UTC).date()
+    async with httpx.AsyncClient() as http:
+        provider = FootballDataProvider(settings.football_data_key, http, cfg)
+        try:
+            found, skipped = await provider.matches(today, today, list(cfg.competitions))
+        except SportsDataError as exc:
+            _out(f"✖ sports data check failed: {str(exc)[:300]}")
+            return EXIT_SETUP
+    _out(f"✔ football-data.org works: {len(found)} matches today ({skipped} unreadable)")
+    for m in found[:10]:
+        _out(f"  {m.competition_code} {m.home.name} – {m.away.name}: {m.status} {m.score or ''}")
+    return EXIT_OK
+
+
 async def _db_check(settings: Settings, _args: argparse.Namespace) -> int:
     if settings.database_url is None:
         _out("✖ WANGER_SPORTS_DATABASE_URL is not set")
@@ -359,6 +390,7 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser("validate-config", help="load and validate config/*.yaml")
     sub.add_parser("db-check", help="is the database at the latest migration?")
     sub.add_parser("ai-check", help="one real Gemini call on a made-up item (key/quota check)")
+    sub.add_parser("data-check", help="one real football-data.org request (key check)")
     mig = sub.add_parser("migrate", help="alembic upgrade (default) or downgrade")
     mig.add_argument("direction", nargs="?", choices=["upgrade", "downgrade"], default="upgrade")
     mig.add_argument("revision", nargs="?", default=None)
@@ -388,6 +420,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             return _run(_db_check(settings, args))
         if args.command == "ai-check":
             return _run(_ai_check(settings, args))
+        if args.command == "data-check":
+            return _run(_data_check(settings, args))
         if args.command == "migrate":
             return _migrate(settings, args)
     except ConfigError as exc:

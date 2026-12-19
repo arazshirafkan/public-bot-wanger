@@ -136,3 +136,26 @@ stories:                         # Phase 3: deterministic story clustering (ADR-
   syndication_min_jaccard: 0.8   # nearly the same text on two sites = one agency copy
   attach_before_ai: true         # a plain repeat of a prepared story costs no AI call
   max_open_stories: 500
+
+sports_data:                     # Phase 4: football-data.org free plan (spec C7), optional
+  enabled: true                  # needs WANGER_SPORTS_FOOTBALL_DATA_KEY; without it: skipped
+  requests_per_minute: 8         # free plan allows 10
+  max_requests_per_run: 4
+  matches_interval_minutes: 30   # yesterday → tomorrow, every tracked competition, 1 request
+  standings_interval_hours: 12
+  result_posts: true             # ⚽ final score from the data, no AI
+  result_post_max_age_hours: 6   # never old news
+  fixtures_post_hour: 10         # Tehran time; null = no daily fixtures post
+  cross_check: true              # a news score that differs from the data → a human
+  competitions:                  # provider code → competition id in sports.yaml
+    PL: premier_league
+    ELC: efl_championship
+    PD: la_liga
+    SA: serie_a
+    BL1: bundesliga
+    FL1: ligue_1
+    CL: champions_league
+    WC: world_cup
+  result_post_competitions: [PL, PD, SA, BL1, FL1, CL, WC]
+  standings_competitions: [PL, PD, SA, BL1, FL1]
+  fixtures_competitions: [PL, PD, SA, BL1, FL1, CL, WC]

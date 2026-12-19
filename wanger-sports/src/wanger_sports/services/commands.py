@@ -4,13 +4,16 @@ Only numeric ids from WANGER_SPORTS_OWNER_ID / WANGER_SPORTS_ADMIN_IDS are answe
 anyone else is ignored without a reply. Commands are read on the next run (getUpdates, ADR-013).
 
 /start /help · /status · /pending · /approve N · /publish N · /reject N · /names · /name ID [نام]
+Phase 4: /standings [CODE] · /fixtures
 """
 
 from __future__ import annotations
 
 import contextlib
 import logging
+from datetime import UTC, datetime, time, timedelta
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from wanger_sports.adapters.telegram.client import TelegramError
 from wanger_sports.adapters.telegram.types import Message
@@ -18,11 +21,15 @@ from wanger_sports.config.models import AppConfig
 from wanger_sports.db.repositories import Repositories
 from wanger_sports.domain.editorial import reason_fa
 from wanger_sports.domain.enums import ArticleStatus, ReviewAction
+from wanger_sports.domain.matches import STATUS_FA as MATCH_STATUS_FA
+from wanger_sports.domain.matches import tehran_time
 from wanger_sports.domain.text import to_persian_digits, truncate
 from wanger_sports.formatting.telegram_html import esc
+from wanger_sports.formatting.templates_fa import render_standings
 from wanger_sports.services.ai_stage import daily_quota, quota_day_start
 from wanger_sports.services.context import RunContext
 from wanger_sports.services.review import ReviewService
+from wanger_sports.services.sports_data import fa_team
 
 log = logging.getLogger("wanger_sports.commands")
 
@@ -36,6 +43,8 @@ HELP = """🤖 <b>Wanger Sports — دستورهای ادمین</b>
 /names — نام‌های تأییدنشدهٔ واژه‌نامه
 /name ID — تأیید املای نام شمارهٔ ID
 /name ID املای درست — تأیید با املای تازه
+/standings [PL] — جدول لیگ (PL، PD، SA، BL1، FL1)
+/fixtures — بازی‌های امروز
 
 دستورها و دکمه‌ها در اجرای بعدی ربات (چند دقیقه) خوانده می‌شوند."""
 
@@ -87,6 +96,8 @@ class CommandService:
             "reject": self._decision(ReviewAction.REJECT),
             "names": self._names,
             "name": self._name,
+            "standings": self._standings,
+            "fixtures": self._fixtures,
         }.get(command)
         if handler is None:
             await self.reply(ctx, message.chat.id, "دستور ناشناخته. /help")
@@ -187,3 +198,49 @@ class CommandService:
         await repos.glossary.verify(row, sender, ctx.now(), new_fa)
         await repos.commit()
         return f"✅ تأیید شد: {esc(row.original_name)} → {esc(row.name_fa)}"
+
+    # ---------------------------------------------------------------- Phase 4 (sports data)
+    async def _standings(self, repos: Repositories, ctx: RunContext, sender: int, args: str) -> str:
+        data = self._cfg.pipeline.sports_data
+        code = (args.split()[0] if args.split() else "PL").upper()
+        row = await repos.sports_data.standings(code)
+        if row is None or not row.rows:
+            known = "، ".join(data.standings_competitions)
+            return f"جدولی برای {esc(code)} ذخیره نشده. لیگ‌ها: {esc(known)}"
+        comp = self._cfg.sports.competition(data.competitions.get(code))
+        rows = []
+        for r in row.rows:
+            rows.append(
+                {
+                    **r,
+                    "name_fa": await fa_team(
+                        repos, str(r.get("team", "")), str(r.get("short_name", ""))
+                    ),
+                }
+            )
+        return render_standings(comp.name_fa if comp else code, rows)
+
+    async def _fixtures(self, repos: Repositories, ctx: RunContext, sender: int, args: str) -> str:
+        data = self._cfg.pipeline.sports_data
+        tz = ZoneInfo(self._cfg.pipeline.timezone)
+        day = ctx.now().astimezone(tz).date()
+        start = datetime.combine(day, time.min, tz).astimezone(UTC)
+        matches = await repos.sports_data.scheduled_between(
+            start, start + timedelta(days=1), list(data.competitions)
+        )
+        if not matches:
+            return "برای امروز بازی‌ای ذخیره نشده (داده از football-data.org)."
+        lines = ["📅 <b>بازی‌های امروز</b>"]
+        for m in matches[:30]:
+            home = await fa_team(repos, m.home_name, m.home_short)
+            away = await fa_team(repos, m.away_name, m.away_short)
+            score = (
+                f" {fa(m.home_score)}-{fa(m.away_score)}"
+                if m.home_score is not None and m.away_score is not None
+                else ""
+            )
+            lines.append(
+                f"• {tehran_time(m.scheduled_at)} {esc(home)} – {esc(away)}{score}"
+                f" ({esc(MATCH_STATUS_FA.get(m.status, m.status))})"
+            )
+        return "\n".join(lines)

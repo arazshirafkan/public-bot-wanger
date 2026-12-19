@@ -8,7 +8,7 @@ asked for all remaining phases (3–7) in one go, with one report at the end.
 | 1 | Collection, normalization, rule-based sport classification, dedup levels 1–2, Telegram publishing to the **test** channel, CLI, Actions | ✅ built (2026-12-18) |
 | 2 | AI (Gemini free tier) translation + summary, entity extraction with the glossary, importance and confidence, **basic human review**, publishing to the main channel (after the owner's approval) | ✅ built (2026-12-18) |
 | 3 | Story clustering, transfer/injury intelligence, multi-source verification, contradictions, claim/evidence | ✅ built (2026-12-19) |
-| 4 | Sports data provider: fixtures, results, lineups, standings (live score if a free option exists) | ⏳ |
+| 4 | Sports data provider: fixtures, results, lineups, standings (live score if a free option exists) | ✅ built (2026-12-19): fixtures, results, standings; line-ups and live scores not free (see below) |
 | 5 | Breaking, trending, transfer sagas, timelines, related news | ⏳ |
 | 6 | Full admin bot, analytics, daily/weekly reports, AI cost tracking, source reliability history | ⏳ |
 | 7 | Web dashboard, full multi-channel, multilingual, recommendation | ⏳ |
@@ -109,6 +109,26 @@ The roadmap's design is in `ARCHITECTURE.md` §Future (spec section C).
 - **Migration 0003** (story_clusters, claims, evidence, transfers, injuries, suspensions,
   `articles.story_id/story_role`), status `merged`.
 
+## Phase 4 — what is built
+
+- **football-data.org free plan** behind `SportsDataProvider` (`adapters/sportsdata/`): key only
+  in the `X-Auth-Token` header (secret `WANGER_SPORTS_FOOTBALL_DATA_KEY`), one fixed host, 8
+  requests/min (plan: 10), ≤ 4 per run. No key or any error → the stage is skipped; the news
+  pipeline never waits for it and no result is ever guessed.
+- **Tables** (migration 0004): `teams`, `matches` (C2 fields, status scheduled / live /
+  finished / postponed / cancelled / suspended), `standings` (latest table per competition).
+- **Posts from data (no AI):** ⚽ «نتیجهٔ نهایی» when the provider first reports a tracked match
+  finished (≤ 6 h; Persian team names from the glossary, else the original), and once a day
+  after 10:00 Tehran «📅 بازی‌های امروز» (kick-off in Tehran time). Same never-twice claim.
+- **Cross-check (C7):** a news report naming both teams of one finished match: a different score
+  → human review with «⚠️ گزارش‌های متفاوت» (football-data.org vs the outlet); the same score →
+  one more independent source.
+- **Commands:** `/standings [PL|PD|SA|BL1|FL1]`, `/fixtures`. **CLI:** `data-check`.
+- **Live scores / line-ups (C7 report):** the free plan has no line-ups or statistics and its
+  scores are delayed; live scores also need an always-on process (not a 5–15 min Actions cron).
+  Free options checked: football-data.org (free: delayed, 12 competitions, 10 req/min) is the
+  one used. Live score = a paid plan + the always-on server (`deploy/`) — the owner's decision.
+
 ## Dedup thresholds (measured on `tests/fixtures/dedup_pairs.yaml`)
 
 Level 1 — exact: the same canonical URL key, the same feed GUID, or the same content hash (only
@@ -138,6 +158,15 @@ same numbers. Window: 72 hours.
 test `tests/test_dedup.py` checks every pair, so a threshold change that breaks one fails CI.
 
 ## Real TODOs
+
+Phase 4:
+
+- **Owner (optional):** register at football-data.org (free plan), save the key as the secret
+  `WANGER_SPORTS_FOOTBALL_DATA_KEY`, run `data-check` from Actions. **Not tested with the real
+  API** (no key here): the tests use recorded-shape JSON and a mock transport.
+- **Owner:** check the glossary spellings of the clubs (result posts use them).
+- Basketball / F1 / tennis data: no reliable free API found that fits; the port is ready for
+  another adapter.
 
 Phase 3:
 

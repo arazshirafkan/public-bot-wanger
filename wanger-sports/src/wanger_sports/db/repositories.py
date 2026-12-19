@@ -21,6 +21,7 @@ from wanger_sports.db.tables import (
     Claim,
     Evidence,
     InjuryRecord,
+    Match,
     NameGlossary,
     ProcessingJob,
     PublishedPost,
@@ -29,10 +30,12 @@ from wanger_sports.db.tables import (
     Source,
     SourceHealth,
     Sport,
+    Standing,
     StoryCluster,
     Summary,
     SuspensionRecord,
     SystemLog,
+    Team,
     TelegramUpdate,
     TransferRecord,
 )
@@ -45,6 +48,7 @@ from wanger_sports.domain.enums import (
     PostStatus,
     Stage,
 )
+from wanger_sports.domain.matches import FINISHED, MatchData, StandingRow, TeamRef
 from wanger_sports.domain.text import normalize_for_match
 
 LOCK_PREFIX = "lock:"
@@ -483,6 +487,49 @@ class PostRepo:
         inserted = (await self.s.execute(stmt)).first()
         if inserted is None:
             # A definite failure may be retried while attempts remain — still one claimant only.
+            retried = await self.s.execute(
+                sa.update(PublishedPost)
+                .where(
+                    PublishedPost.idempotency_key == key,
+                    PublishedPost.status == PostStatus.FAILED.value,
+                    PublishedPost.attempts < max_attempts,
+                )
+                .values(
+                    status=PostStatus.CLAIMED.value,
+                    claimed_by=run_id,
+                    claimed_at=now,
+                    attempts=PublishedPost.attempts + 1,
+                    updated_at=now,
+                )
+                .returning(PublishedPost.id)
+            )
+            if retried.first() is None:
+                return None
+        return await self.get(key)
+
+    async def claim_key(
+        self, *, key: str, channel_id: int, run_id: str, now: datetime, max_attempts: int = 3
+    ) -> PublishedPost | None:
+        """Phase 4: a post that is not an article (a match result, the fixtures of a day):
+        the same never-twice claim, on its own idempotency key."""
+        stmt = (
+            _insert(self.s, PublishedPost)
+            .values(
+                idempotency_key=key,
+                article_id=None,
+                channel_id=channel_id,
+                status=PostStatus.CLAIMED.value,
+                message_ids=[],
+                attempts=1,
+                claimed_by=run_id,
+                claimed_at=now,
+                created_at=now,
+                updated_at=now,
+            )
+            .on_conflict_do_nothing()
+            .returning(PublishedPost.id)
+        )
+        if (await self.s.execute(stmt)).first() is None:
             retried = await self.s.execute(
                 sa.update(PublishedPost)
                 .where(
@@ -1143,6 +1190,143 @@ class IntelRepo:
         return list((await self.s.scalars(stmt)).all())
 
 
+class SportsDataRepo:
+    """Phase 4: teams, matches and standings from the data provider."""
+
+    def __init__(self, session: AsyncSession) -> None:
+        self.s = session
+
+    async def _team(self, provider: str, sport: str, team: TeamRef, now: datetime) -> None:
+        row = await self.s.scalar(
+            sa.select(Team).where(Team.provider == provider, Team.external_id == team.external_id)
+        )
+        if row is None:
+            self.s.add(
+                Team(
+                    provider=provider,
+                    external_id=team.external_id,
+                    sport=sport,
+                    original_name=team.name,
+                    short_name=team.short_name,
+                    tla=team.tla,
+                    aliases=[],
+                    updated_at=now,
+                )
+            )
+        else:
+            row.original_name, row.short_name, row.tla = team.name, team.short_name, team.tla
+            row.updated_at = now
+
+    async def upsert_match(
+        self, data: MatchData, competition: str | None, now: datetime
+    ) -> tuple[Match, bool]:
+        """Store the provider's view; True when this run is the first to see it finished."""
+        await self._team(data.provider, data.sport, data.home, now)
+        await self._team(data.provider, data.sport, data.away, now)
+        row = await self.s.scalar(
+            sa.select(Match).where(
+                Match.provider == data.provider, Match.external_id == data.external_id
+            )
+        )
+        if row is None:
+            row = Match(
+                provider=data.provider,
+                external_id=data.external_id,
+                sport=data.sport,
+                sources=[data.provider],
+            )
+            self.s.add(row)
+        newly_finished = data.status == FINISHED and row.finished_seen_at is None
+        row.competition_code = data.competition_code
+        row.competition = competition
+        row.season = data.season
+        row.matchday = data.matchday
+        row.stage = data.stage[:32]
+        row.home_team_id, row.away_team_id = data.home.external_id, data.away.external_id
+        row.home_name, row.away_name = data.home.name, data.away.name
+        row.home_short, row.away_short = data.home.short_name, data.away.short_name
+        row.scheduled_at = data.scheduled_at
+        row.status = data.status
+        row.home_score, row.away_score = data.home_score, data.away_score
+        row.winner = data.winner
+        row.venue, row.referee = data.venue[:200], data.referee[:200]
+        row.updated_at = now
+        if newly_finished:
+            row.finished_seen_at = now
+        await self.s.flush()
+        return row, newly_finished
+
+    async def finished_between(self, start: datetime, end: datetime) -> list[Match]:
+        stmt = (
+            sa.select(Match)
+            .where(
+                Match.status == FINISHED,
+                Match.scheduled_at >= start,
+                Match.scheduled_at <= end,
+                Match.home_score.is_not(None),
+            )
+            .order_by(Match.scheduled_at)
+        )
+        return list((await self.s.scalars(stmt)).all())
+
+    async def scheduled_between(
+        self, start: datetime, end: datetime, codes: Sequence[str]
+    ) -> list[Match]:
+        stmt = (
+            sa.select(Match)
+            .where(
+                Match.scheduled_at >= start,
+                Match.scheduled_at < end,
+                Match.competition_code.in_(list(codes)),
+            )
+            .order_by(Match.scheduled_at)
+        )
+        return list((await self.s.scalars(stmt)).all())
+
+    async def result_pending(self, since: datetime, codes: Sequence[str]) -> list[Match]:
+        stmt = (
+            sa.select(Match)
+            .where(
+                Match.status == FINISHED,
+                Match.result_posted_at.is_(None),
+                Match.finished_seen_at >= since,
+                Match.home_score.is_not(None),
+                Match.competition_code.in_(list(codes)),
+            )
+            .order_by(Match.scheduled_at)
+        )
+        return list((await self.s.scalars(stmt)).all())
+
+    async def save_standings(
+        self,
+        provider: str,
+        code: str,
+        competition: str | None,
+        rows: Sequence[StandingRow],
+        now: datetime,
+    ) -> None:
+        row = await self.s.scalar(
+            sa.select(Standing).where(
+                Standing.provider == provider, Standing.competition_code == code
+            )
+        )
+        if row is None:
+            row = Standing(provider=provider, competition_code=code)
+            self.s.add(row)
+        row.competition = competition
+        row.rows = [r.as_dict() for r in rows]
+        row.fetched_at = now
+        await self.s.flush()
+
+    async def standings(self, code: str) -> Standing | None:
+        return await self.s.scalar(
+            sa.select(Standing).where(Standing.competition_code == code.upper())
+        )
+
+    async def all_standings(self) -> list[Standing]:
+        return list((await self.s.scalars(sa.select(Standing))).all())
+
+
 class Repositories:
     """One unit of work: all repositories share one session (one transaction until commit)."""
 
@@ -1165,6 +1349,7 @@ class Repositories:
         self.stories = StoryRepo(session)
         self.claims = ClaimRepo(session)
         self.intel = IntelRepo(session)
+        self.sports_data = SportsDataRepo(session)
 
     async def commit(self) -> None:
         await self.session.commit()

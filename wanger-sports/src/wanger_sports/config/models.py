@@ -334,6 +334,44 @@ class StoriesConfig(StrictModel):
     max_open_stories: int = Field(default=500, ge=10)
 
 
+class SportsDataConfig(StrictModel):
+    """Phase 4 (spec C7): football-data.org free plan. Separate from the news pipeline: without a
+    key (or on any error) the news pipeline runs exactly as before and no result is guessed."""
+
+    enabled: bool = True
+    base_url: str = "https://api.football-data.org/v4"
+    timeout_seconds: float = Field(default=15, gt=0)
+    #: free plan: 10 requests/minute; we stay well below
+    requests_per_minute: int = Field(default=8, ge=1, le=10)
+    max_requests_per_run: int = Field(default=4, ge=1, le=20)
+    matches_interval_minutes: int = Field(default=30, ge=5)
+    standings_interval_hours: float = Field(default=12, gt=0)
+    days_back: int = Field(default=1, ge=0, le=3)
+    days_ahead: int = Field(default=1, ge=0, le=3)
+    #: provider competition code → our competition id (config/sports.yaml)
+    competitions: dict[str, str] = {
+        "PL": "premier_league",
+        "ELC": "efl_championship",
+        "PD": "la_liga",
+        "SA": "serie_a",
+        "BL1": "bundesliga",
+        "FL1": "ligue_1",
+        "CL": "champions_league",
+        "WC": "world_cup",
+    }
+    #: result posts only for these (the others are stored and cross-checked)
+    result_post_competitions: list[str] = ["PL", "PD", "SA", "BL1", "FL1", "CL", "WC"]
+    result_posts: bool = True
+    #: a match finished longer ago than this gets no result post (never old news)
+    result_post_max_age_hours: float = Field(default=6, gt=0)
+    standings_competitions: list[str] = ["PL", "PD", "SA", "BL1", "FL1"]
+    #: the daily fixtures post, at this hour (Asia/Tehran); None = off
+    fixtures_post_hour: int | None = Field(default=10, ge=0, le=23)
+    fixtures_competitions: list[str] = ["PL", "PD", "SA", "BL1", "FL1", "CL", "WC"]
+    #: a news score that differs from the data goes to a human
+    cross_check: bool = True
+
+
 class PipelineConfig(StrictModel):
     timezone: str = "Asia/Tehran"
     http: HttpConfig = HttpConfig()
@@ -348,6 +386,7 @@ class PipelineConfig(StrictModel):
     guard: GuardConfig = GuardConfig()
     scoring: ScoringConfig = ScoringConfig()
     stories: StoriesConfig = StoriesConfig()
+    sports_data: SportsDataConfig = SportsDataConfig()
 
 
 # --------------------------------------------------------------------------------------------

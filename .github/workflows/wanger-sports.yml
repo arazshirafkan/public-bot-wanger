@@ -26,7 +26,7 @@ on:
       command:
         description: What to run
         type: choice
-        options: [run-once, run-once --dry-run, migrate, db-check, ai-check, sources test]
+        options: [run-once, run-once --dry-run, migrate, db-check, ai-check, data-check, sources test]
         default: run-once
       trigger:
         description: Who started it (an external timer sends "cron")
@@ -107,6 +107,7 @@ jobs:
       WANGER_SPORTS_BOT_TOKEN: ${{ secrets.WANGER_SPORTS_BOT_TOKEN }}
       WANGER_SPORTS_DATABASE_URL: ${{ secrets.WANGER_SPORTS_DATABASE_URL }}
       WANGER_SPORTS_GEMINI_API_KEY: ${{ secrets.WANGER_SPORTS_GEMINI_API_KEY }}
+      WANGER_SPORTS_FOOTBALL_DATA_KEY: ${{ secrets.WANGER_SPORTS_FOOTBALL_DATA_KEY }}
       # Public settings (not secrets): repository variables.
       WANGER_SPORTS_OWNER_ID: ${{ vars.WANGER_SPORTS_OWNER_ID }}
       WANGER_SPORTS_ADMIN_IDS: ${{ vars.WANGER_SPORTS_ADMIN_IDS }}
@@ -156,6 +157,7 @@ jobs:
             "migrate")            python -m wanger_sports migrate ;;
             "db-check")           python -m wanger_sports db-check ;;
             "ai-check")           python -m wanger_sports ai-check ;;
+            "data-check")         python -m wanger_sports data-check ;;
             "sources test")       python -m wanger_sports sources test ;;
             *) echo "unknown command: $COMMAND"; exit 1 ;;
           esac

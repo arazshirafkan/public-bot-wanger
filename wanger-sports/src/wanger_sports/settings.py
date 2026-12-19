@@ -44,6 +44,8 @@ class Settings(BaseSettings):
     bot_token: SecretStr | None = None
     database_url: SecretStr | None = None
     gemini_api_key: SecretStr | None = None  # Phase 2: Persian summaries (Gemini free tier)
+    #: Phase 4: football-data.org free plan (fixtures, results, standings); empty = no data
+    football_data_key: SecretStr | None = None
     #: the owner's numeric Telegram id. Read from the environment, never hard-coded.
     owner_id: int | None = None
     admin_ids: str = ""  # comma-separated numeric ids, besides the owner
@@ -61,7 +63,9 @@ class Settings(BaseSettings):
     log_format: Literal["json", "text"] = "json"
     telegram_api_base: str = "https://api.telegram.org"
 
-    @field_validator("bot_token", "database_url", "gemini_api_key", mode="before")
+    @field_validator(
+        "bot_token", "database_url", "gemini_api_key", "football_data_key", mode="before"
+    )
     @classmethod
     def _empty_is_none(cls, value: object) -> object:
         if isinstance(value, str):
@@ -114,6 +118,11 @@ class Settings(BaseSettings):
         """Secret values, for log redaction."""
         return [
             s.get_secret_value()
-            for s in (self.bot_token, self.database_url, self.gemini_api_key)
+            for s in (
+                self.bot_token,
+                self.database_url,
+                self.gemini_api_key,
+                self.football_data_key,
+            )
             if s is not None and s.get_secret_value()
         ]

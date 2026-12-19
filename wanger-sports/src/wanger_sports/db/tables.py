@@ -8,6 +8,7 @@ Phase 2 (migration 0002): ai_runs, summaries, review_requests, name_glossary, te
 and the summary/score/review columns of ``articles``.
 Phase 3 (migration 0003): story_clusters, claims, evidence, transfers, injuries, suspensions,
 and ``articles.story_id`` / ``story_role``.
+Phase 4 (migration 0004): teams, matches, standings (spec C2/C7, from the data provider).
 The tables of later phases are designed in ARCHITECTURE.md and get their own migrations.
 """
 
@@ -477,3 +478,71 @@ class SuspensionRecord(Base):
     length: Mapped[str] = mapped_column(sa.String(200), server_default="")  # only if stated
     source_id: Mapped[str] = mapped_column(sa.String(64))
     reported_at: Mapped[datetime] = mapped_column(index=True)
+
+
+# ------------------------------------------------------------------------------ Phase 4
+
+
+class Team(Base):
+    """Spec C2 Team, as the data provider names it (``name_fa`` comes from the glossary)."""
+
+    __tablename__ = "teams"
+    __table_args__ = (sa.UniqueConstraint("provider", "external_id"),)
+    id: Mapped[int] = mapped_column(BigId, primary_key=True, autoincrement=True)
+    provider: Mapped[str] = mapped_column(sa.String(32))
+    external_id: Mapped[str] = mapped_column(sa.String(64))
+    sport: Mapped[str] = mapped_column(sa.String(32))
+    original_name: Mapped[str] = mapped_column(sa.String(200))
+    short_name: Mapped[str] = mapped_column(sa.String(120), server_default="")
+    tla: Mapped[str] = mapped_column(sa.String(8), server_default="")
+    aliases: Mapped[list[str]] = mapped_column(JSONType, default=list)
+    updated_at: Mapped[datetime] = mapped_column()
+
+
+class Match(Base):
+    """Spec C2 Match. Scores only as the provider states them (never guessed)."""
+
+    __tablename__ = "matches"
+    __table_args__ = (
+        sa.UniqueConstraint("provider", "external_id"),
+        sa.Index("ix_matches_status_scheduled_at", "status", "scheduled_at"),
+    )
+    id: Mapped[int] = mapped_column(BigId, primary_key=True, autoincrement=True)
+    provider: Mapped[str] = mapped_column(sa.String(32))
+    external_id: Mapped[str] = mapped_column(sa.String(64))
+    sport: Mapped[str] = mapped_column(sa.String(32))
+    competition_code: Mapped[str] = mapped_column(sa.String(16))
+    competition: Mapped[str | None] = mapped_column(sa.String(48))  # our id (sports.yaml)
+    season: Mapped[str] = mapped_column(sa.String(16), server_default="")
+    matchday: Mapped[int | None] = mapped_column(sa.Integer)
+    stage: Mapped[str] = mapped_column(sa.String(32), server_default="")
+    home_team_id: Mapped[str] = mapped_column(sa.String(64))
+    away_team_id: Mapped[str] = mapped_column(sa.String(64))
+    home_name: Mapped[str] = mapped_column(sa.String(200))
+    away_name: Mapped[str] = mapped_column(sa.String(200))
+    home_short: Mapped[str] = mapped_column(sa.String(120), server_default="")
+    away_short: Mapped[str] = mapped_column(sa.String(120), server_default="")
+    scheduled_at: Mapped[datetime] = mapped_column()
+    status: Mapped[str] = mapped_column(sa.String(16))
+    home_score: Mapped[int | None] = mapped_column(sa.Integer)
+    away_score: Mapped[int | None] = mapped_column(sa.Integer)
+    winner: Mapped[str | None] = mapped_column(sa.String(8))
+    venue: Mapped[str] = mapped_column(sa.String(200), server_default="")
+    referee: Mapped[str] = mapped_column(sa.String(200), server_default="")
+    finished_seen_at: Mapped[datetime | None] = mapped_column()  # first run that saw it finished
+    result_posted_at: Mapped[datetime | None] = mapped_column()
+    sources: Mapped[list[str]] = mapped_column(JSONType, default=list)
+    updated_at: Mapped[datetime] = mapped_column()
+
+
+class Standing(Base):
+    """The latest table of a competition (one row per competition: a snapshot)."""
+
+    __tablename__ = "standings"
+    __table_args__ = (sa.UniqueConstraint("provider", "competition_code"),)
+    id: Mapped[int] = mapped_column(BigId, primary_key=True, autoincrement=True)
+    provider: Mapped[str] = mapped_column(sa.String(32))
+    competition_code: Mapped[str] = mapped_column(sa.String(16))
+    competition: Mapped[str | None] = mapped_column(sa.String(48))
+    rows: Mapped[list[dict[str, Any]]] = mapped_column(JSONType, default=list)
+    fetched_at: Mapped[datetime] = mapped_column()

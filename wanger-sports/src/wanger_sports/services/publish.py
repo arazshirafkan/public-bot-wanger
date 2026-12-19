@@ -469,6 +469,41 @@ class PublishService:
         await ctx.event(repos, "warning", "post_failed", article=article.id, error=str(exc)[:200])
         await repos.commit()
 
+    async def publish_text(
+        self, repos: Repositories, ctx: RunContext, target: Target, key: str, text: str
+    ) -> str:
+        """Phase 4: a post that is not an article (a match result, a day's fixtures), with the
+        same claim → send → record protocol. Returns sent | exists | preview | failed |
+        uncertain | rate_limited. A dry run prints it and records nothing."""
+        if target.mode is PublishMode.DRY_RUN or self._bot is None or target.chat is None:
+            ctx.out(f"--- [{key} → {target.key}] ---\n{text}\n")
+            return "preview"
+        channel = await self.channel_row(repos, ctx, target)
+        post = await repos.posts.claim_key(
+            key=f"{key}:{channel.id}", channel_id=channel.id, run_id=ctx.run_id, now=ctx.now()
+        )
+        if post is None:
+            return "exists"
+        await repos.commit()
+        try:
+            await self._limiter.wait(f"chat:{target.key}")
+            ids = await self._send(target, text)
+        except TelegramRateLimited as exc:
+            await repos.posts.finish(post, PostStatus.FAILED, ctx.now(), error=str(exc))
+            await repos.commit()
+            return "rate_limited"
+        except TelegramUncertain as exc:
+            await repos.posts.finish(post, PostStatus.UNCERTAIN, ctx.now(), error=str(exc))
+            await repos.commit()
+            return "uncertain"
+        except TelegramNotSent as exc:
+            await repos.posts.finish(post, PostStatus.FAILED, ctx.now(), error=str(exc))
+            await repos.commit()
+            return "failed"
+        await repos.posts.finish(post, PostStatus.SENT, ctx.now(), message_ids=ids, text=text)
+        await repos.commit()
+        return "sent"
+
     async def reconcile_stale_claims(self, repos: Repositories, ctx: RunContext) -> None:
         ttl = timedelta(minutes=self._cfg.pipeline.publish.claim_ttl_minutes)
         for post in await repos.posts.stale_claims(ctx.now() - ttl):

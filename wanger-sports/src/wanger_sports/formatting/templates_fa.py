@@ -22,6 +22,7 @@ import re
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 
+from wanger_sports.domain.matches import NamedMatch, fa, tehran_time
 from wanger_sports.domain.scoring import LABELS_FA
 from wanger_sports.domain.text import to_persian_digits, truncate
 from wanger_sports.domain.transfer import LEVEL_FA
@@ -238,3 +239,59 @@ def render_review_card(card: ReviewCard, preview_chars: int) -> str:
         blocks.append(original)
     blocks.append("دکمه‌ها در اجرای بعدی ربات خوانده می‌شوند (چند دقیقه).")
     return "\n\n".join(blocks)
+
+
+# ------------------------------------------------------------------------------ Phase 4 data
+
+DATA_SOURCE_NAME = "football-data.org"
+DATA_SOURCE_URL = "https://www.football-data.org"
+
+
+def render_result_post(match: NamedMatch, hashtags: Sequence[str] = ()) -> str:
+    """⚽ نتیجهٔ نهایی from the data provider (no AI, nothing added: spec C7)."""
+    score = f"{fa(match.home_score)} - {fa(match.away_score)}"
+    blocks = [
+        "⚽ <b>نتیجهٔ نهایی</b>",
+        f"<b>{esc(match.home_fa)} {score} {esc(match.away_fa)}</b>",
+        "\n".join(
+            [
+                f"🏆 {esc(match.competition_fa)}",
+                f"📊 منبع داده: {link(DATA_SOURCE_URL, DATA_SOURCE_NAME)}",
+            ]
+        ),
+    ]
+    tags = hashtags_line(hashtags)
+    if tags:
+        blocks.append(tags)
+    return "\n\n".join(blocks)
+
+
+def render_fixtures(day_fa: str, matches: Sequence[NamedMatch], limit: int = 4096) -> str:
+    """📅 today's matches, by competition, kick-off in Tehran time."""
+    blocks = [f"📅 <b>بازی‌های امروز</b> — {esc(day_fa)}"]
+    by_comp: dict[str, list[NamedMatch]] = {}
+    for m in matches:
+        by_comp.setdefault(m.competition_fa, []).append(m)
+    for comp, items in by_comp.items():
+        lines = [f"🏆 <b>{esc(comp)}</b>"]
+        for m in sorted(items, key=lambda x: x.scheduled_at):
+            lines.append(f"• {tehran_time(m.scheduled_at)} {esc(m.home_fa)} – {esc(m.away_fa)}")
+        blocks.append("\n".join(lines))
+    blocks.append(f"⏰ ساعت‌ها به وقت تهران · 📊 {link(DATA_SOURCE_URL, DATA_SOURCE_NAME)}")
+    text = "\n\n".join(blocks)
+    while utf16_len(text) > limit and len(blocks) > 2:
+        blocks.pop(-2)
+        text = "\n\n".join(blocks)
+    return text
+
+
+def render_standings(competition_fa: str, rows: Sequence[dict[str, object]], top: int = 20) -> str:
+    lines = [f"📋 <b>جدول {esc(competition_fa)}</b>", "رتبه · تیم · بازی · امتیاز"]
+    for row in rows[:top]:
+        name = str(row.get("name_fa") or row.get("team") or "")
+        lines.append(
+            f"{fa(row.get('position', ''))}. {esc(name)} · {fa(row.get('played', 0))} · "
+            f"<b>{fa(row.get('points', 0))}</b>"
+        )
+    lines.append(f"📊 {link(DATA_SOURCE_URL, DATA_SOURCE_NAME)}")
+    return "\n".join(lines)

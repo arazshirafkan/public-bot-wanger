@@ -198,6 +198,14 @@ only raise its confidence.
 lead wait for a human; the card and the post show «⚠️ گزارش‌های متفاوت» with each source's value.
 The system never picks a side (spec A6).
 
+**ADR-021 — sports data beside the news, never in its way (Phase 4).** football-data.org (free
+plan) is the first `SportsDataProvider`. Its stage runs after the inbox, is isolated like every
+stage, and is skipped without a key or on any provider error. Result and fixtures posts are
+rendered from the data only (no AI) and use `PublishService.publish_text`: the same claim →
+send → record protocol, keyed `result:<provider>:<id>` / `fixtures:<date>`. A match first seen
+long after it ended gets no post (B3: never old news). News scores are cross-checked against
+it: a mismatch is a contradiction (ADR-020), a match an extra independent source.
+
 ## Future (spec section C) — design, not built
 
 - **C1 taxonomy:** multi-sport from the start — a new sport is a row in `config/sports.yaml`
@@ -217,7 +225,7 @@ The system never picks a side (spec A6).
 - **C6 intelligence:** ✅ Phase 3 built transfer / injury / suspension / line-up handling, the
   confidence formula (ADR-017), independent sources, contradictions (ADR-020), claim/evidence,
   stories (ADR-018). Breaking, trending, sagas, timelines, related news: Phase 5.
-- **C7 sports data:** the `SportsDataProvider` port (get_matches, get_match, get_live_scores,
+- **C7 sports data:** ✅ Phase 4 (ADR-021). The `SportsDataProvider` port (get_matches, get_match, get_live_scores,
   get_team, get_player, get_standings, get_lineups, get_statistics) is defined in `ports.py`,
   separate from the news pipeline, which never depends on it. Live scores need an always-on
   process (not Actions); a free option will be checked and reported in Phase 4.

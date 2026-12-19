@@ -440,19 +440,26 @@ class StoryService:
         )
 
     def confidence(
-        self, article: Article, guard_state: str, placement: Placement | None
+        self,
+        article: Article,
+        guard_state: str,
+        placement: Placement | None,
+        *,
+        data_confirmed: bool = False,
+        data_mismatch: bool = False,
     ) -> scoring.Score:
+        """``data_confirmed``: the sports data states the same score (one more independent
+        source); ``data_mismatch``: it states another one (a contradiction)."""
         source = self._cfg.source(article.source_id)
         return scoring.confidence(
             reliability=source.reliability_score if source else 50,
             source_type=source.source_type if source else None,
             guard_state=guard_state,
             cfg=self._cfg.pipeline.scoring,
-            independent_sources=placement.independent if placement else 1,
+            independent_sources=(placement.independent if placement else 1) + int(data_confirmed),
             official_confirmation=placement.official if placement else False,
-            contradicted=bool(
-                placement and (placement.contradicted or placement.story.contradictions)
-            ),
+            contradicted=data_mismatch
+            or bool(placement and (placement.contradicted or placement.story.contradictions)),
         )
 
     async def _rescore_lead(self, repos: Repositories, story: StoryCluster) -> None:

@@ -46,6 +46,7 @@ from wanger_sports.db.repositories import Repositories
 from wanger_sports.db.tables import AIRun, Article, ProcessingJob, Summary
 from wanger_sports.domain import guard as guard_layer1
 from wanger_sports.domain import scoring, transfer
+from wanger_sports.domain import stories as st
 from wanger_sports.domain.editorial import Route, route, sensitive_reasons
 from wanger_sports.domain.enums import (
     ArticleStatus,
@@ -62,6 +63,7 @@ from wanger_sports.domain.quota import paced_allowance
 from wanger_sports.domain.summary import SummaryDraft
 from wanger_sports.domain.text import normalize_for_match, truncate
 from wanger_sports.services.context import RunContext
+from wanger_sports.services.sports_data import check_news, data_contradiction
 from wanger_sports.services.stories import NAME_TYPES as STORY_NAME_TYPES
 from wanger_sports.services.stories import StoryService, lowered_transfer_type
 
@@ -644,7 +646,24 @@ class AIStage:
         placement = await self._stories.place(
             repos, ctx, article, draft, item.text, self._spellings(draft)
         )
-        conf = self._stories.confidence(article, guard_state, placement)
+        data = None
+        if article.sport == "football" and st.family(draft.event_type) == "match":
+            data = await check_news(
+                repos, cfg, item.text, sorted(st.scores_in(item.text)), article.effective_at
+            )
+        mismatch = data is not None and data.verdict == "mismatch"
+        if mismatch and data is not None:
+            entry = data_contradiction(data, source.name if source else article.source_id)
+            if placement is not None:
+                placement.contradictions.append(entry)
+                placement.story.contradictions = [*placement.story.contradictions, entry]
+        conf = self._stories.confidence(
+            article,
+            guard_state,
+            placement,
+            data_confirmed=data is not None and data.verdict == "confirmed",
+            data_mismatch=mismatch,
+        )
         sensitive = sensitive_reasons(
             cfg.editorial,
             event_type=draft.event_type,
@@ -659,9 +678,9 @@ class AIStage:
             sensitive=sensitive,
             confidence=conf.value,
             importance=importance.value,
-            contradicted=bool(placement and placement.contradicted),
+            contradicted=mismatch or bool(placement and placement.contradicted),
         )
-        if placement is not None and placement.role is StoryRole.SUPPORT:
+        if placement is not None and placement.role is StoryRole.SUPPORT and not mismatch:
             decision = Route(ArticleStatus.MERGED, f"same story #{placement.story.id}")
         breaking = (
             importance.value >= cfg.editorial.breaking_importance_at_least
@@ -714,6 +733,7 @@ class AIStage:
                 if placement
                 else {}
             ),
+            **({"data_check": data.verdict, "data_match": data.match_id} if data else {}),
         }
         article.ai_attempts = item.job.attempts
         article.review_reason = None if decision.status is ArticleStatus.QUEUED else decision.reason
