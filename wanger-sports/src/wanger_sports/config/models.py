@@ -43,7 +43,14 @@ class SourceConfig(StrictModel):
     scraping_config: dict[str, Any] | None = None  # interface only (later phase)
     rate_limit: RateLimitConfig = RateLimitConfig()
     priority: int = Field(default=50, ge=0, le=100)
+    #: Phase 3: sources with the same owner (one group, one newsroom) count as ONE independent
+    #: source; None = the source is its own group
+    owner_group: str | None = None
     notes: str | None = None
+
+    @property
+    def group(self) -> str:
+        return self.owner_group or self.id
 
     @model_validator(mode="after")
     def _check_transport(self) -> SourceConfig:
@@ -299,10 +306,32 @@ class ScoringConfig(StrictModel):
     primary_source_score: int = Field(default=100, ge=0, le=100)
     secondary_source_score: int = Field(default=60, ge=0, le=100)
     guard_scores: dict[str, int] = {"passed": 100, "after_rewrite": 80, "human": 90, "failed": 0}
-    #: one source is never "confirmed": independent confirmation arrives with Phase 3
+    #: one source is never "confirmed"; two independent sources at most "likely" (Phase 3)
     single_source_cap: int = Field(default=69, ge=0, le=100)
+    two_sources_cap: int = Field(default=89, ge=0, le=100)
+    #: each independent source after the first adds this much (spec C6: agreement of sources)
+    extra_source_bonus: int = Field(default=8, ge=0, le=50)
+    max_source_bonus: int = Field(default=24, ge=0, le=100)
+    #: an official source confirming it (club/league/federation/player): at least this (C11)
+    official_confirmation_floor: int = Field(default=95, ge=0, le=100)
+    contradiction_cap: int = Field(default=59, ge=0, le=100)
     guard_failed_cap: int = Field(default=49, ge=0, le=100)
     label_thresholds: dict[str, int] = {"confirmed": 90, "likely": 70, "preliminary": 50}
+
+
+class StoriesConfig(StrictModel):
+    """Phase 3: deterministic story clustering (domain/stories.py)."""
+
+    enabled: bool = True
+    window_hours: float = Field(default=36, gt=0)
+    min_shared_names: int = Field(default=2, ge=1)
+    min_title_jaccard: float = Field(default=0.5, gt=0, le=1)
+    min_title_jaccard_with_one_name: float = Field(default=0.3, gt=0, le=1)
+    #: nearly the same text from two sites = one agency copy = one origin
+    syndication_min_jaccard: float = Field(default=0.8, gt=0, le=1)
+    #: a report that joins a story with a summary and brings nothing new skips the AI
+    attach_before_ai: bool = True
+    max_open_stories: int = Field(default=500, ge=10)
 
 
 class PipelineConfig(StrictModel):
@@ -318,6 +347,7 @@ class PipelineConfig(StrictModel):
     ai: AIConfig = AIConfig()
     guard: GuardConfig = GuardConfig()
     scoring: ScoringConfig = ScoringConfig()
+    stories: StoriesConfig = StoriesConfig()
 
 
 # --------------------------------------------------------------------------------------------

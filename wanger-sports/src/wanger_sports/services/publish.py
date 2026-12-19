@@ -18,7 +18,7 @@ channel never blocks, nor repeats, the same article in the main channel.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Any
 
 from wanger_sports.adapters.telegram.client import (
@@ -39,6 +39,8 @@ from wanger_sports.domain.enums import (
     PostStatus,
     PublishMode,
     Stage,
+    StoryRole,
+    StoryStatus,
 )
 from wanger_sports.domain.freshness import too_old
 from wanger_sports.domain.normalize import url_policy
@@ -335,10 +337,11 @@ class PublishService:
             await self._already(repos, ctx, job, article, channel)
             return False
         await repos.commit()  # the claim is durable BEFORE anything is sent
+        reply_to = await self._reply_to(repos, article, channel)
 
         try:
             await self._limiter.wait(f"chat:{target.key}")
-            message_ids = await self._send(target, text)
+            message_ids = await self._send(target, text, reply_to)
         except TelegramRateLimited as exc:
             await self._failed(repos, ctx, post, job, article, exc, count_attempt=False)
             report.errors.append(f"rate limited {exc.retry_after}s")
@@ -378,11 +381,38 @@ class PublishService:
             article, ArticleStatus.PUBLISHED, now, f"sent to {target.role.value}"
         )
         await repos.jobs.finish(job, JobStatus.DONE, now, details={"message_ids": message_ids})
+        await self._story_published(repos, article, now)
         await repos.commit()
         report.sent += 1
         return False
 
-    async def _send(self, target: Target, text: str) -> list[int]:
+    async def _reply_to(
+        self, repos: Repositories, article: Article, channel: Channel
+    ) -> int | None:
+        """Phase 3: an update of a published story is a reply to the story's post."""
+        if article.story_role != StoryRole.UPDATE.value or article.story_id is None:
+            return None
+        story = await repos.stories.get(article.story_id)
+        if story is None or story.lead_article_id is None:
+            return None
+        return await repos.stories.sent_message(story.lead_article_id, channel.id)
+
+    @staticmethod
+    async def _story_published(repos: Repositories, article: Article, now: datetime) -> None:
+        if article.story_id is None:
+            return
+        story = await repos.stories.get(article.story_id)
+        if story is None:
+            return
+        if story.status == StoryStatus.OPEN.value:
+            story.status = StoryStatus.PUBLISHED.value
+            story.published_at = now
+        story.timeline = [
+            *story.timeline,
+            {"at": now.isoformat(), "kind": "published", "article": article.id},
+        ]
+
+    async def _send(self, target: Target, text: str, reply_to: int | None = None) -> list[int]:
         assert self._bot is not None
         assert target.chat is not None
         ids: list[int] = []
@@ -397,6 +427,11 @@ class PublishService:
             }
             if ids:
                 payload["reply_parameters"] = {"message_id": ids[0]}
+            elif reply_to is not None:  # the story's post may be gone: send anyway
+                payload["reply_parameters"] = {
+                    "message_id": reply_to,
+                    "allow_sending_without_reply": True,
+                }
             try:
                 result = await self._bot.call("sendMessage", payload)
             except TelegramNotSent as exc:

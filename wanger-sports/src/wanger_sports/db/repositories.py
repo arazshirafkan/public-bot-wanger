@@ -18,6 +18,9 @@ from wanger_sports.db.tables import (
     AIRun,
     Article,
     Channel,
+    Claim,
+    Evidence,
+    InjuryRecord,
     NameGlossary,
     ProcessingJob,
     PublishedPost,
@@ -26,9 +29,12 @@ from wanger_sports.db.tables import (
     Source,
     SourceHealth,
     Sport,
+    StoryCluster,
     Summary,
+    SuspensionRecord,
     SystemLog,
     TelegramUpdate,
+    TransferRecord,
 )
 from wanger_sports.domain.article import ArticleDraft
 from wanger_sports.domain.enums import (
@@ -269,8 +275,8 @@ class ArticleRepo:
     def __init__(self, session: AsyncSession) -> None:
         self.s = session
 
-    async def get(self, article_id: int) -> Article | None:
-        return await self.s.get(Article, article_id)
+    async def get(self, article_id: int | None) -> Article | None:
+        return None if article_id is None else await self.s.get(Article, article_id)
 
     async def known_external_ids(self, source_id: str, external_ids: Sequence[str]) -> set[str]:
         if not external_ids:
@@ -996,6 +1002,147 @@ class UpdateRepo:
         await self.s.flush()
 
 
+class StoryRepo:
+    """Phase 3: story clusters."""
+
+    def __init__(self, session: AsyncSession) -> None:
+        self.s = session
+
+    async def add(self, story: StoryCluster) -> StoryCluster:
+        self.s.add(story)
+        await self.s.flush()
+        return story
+
+    async def get(self, story_id: int | None) -> StoryCluster | None:
+        return None if story_id is None else await self.s.get(StoryCluster, story_id)
+
+    async def open_since(self, since: datetime, limit: int) -> list[StoryCluster]:
+        stmt = (
+            sa.select(StoryCluster)
+            .where(StoryCluster.last_updated >= since, StoryCluster.status != "closed")
+            .order_by(StoryCluster.last_updated.desc())
+            .limit(limit)
+        )
+        return list((await self.s.scalars(stmt)).all())
+
+    async def recent(self, limit: int = 20) -> list[StoryCluster]:
+        stmt = sa.select(StoryCluster).order_by(StoryCluster.last_updated.desc()).limit(limit)
+        return list((await self.s.scalars(stmt)).all())
+
+    async def articles(self, story_id: int) -> list[Article]:
+        stmt = sa.select(Article).where(Article.story_id == story_id).order_by(Article.id)
+        return list((await self.s.scalars(stmt)).all())
+
+    async def by_player(self, player_key: str, limit: int = 20) -> list[StoryCluster]:
+        stmt = (
+            sa.select(StoryCluster)
+            .where(StoryCluster.player_key == player_key)
+            .order_by(StoryCluster.first_seen)
+            .limit(limit)
+        )
+        return list((await self.s.scalars(stmt)).all())
+
+    async def sent_message(self, article_id: int, channel_id: int) -> int | None:
+        """The first Telegram message of an article's sent post in a channel (for replies)."""
+        post = await self.s.scalar(
+            sa.select(PublishedPost).where(
+                PublishedPost.article_id == article_id,
+                PublishedPost.channel_id == channel_id,
+                PublishedPost.status == PostStatus.SENT.value,
+            )
+        )
+        if post is None or not post.message_ids:
+            return None
+        return int(post.message_ids[0])
+
+
+class ClaimRepo:
+    """Phase 3: claims and their evidence (spec C6)."""
+
+    def __init__(self, session: AsyncSession) -> None:
+        self.s = session
+
+    async def add(self, claim: Claim) -> Claim:
+        self.s.add(claim)
+        await self.s.flush()
+        return claim
+
+    async def for_story(self, story_id: int) -> list[Claim]:
+        stmt = sa.select(Claim).where(Claim.story_id == story_id).order_by(Claim.id)
+        return list((await self.s.scalars(stmt)).all())
+
+    async def add_evidence(
+        self,
+        *,
+        claim_id: int,
+        article_id: int,
+        source_id: str,
+        owner_group: str,
+        stance: str,
+        excerpt: str,
+        now: datetime,
+    ) -> bool:
+        stmt = (
+            _insert(self.s, Evidence)
+            .values(
+                claim_id=claim_id,
+                article_id=article_id,
+                source_id=source_id,
+                owner_group=owner_group,
+                stance=stance,
+                excerpt=excerpt[:2000],
+                created_at=now,
+            )
+            .on_conflict_do_nothing()
+            .returning(Evidence.id)
+        )
+        return (await self.s.execute(stmt)).first() is not None
+
+    async def evidence(self, claim_id: int) -> list[Evidence]:
+        stmt = sa.select(Evidence).where(Evidence.claim_id == claim_id).order_by(Evidence.id)
+        return list((await self.s.scalars(stmt)).all())
+
+
+class IntelRepo:
+    """Phase 3: transfer / injury / suspension records (one per report, idempotent)."""
+
+    def __init__(self, session: AsyncSession) -> None:
+        self.s = session
+
+    async def _put(self, table: Any, values: dict[str, Any]) -> bool:
+        stmt = _insert(self.s, table).values(**values).on_conflict_do_nothing().returning(table.id)
+        return (await self.s.execute(stmt)).first() is not None
+
+    async def transfer(self, **values: Any) -> bool:
+        return await self._put(TransferRecord, values)
+
+    async def injury(self, **values: Any) -> bool:
+        return await self._put(InjuryRecord, values)
+
+    async def suspension(self, **values: Any) -> bool:
+        return await self._put(SuspensionRecord, values)
+
+    async def transfers(
+        self, *, player_key: str | None = None, since: datetime | None = None, limit: int = 50
+    ) -> list[TransferRecord]:
+        stmt = sa.select(TransferRecord)
+        if player_key:
+            stmt = stmt.where(TransferRecord.player_key == player_key)
+        if since is not None:
+            stmt = stmt.where(TransferRecord.reported_at >= since)
+        stmt = stmt.order_by(TransferRecord.reported_at.desc()).limit(limit)
+        return list((await self.s.scalars(stmt)).all())
+
+    async def injuries(self, since: datetime, limit: int = 50) -> list[InjuryRecord]:
+        stmt = (
+            sa.select(InjuryRecord)
+            .where(InjuryRecord.reported_at >= since)
+            .order_by(InjuryRecord.reported_at.desc())
+            .limit(limit)
+        )
+        return list((await self.s.scalars(stmt)).all())
+
+
 class Repositories:
     """One unit of work: all repositories share one session (one transaction until commit)."""
 
@@ -1015,6 +1162,9 @@ class Repositories:
         self.reviews = ReviewRepo(session)
         self.glossary = GlossaryRepo(session)
         self.updates = UpdateRepo(session)
+        self.stories = StoryRepo(session)
+        self.claims = ClaimRepo(session)
+        self.intel = IntelRepo(session)
 
     async def commit(self) -> None:
         await self.session.commit()

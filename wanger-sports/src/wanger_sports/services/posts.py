@@ -6,12 +6,12 @@ from __future__ import annotations
 from wanger_sports.config.models import AppConfig
 from wanger_sports.db.repositories import Repositories
 from wanger_sports.db.tables import Article
-from wanger_sports.domain.enums import EventType
+from wanger_sports.domain.enums import EventType, StoryRole
 from wanger_sports.domain.normalize import url_policy
 from wanger_sports.domain.scoring import label
 from wanger_sports.domain.summary import SummaryDraft
 from wanger_sports.domain.urls import clean_link
-from wanger_sports.formatting.templates_fa import FaPost, render_fa_post
+from wanger_sports.formatting.templates_fa import FaPost, contradiction_line, render_fa_post
 
 
 class PostBuilder:
@@ -56,6 +56,9 @@ class PostBuilder:
         event_type = article.event_type or summary.event_type or draft.event_type
         competition = self._cfg.sports.competition(article.competition)
         scores = article.scores or {}
+        story = await repos.stories.get(article.story_id)
+        source = self._cfg.source(article.source_id)
+        official = source is not None and source.source_type.value.startswith("official_")
         return render_fa_post(
             FaPost(
                 title=draft.title,
@@ -77,6 +80,12 @@ class PostBuilder:
                     draft.injury.expected_return or None if draft.injury is not None else None
                 ),
                 breaking=bool(scores.get("breaking")),
+                other_sources=max(0, story.independent_sources - 1) if story else 0,
+                contradictions=(
+                    [contradiction_line(c) for c in story.contradictions] if story else []
+                ),
+                lineup_official=official,
+                update=article.story_role == StoryRole.UPDATE.value,
             ),
             self._cfg.pipeline.publish.message_limit,
         )

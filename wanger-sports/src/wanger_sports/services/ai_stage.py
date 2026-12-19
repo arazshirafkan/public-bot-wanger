@@ -6,9 +6,15 @@ Per batch of ``ai.articles_per_call`` items (one source report each):
 3. guard layer 1 (deterministic, domain/guard.py) → layer 2 (one ``verify`` call) for the
    drafts that passed → ONE ``rewrite`` (+ verify) for any issue → still failing → a human;
 4. transfer level checked against its evidence (only lowered, spec A6/C6);
-5. importance + confidence (domain/scoring.py), sensitivity and route (domain/editorial.py):
+5. Phase 3: the report's story (services/stories.py) — a plain repeat of a prepared story is
+   merged before step 1 without any call; after the guard the report becomes the story's lead,
+   a support (merged: it raises the story's confidence), an update (a reply post) or a
+   contradiction (a human sees both sides);
+6. importance + confidence (domain/scoring.py, with the story's independent sources),
+   sensitivity and route (domain/editorial.py):
    ``queued`` (+ a publish job, priority = importance), ``pending_review`` or ``held``;
-6. new names → unverified glossary proposals.
+7. new names → unverified glossary proposals; claims, evidence and transfer / injury /
+   suspension records.
 
 Every call is an ``ai_runs`` row (tokens, cost, prompt version). Budget: per run, and the daily
 quota spread over the day (domain/quota.py). Quota exhausted or provider down → the jobs go back
@@ -40,8 +46,15 @@ from wanger_sports.db.repositories import Repositories
 from wanger_sports.db.tables import AIRun, Article, ProcessingJob, Summary
 from wanger_sports.domain import guard as guard_layer1
 from wanger_sports.domain import scoring, transfer
-from wanger_sports.domain.editorial import route, sensitive_reasons
-from wanger_sports.domain.enums import ArticleStatus, EventType, JobStatus, Stage, SummaryOrigin
+from wanger_sports.domain.editorial import Route, route, sensitive_reasons
+from wanger_sports.domain.enums import (
+    ArticleStatus,
+    EventType,
+    JobStatus,
+    Stage,
+    StoryRole,
+    SummaryOrigin,
+)
 from wanger_sports.domain.freshness import too_old
 from wanger_sports.domain.glossary import Glossary, Name, for_prompt
 from wanger_sports.domain.guard import GuardReport
@@ -49,6 +62,8 @@ from wanger_sports.domain.quota import paced_allowance
 from wanger_sports.domain.summary import SummaryDraft
 from wanger_sports.domain.text import normalize_for_match, truncate
 from wanger_sports.services.context import RunContext
+from wanger_sports.services.stories import NAME_TYPES as STORY_NAME_TYPES
+from wanger_sports.services.stories import StoryService, lowered_transfer_type
 
 log = logging.getLogger("wanger_sports.ai")
 
@@ -65,6 +80,7 @@ class AIReport:
     calls: int = 0
     failed: int = 0
     expired: int = 0
+    merged_before_ai: int = 0
     routed: dict[str, int] = field(default_factory=dict)
     skipped: str | None = None
     stopped: str | None = None
@@ -76,6 +92,7 @@ class AIReport:
             "calls": self.calls,
             "failed": self.failed,
             "expired": self.expired,
+            "merged_before_ai": self.merged_before_ai,
             "routed": dict(self.routed),
             "skipped": self.skipped,
             "stopped": self.stopped,
@@ -167,6 +184,8 @@ class AIStage:
         self._stop: str | None = None
         self._event_types = [e.value for e in EventType]
         self._sports = [s.id for s in config.sports.sports if s.active]
+        self._stories = StoryService(config)
+        self._glossary = Glossary([])
 
     @property
     def active(self) -> bool:
@@ -183,6 +202,7 @@ class AIStage:
         self._stop = None
         budget = await self._budget(repos, ctx)
         glossary = Glossary(await self._names(repos))
+        self._glossary = glossary
         lease = timedelta(minutes=max(10, self._cfg.pipeline.locks.run_ttl_minutes))
         while self._stop is None:
             jobs = await repos.jobs.claim(
@@ -267,6 +287,21 @@ class AIStage:
                 report.expired += 1
                 continue
             text = source_text(article, self._ai.max_input_chars_per_article)
+            names = glossary.find(text)
+            story = await self._stories.attach_before_ai(
+                repos,
+                ctx,
+                article,
+                text,
+                [s for n in names if n.kind in STORY_NAME_TYPES for s in (n.original, *n.aliases)],
+            )
+            if story is not None:  # a plain repeat of a prepared story: no AI call
+                await repos.jobs.finish(
+                    job, JobStatus.DONE, now, details={"merged_into": story.id, "before_ai": True}
+                )
+                report.merged_before_ai += 1
+                report.routed["merged"] = report.routed.get("merged", 0) + 1
+                continue
             digest = hashlib.sha256(f"{version}\n{text}".encode()).hexdigest()
             items.append(
                 Item(
@@ -275,7 +310,7 @@ class AIStage:
                     key=str(article.id),
                     text=text,
                     source_hash=digest,
-                    names=glossary.find(text),
+                    names=names,
                 )
             )
         await repos.commit()
@@ -575,7 +610,12 @@ class AIStage:
             checked = transfer.check(info.level if info else "rumor", info.evidence if info else "")
             lowered = checked.lowered_from
             if info is not None:
-                info = info.model_copy(update={"level": checked.level})
+                info = info.model_copy(
+                    update={
+                        "level": checked.level,
+                        "transfer_type": lowered_transfer_type(info.transfer_type, checked.level),
+                    }
+                )
             draft = draft.model_copy(
                 update={"event_type": checked.event_type.value, "transfer": info}
             )
@@ -601,12 +641,10 @@ class AIStage:
         guard_state = (
             ("after_rewrite" if item.rewritten else "passed") if item.report.passed else "failed"
         )
-        conf = scoring.confidence(
-            reliability=source.reliability_score if source else 50,
-            source_type=source.source_type if source else None,
-            guard_state=guard_state,
-            cfg=cfg.pipeline.scoring,
+        placement = await self._stories.place(
+            repos, ctx, article, draft, item.text, self._spellings(draft)
         )
+        conf = self._stories.confidence(article, guard_state, placement)
         sensitive = sensitive_reasons(
             cfg.editorial,
             event_type=draft.event_type,
@@ -621,7 +659,10 @@ class AIStage:
             sensitive=sensitive,
             confidence=conf.value,
             importance=importance.value,
+            contradicted=bool(placement and placement.contradicted),
         )
+        if placement is not None and placement.role is StoryRole.SUPPORT:
+            decision = Route(ArticleStatus.MERGED, f"same story #{placement.story.id}")
         breaking = (
             importance.value >= cfg.editorial.breaking_importance_at_least
             and age_hours <= cfg.pipeline.scoring.recency_full_hours
@@ -668,6 +709,11 @@ class AIStage:
             "breaking": breaking,
             "route": decision.reason,
             **({"transfer_lowered_from": lowered} if lowered else {}),
+            **(
+                {"story": placement.story.id, "story_role": placement.role.value}
+                if placement
+                else {}
+            ),
         }
         article.ai_attempts = item.job.attempts
         article.review_reason = None if decision.status is ArticleStatus.QUEUED else decision.reason
@@ -684,10 +730,34 @@ class AIStage:
                 "cached": reuse is not None,
             },
         )
+        if placement is not None:
+            await self._stories.after_route(
+                repos,
+                ctx,
+                placement,
+                article,
+                draft,
+                item.text,
+                conf.value,
+                importance.value,
+                breaking,
+            )
         if glossary is not None:
             await self._propose_names(repos, ctx, item, glossary)
         report.processed += 1
         report.routed[decision.status.value] = report.routed.get(decision.status.value, 0) + 1
+
+    def _spellings(self, draft: SummaryDraft) -> list[str]:
+        """Every spelling the glossary knows for the draft's names (so "Inter" and
+        "Inter Milan" are one name when stories are matched)."""
+        out: list[str] = []
+        for entity in draft.entities:
+            if entity.type not in STORY_NAME_TYPES:
+                continue  # a shared competition does not make two reports one story
+            name = self._glossary.get(entity.original)
+            if name is not None:
+                out.extend((name.original, *name.aliases))
+        return out
 
     async def _propose_names(
         self, repos: Repositories, ctx: RunContext, item: Item, glossary: Glossary

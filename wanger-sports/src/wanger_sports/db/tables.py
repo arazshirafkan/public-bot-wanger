@@ -6,8 +6,9 @@ sources, source_health, sports, channels, articles, published_posts, processing_
 system_logs, settings.
 Phase 2 (migration 0002): ai_runs, summaries, review_requests, name_glossary, telegram_updates,
 and the summary/score/review columns of ``articles``.
-The tables of later phases (story_clusters, claims, evidence, teams, players, matches …) are
-designed in ARCHITECTURE.md and get their own migrations in their phase.
+Phase 3 (migration 0003): story_clusters, claims, evidence, transfers, injuries, suspensions,
+and ``articles.story_id`` / ``story_role``.
+The tables of later phases are designed in ARCHITECTURE.md and get their own migrations.
 """
 
 from __future__ import annotations
@@ -163,6 +164,9 @@ class Article(Base):
     ai_attempts: Mapped[int] = mapped_column(sa.Integer, server_default="0")
     approved_by: Mapped[int | None] = mapped_column(sa.BigInteger)
     approved_at: Mapped[datetime | None] = mapped_column()
+    # ---- Phase 3 (stories)
+    story_id: Mapped[int | None] = mapped_column(sa.BigInteger, index=True)
+    story_role: Mapped[str | None] = mapped_column(sa.String(16))  # lead|support|update|…
     created_at: Mapped[datetime] = mapped_column(server_default=_now)
     updated_at: Mapped[datetime] = mapped_column(server_default=_now)
 
@@ -351,3 +355,125 @@ class Setting(Base):
     key: Mapped[str] = mapped_column(sa.String(100), primary_key=True)
     value: Mapped[Any] = mapped_column(JSONType)
     updated_at: Mapped[datetime] = mapped_column(server_default=_now)
+
+
+# ------------------------------------------------------------------------------ Phase 3
+
+
+class StoryCluster(Base):
+    """Spec C2 SportsStoryCluster: the reports of one event. ``reports`` holds one entry per
+    article (source, owner group, checkable facts); the articles point back via story_id."""
+
+    __tablename__ = "story_clusters"
+    __table_args__ = (sa.Index("ix_story_clusters_status_last_updated", "status", "last_updated"),)
+    id: Mapped[int] = mapped_column(BigId, primary_key=True, autoincrement=True)
+    title: Mapped[str] = mapped_column(sa.Text)
+    sport: Mapped[str | None] = mapped_column(sa.String(32))
+    competition: Mapped[str | None] = mapped_column(sa.String(48))
+    event_type: Mapped[str | None] = mapped_column(sa.String(32))
+    family: Mapped[str] = mapped_column(sa.String(32))
+    teams: Mapped[list[str]] = mapped_column(JSONType, default=list)
+    players: Mapped[list[str]] = mapped_column(JSONType, default=list)
+    coaches: Mapped[list[str]] = mapped_column(JSONType, default=list)
+    names: Mapped[list[str]] = mapped_column(JSONType, default=list)  # normalized match keys
+    words: Mapped[list[str]] = mapped_column(JSONType, default=list)  # title words
+    player_key: Mapped[str | None] = mapped_column(sa.String(200), index=True)
+    importance_score: Mapped[int | None] = mapped_column(sa.Integer)
+    confidence_score: Mapped[int | None] = mapped_column(sa.Integer)
+    independent_sources: Mapped[int] = mapped_column(sa.Integer, server_default="1")
+    reports: Mapped[list[dict[str, Any]]] = mapped_column(JSONType, default=list)
+    lead_article_id: Mapped[int | None] = mapped_column(sa.BigInteger)
+    transfer_level: Mapped[str | None] = mapped_column(sa.String(16))
+    official_confirmation: Mapped[bool] = mapped_column(sa.Boolean, server_default=sa.false())
+    contradictions: Mapped[list[dict[str, Any]]] = mapped_column(JSONType, default=list)
+    timeline: Mapped[list[dict[str, Any]]] = mapped_column(JSONType, default=list)
+    breaking: Mapped[bool] = mapped_column(sa.Boolean, server_default=sa.false())
+    status: Mapped[str] = mapped_column(sa.String(16))  # open | published | closed
+    first_seen: Mapped[datetime] = mapped_column()
+    last_updated: Mapped[datetime] = mapped_column()
+    published_at: Mapped[datetime | None] = mapped_column()
+
+
+class Claim(Base):
+    """Spec C6 Claim/Evidence: one important statement of a story and its status
+    (reported / confirmed / denied / unverified)."""
+
+    __tablename__ = "claims"
+    id: Mapped[int] = mapped_column(BigId, primary_key=True, autoincrement=True)
+    story_id: Mapped[int] = mapped_column(
+        sa.BigInteger, sa.ForeignKey("story_clusters.id", ondelete="CASCADE"), index=True
+    )
+    article_id: Mapped[int] = mapped_column(sa.BigInteger)  # the report that made the claim
+    text: Mapped[str] = mapped_column(sa.Text)  # Persian (from the checked summary)
+    evidence: Mapped[str] = mapped_column(sa.Text)  # verbatim source excerpt
+    status: Mapped[str] = mapped_column(sa.String(16))
+    confidence: Mapped[int | None] = mapped_column(sa.Integer)
+    origins: Mapped[int] = mapped_column(sa.Integer, server_default="1")
+    created_at: Mapped[datetime] = mapped_column()
+    updated_at: Mapped[datetime] = mapped_column()
+
+
+class Evidence(Base):
+    """A report that supports (or denies) a claim."""
+
+    __tablename__ = "evidence"
+    __table_args__ = (sa.UniqueConstraint("claim_id", "article_id"),)
+    id: Mapped[int] = mapped_column(BigId, primary_key=True, autoincrement=True)
+    claim_id: Mapped[int] = mapped_column(
+        sa.BigInteger, sa.ForeignKey("claims.id", ondelete="CASCADE"), index=True
+    )
+    article_id: Mapped[int] = mapped_column(sa.BigInteger)
+    source_id: Mapped[str] = mapped_column(sa.String(64))
+    owner_group: Mapped[str] = mapped_column(sa.String(64))
+    stance: Mapped[str] = mapped_column(sa.String(16))  # supports | denies
+    excerpt: Mapped[str] = mapped_column(sa.Text)
+    created_at: Mapped[datetime] = mapped_column()
+
+
+class TransferRecord(Base):
+    """Spec C6 transfer record, one per report (a saga = the rows of one player_key)."""
+
+    __tablename__ = "transfers"
+    id: Mapped[int] = mapped_column(BigId, primary_key=True, autoincrement=True)
+    story_id: Mapped[int | None] = mapped_column(sa.BigInteger, index=True)
+    article_id: Mapped[int] = mapped_column(sa.BigInteger, unique=True)
+    player: Mapped[str] = mapped_column(sa.String(200))
+    player_key: Mapped[str] = mapped_column(sa.String(200), index=True)
+    current_club: Mapped[str] = mapped_column(sa.String(200), server_default="")
+    potential_club: Mapped[str] = mapped_column(sa.String(200), server_default="")
+    transfer_type: Mapped[str] = mapped_column(sa.String(32))
+    level: Mapped[str] = mapped_column(sa.String(16))  # after domain.transfer.check
+    fee: Mapped[str] = mapped_column(sa.String(200), server_default="")  # only if stated
+    contract_length: Mapped[str] = mapped_column(sa.String(200), server_default="")
+    source_id: Mapped[str] = mapped_column(sa.String(64))
+    confidence: Mapped[int | None] = mapped_column(sa.Integer)
+    official_confirmation: Mapped[bool] = mapped_column(sa.Boolean, server_default=sa.false())
+    reported_at: Mapped[datetime] = mapped_column(index=True)
+
+
+class InjuryRecord(Base):
+    __tablename__ = "injuries"
+    id: Mapped[int] = mapped_column(BigId, primary_key=True, autoincrement=True)
+    story_id: Mapped[int | None] = mapped_column(sa.BigInteger, index=True)
+    article_id: Mapped[int] = mapped_column(sa.BigInteger, unique=True)
+    player: Mapped[str] = mapped_column(sa.String(200))
+    player_key: Mapped[str] = mapped_column(sa.String(200), index=True)
+    injury: Mapped[str] = mapped_column(sa.String(300), server_default="")
+    body_part: Mapped[str] = mapped_column(sa.String(100), server_default="")
+    severity: Mapped[str] = mapped_column(sa.String(16), server_default="unknown")
+    expected_return: Mapped[str] = mapped_column(sa.String(200), server_default="")
+    source_id: Mapped[str] = mapped_column(sa.String(64))
+    reported_at: Mapped[datetime] = mapped_column(index=True)
+
+
+class SuspensionRecord(Base):
+    __tablename__ = "suspensions"
+    id: Mapped[int] = mapped_column(BigId, primary_key=True, autoincrement=True)
+    story_id: Mapped[int | None] = mapped_column(sa.BigInteger, index=True)
+    article_id: Mapped[int] = mapped_column(sa.BigInteger, unique=True)
+    person: Mapped[str] = mapped_column(sa.String(200))
+    person_key: Mapped[str] = mapped_column(sa.String(200), index=True)
+    reason: Mapped[str] = mapped_column(sa.String(32))  # red_card | yellow_cards | …
+    length: Mapped[str] = mapped_column(sa.String(200), server_default="")  # only if stated
+    source_id: Mapped[str] = mapped_column(sa.String(64))
+    reported_at: Mapped[datetime] = mapped_column(index=True)

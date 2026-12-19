@@ -7,6 +7,9 @@ Templates, chosen by the event type (Breaking is a flag, not a type, spec C4):
 - result   ⚽ … + 🏆 the competition (the score is in the verified summary; Phase 4 adds data)
 - injury   🏥 … + ⏳ return date, or «زمان بازگشت هنوز مشخص نیست.»
 - breaking 🚨 in front of the title
+Phase 3: «⚠️ گزارش‌های متفاوت» with each source's value (never a side picked); the number of
+other independent sources; line-ups «🟢 ترکیب رسمی» only from an official source, else
+«⚠️ ترکیب احتمالی»; 🔁 an update of a published story (sent as a reply to its post).
 
 At most 3 hashtags. Too long for one message → the summary is shortened; the source and the link
 are always kept.
@@ -50,6 +53,11 @@ class FaPost:
     competition_fa: str | None = None
     injury_return: str | None = None  # only when the source states it
     breaking: bool = False
+    # ---- Phase 3
+    other_sources: int = 0  # independent sources beyond this one (story)
+    contradictions: Sequence[str] = ()  # contradiction_line() of each
+    lineup_official: bool = False  # 🟢 only when the source is official (spec C6)
+    update: bool = False  # an update of a published story (sent as a reply)
 
 
 def template_of(post: FaPost) -> str:
@@ -77,9 +85,34 @@ def _paragraphs(text: str) -> str:
     return "\n\n".join(esc(p) for p in parts)
 
 
+FIELD_FA = {
+    "score": "نتیجه",
+    "fee": "مبلغ",
+    "contract_length": "مدت قرارداد",
+    "expected_return": "زمان بازگشت",
+    "suspension_length": "مدت محرومیت",
+    "denial": "اصل خبر",
+}
+
+
+def contradiction_line(c: dict[str, str]) -> str:
+    """«مبلغ: Sky Sports: 50m · BBC: 60m» (plain text; escaped where it is rendered)."""
+    name = FIELD_FA.get(c.get("field", ""), c.get("field", ""))
+    return (
+        f"{name}: {c.get('a_source', '')}: {c.get('a_value', '')} · "
+        f"{c.get('b_source', '')}: {c.get('b_value', '')}"
+    )
+
+
 def _tail(post: FaPost) -> list[str]:
     lines: list[str] = []
     kind = template_of(post)
+    if post.event_type == "lineup":
+        lines.append("🟢 ترکیب رسمی" if post.lineup_official else "⚠️ ترکیب احتمالی")
+    if post.contradictions:
+        lines.append(
+            "⚠️ <b>گزارش‌های متفاوت</b>\n" + "\n".join(f"• {esc(c)}" for c in post.contradictions)
+        )
     if kind == "transfer":
         level = post.transfer_level or "rumor"
         lines.append(f"📊 سطح اطمینان: {esc(LEVEL_FA.get(level, LEVEL_FA['rumor']))}")
@@ -89,7 +122,11 @@ def _tail(post: FaPost) -> list[str]:
         lines.append(f"⏳ زمان بازگشت: {esc(post.injury_return or UNKNOWN_RETURN)}")
     if post.confidence_label:
         lines.append(f"📌 وضعیت: {esc(LABELS_FA.get(post.confidence_label, '—'))}")
-    lines.append(f"📰 منبع: {esc(post.source_name)}")
+    source = esc(post.source_name)
+    if post.other_sources > 0:
+        extra = to_persian_digits(str(post.other_sources))
+        source += f" (و {extra} منبع مستقل دیگر)"
+    lines.append(f"📰 منبع: {source}")
     lines.append(f"🔗 {link(post.url, domain_of(post.url) or 'لینک خبر')}")
     return lines
 
@@ -103,6 +140,8 @@ def _assemble(post: FaPost, summary: str, points: Sequence[str]) -> str:
     title = f"{_icon(post)} <b>{esc(post.title)}</b>"
     if post.breaking:
         title = f"🚨 <b>فوری | {esc(post.title)}</b>"
+    elif post.update:
+        title = f"🔁 <b>به‌روزرسانی | {esc(post.title)}</b>"
     blocks = [title, _paragraphs(summary) or esc(INSUFFICIENT)]
     if points:
         blocks.append("\n".join(f"• {esc(p)}" for p in points))
@@ -146,6 +185,7 @@ class ReviewCard:
     original_url: str
     transfer_note: str | None = None
     names_to_check: Sequence[str] = field(default_factory=tuple)
+    contradictions: Sequence[str] = field(default_factory=tuple)
 
 
 def _strip_tags(markup: str) -> str:
@@ -172,6 +212,11 @@ def render_review_card(card: ReviewCard, preview_chars: int) -> str:
     if card.issues:
         blocks.append(
             "⚠️ <b>مشکلات بررسی خودکار</b>\n" + "\n".join(f"• {esc(i)}" for i in card.issues)
+        )
+    if card.contradictions:
+        blocks.append(
+            "⚠️ <b>گزارش‌های متفاوت</b> (هیچ طرفی انتخاب نشده)\n"
+            + "\n".join(f"• {esc(c)}" for c in card.contradictions)
         )
     if card.names_to_check:
         blocks.append(

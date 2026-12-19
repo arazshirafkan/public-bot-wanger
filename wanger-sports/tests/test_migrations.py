@@ -28,7 +28,8 @@ PHASE1_TABLES = {
     "settings",
 }
 PHASE2_TABLES = {"ai_runs", "summaries", "review_requests", "name_glossary", "telegram_updates"}
-ALL_TABLES = PHASE1_TABLES | PHASE2_TABLES
+PHASE3_TABLES = {"story_clusters", "claims", "evidence", "transfers", "injuries", "suspensions"}
+ALL_TABLES = PHASE1_TABLES | PHASE2_TABLES | PHASE3_TABLES
 
 
 def alembic_config(url: str) -> Config:
@@ -70,6 +71,8 @@ def roundtrip(url: str) -> None:
     command.downgrade(cfg, "base")  # a clean start even after an interrupted earlier run
     command.upgrade(cfg, "0001")
     assert tables(url) == PHASE1_TABLES
+    command.upgrade(cfg, "0002")
+    assert tables(url) == PHASE1_TABLES | PHASE2_TABLES
     command.upgrade(cfg, "head")
     assert tables(url) == ALL_TABLES
     assert drift(url) == []
@@ -82,7 +85,7 @@ def roundtrip(url: str) -> None:
     command.downgrade(cfg, "base")
 
 
-def test_metadata_has_phase1_and_phase2_tables() -> None:
+def test_metadata_has_every_phase_table() -> None:
     assert set(Base.metadata.tables) == ALL_TABLES
 
 

@@ -92,7 +92,7 @@ async def test_request_shape_and_key_hygiene() -> None:
     assert result.data.articles[0].event_type == "match_result"
     assert result.usage.input_tokens == 1000 and result.usage.thinking_tokens == 50
     assert result.usage.cost_usd == pytest.approx((1000 * 0.10 + 250 * 0.40) / 1e6)
-    assert result.usage.prompt_version == "summarize_fa_v1"
+    assert result.usage.prompt_version == "summarize_fa_v2"
 
 
 async def test_each_prompt_gets_a_fresh_boundary() -> None:
@@ -224,10 +224,10 @@ async def test_verify_uses_the_verifier_model() -> None:
 
 def test_repository_prompts_load_with_versions() -> None:
     lib = PromptLibrary.load(ROOT / "prompts")
-    assert {"summarize_fa_v1", "verify_v1", "rewrite_fa_v1"} <= set(lib.versions)
-    assert lib.get("summarize", "fa").version == "summarize_fa_v1"
+    assert {"summarize_fa_v1", "summarize_fa_v2", "verify_v1", "rewrite_fa_v2"} <= set(lib.versions)
+    assert lib.get("summarize", "fa").version == "summarize_fa_v2"
     assert lib.get("verify", "fa").version == "verify_v1"  # "any" language serves every language
-    assert lib.get("rewrite", "fa").version == "rewrite_fa_v1"
+    assert lib.get("rewrite", "fa").version == "rewrite_fa_v2"
     with pytest.raises(PromptError):
         lib.get("summarize", "tr")
 

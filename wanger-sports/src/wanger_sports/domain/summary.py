@@ -19,6 +19,31 @@ EntityType = Literal[
 TransferLevel = Literal["rumor", "strong_report", "agreement", "official"]
 #: spec C6 levels, weakest first
 TRANSFER_LEVELS: tuple[str, ...] = ("rumor", "strong_report", "agreement", "official")
+#: spec C6 transfer types (Phase 3)
+TRANSFER_TYPES: tuple[str, ...] = (
+    "official_transfer",
+    "advanced_negotiation",
+    "agreement",
+    "medical",
+    "contract_signed",
+    "loan",
+    "loan_return",
+    "rumor",
+    "bid",
+    "rejected_bid",
+    "interest",
+    "release_clause",
+)
+#: types that claim the move is done: only allowed with the level "official"
+OFFICIAL_TRANSFER_TYPES = frozenset({"official_transfer", "contract_signed", "loan_return"})
+SEVERITIES: tuple[str, ...] = ("minor", "moderate", "serious", "unknown")
+SUSPENSION_REASONS: tuple[str, ...] = (
+    "red_card",
+    "yellow_cards",
+    "disciplinary",
+    "doping",
+    "other",
+)
 
 
 class _Model(BaseModel):
@@ -52,6 +77,7 @@ class TransferInfo(_Model):
     """Spec C6. ``fee`` and ``contract_length`` only when the source states them."""
 
     level: TransferLevel = "rumor"
+    transfer_type: str = "rumor"
     player: str = ""
     current_club: str = ""
     potential_club: str = ""
@@ -64,12 +90,42 @@ class TransferInfo(_Model):
     def _known_level(cls, value: object) -> object:
         return value if value in TRANSFER_LEVELS else "rumor"
 
+    @field_validator("transfer_type", mode="before")
+    @classmethod
+    def _known_type(cls, value: object) -> object:
+        text = str(value or "").strip().lower()
+        return text if text in TRANSFER_TYPES else "rumor"
+
 
 class InjuryInfo(_Model):
     player: str = ""
     injury: str = ""
+    body_part: str = ""
+    severity: str = "unknown"
     expected_return: str = Field(default="", description="only if the source states it")
     evidence: str = ""
+
+    @field_validator("severity", mode="before")
+    @classmethod
+    def _known_severity(cls, value: object) -> object:
+        text = str(value or "").strip().lower()
+        return text if text in SEVERITIES else "unknown"
+
+
+class SuspensionInfo(_Model):
+    """Spec C6: red card, accumulated yellow cards, disciplinary ban; length only if stated."""
+
+    person: str = ""
+    team: str = ""
+    reason: str = "other"
+    length: str = Field(default="", description="only if the source states it")
+    evidence: str = ""
+
+    @field_validator("reason", mode="before")
+    @classmethod
+    def _known_reason(cls, value: object) -> object:
+        text = str(value or "").strip().lower()
+        return text if text in SUSPENSION_REASONS else "other"
 
 
 class ImportanceFactors(_Model):
@@ -93,6 +149,7 @@ class SummaryDraft(_Model):
     claims: list[Claim] = []
     transfer: TransferInfo | None = None
     injury: InjuryInfo | None = None
+    suspension: SuspensionInfo | None = None
     importance: ImportanceFactors | None = None
     insufficient_information: bool = False
 
@@ -109,12 +166,14 @@ class SummaryDraft(_Model):
             out.append(self.injury.expected_return)
         if self.transfer is not None:
             out.extend(t for t in (self.transfer.fee, self.transfer.contract_length) if t)
+        if self.suspension is not None and self.suspension.length:
+            out.append(self.suspension.length)
         return out
 
     def evidence(self) -> list[str]:
         """Verbatim excerpts the AI cites (each must be in the source)."""
         out = [c.evidence for c in self.claims if c.evidence.strip()]
-        for extra in (self.transfer, self.injury):
+        for extra in (self.transfer, self.injury, self.suspension):
             if extra is not None and extra.evidence.strip():
                 out.append(extra.evidence)
         return out

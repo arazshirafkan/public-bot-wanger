@@ -44,6 +44,7 @@ class ArticleStatus(StrEnum):
     SKIPPED = "skipped"  # over MAX_POSTS_PER_RUN for too long, or publishing is not allowed
     FAILED = "failed"  # publishing failed permanently
     UNCERTAIN = "uncertain"  # the send may or may not have happened: never re-sent automatically
+    MERGED = "merged"  # Phase 3: another report of a story; it strengthens the story's post
 
 
 #: Statuses that mean "this content reached (or may have reached) a channel".
@@ -141,3 +142,18 @@ class EventType(StrEnum):
     DEATH_OBITUARY = "death_obituary"
     LEGAL_DISCIPLINARY = "legal_disciplinary"
     OTHER = "other"
+
+
+class StoryRole(StrEnum):
+    """Phase 3: what a report is to its story."""
+
+    LEAD = "lead"  # the report the story's post is made from
+    SUPPORT = "support"  # the same news from another source: raises confidence, no post
+    UPDATE = "update"  # something new for a published story: a reply post under it
+    CONTRADICTION = "contradiction"  # states a fact differently: a human decides
+
+
+class StoryStatus(StrEnum):
+    OPEN = "open"
+    PUBLISHED = "published"
+    CLOSED = "closed"

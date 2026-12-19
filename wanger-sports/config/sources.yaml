@@ -3,6 +3,9 @@
 # test --all`; the result is in docs/SOURCES_CHECK.md. A feed that failed stays here with
 # `active: false` and the reason — never silently removed or replaced.
 #
+# owner_group (Phase 3, optional): sources of one owner/newsroom share a group and count as ONE
+# independent source for confidence. Without it a source is its own group.
+#
 # reliability_score (0–100) and priority are INITIAL VALUES TO BE CONFIRMED BY THE OWNER:
 # a human sets them; neither the system nor the AI ever changes them.
 # Usage terms: only public RSS feeds offered by the publisher for reading; the bot posts the

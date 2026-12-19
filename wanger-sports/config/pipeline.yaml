@@ -118,6 +118,21 @@ guard:                           # hallucination guard layer 1 (deterministic, s
 scoring:                         # importance and confidence, 0-100, explainable
   recency_full_hours: 1
   recency_zero_hours: 6
-  single_source_cap: 69          # one source is "گزارش اولیه" until Phase 3 confirms it
-  guard_failed_cap: 49
+  single_source_cap: 69          # one independent source: at most "گزارش اولیه"
+  two_sources_cap: 89            # two: at most "احتمال بالا"; three or more: no cap
+  extra_source_bonus: 8          # per independent source after the first
+  max_source_bonus: 24
+  official_confirmation_floor: 95  # an official source states it (club/league/federation/player)
+  contradiction_cap: 59          # sources disagree
+  guard_failed_cap: 49           # always wins
   label_thresholds: {confirmed: 90, likely: 70, preliminary: 50}
+
+stories:                         # Phase 3: deterministic story clustering (ADR-018)
+  enabled: true
+  window_hours: 36
+  min_shared_names: 2            # glossary spellings/aliases of one name count once
+  min_title_jaccard: 0.5         # very similar titles without shared names
+  min_title_jaccard_with_one_name: 0.3
+  syndication_min_jaccard: 0.8   # nearly the same text on two sites = one agency copy
+  attach_before_ai: true         # a plain repeat of a prepared story costs no AI call
+  max_open_stories: 500

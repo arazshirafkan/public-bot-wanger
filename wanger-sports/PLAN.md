@@ -1,12 +1,13 @@
 # Wanger Sports — PLAN
 
-Phases from the owner's spec. **One phase at a time; at the end of each, a report and a stop.**
+Phases from the owner's spec. The owner first asked for one phase at a time; on 2026-12-19 they
+asked for all remaining phases (3–7) in one go, with one report at the end.
 
 | Phase | Scope (spec C15) | Status |
 |---|---|---|
 | 1 | Collection, normalization, rule-based sport classification, dedup levels 1–2, Telegram publishing to the **test** channel, CLI, Actions | ✅ built (2026-12-18) |
-| 2 | AI (Gemini free tier) translation + summary, entity extraction with the glossary, importance and confidence, **basic human review**, publishing to the main channel (after the owner's approval) | ✅ built (2026-12-18), waiting for the owner's review |
-| 3 | Story clustering, transfer/injury intelligence, multi-source verification, contradictions, claim/evidence | ⏳ |
+| 2 | AI (Gemini free tier) translation + summary, entity extraction with the glossary, importance and confidence, **basic human review**, publishing to the main channel (after the owner's approval) | ✅ built (2026-12-18) |
+| 3 | Story clustering, transfer/injury intelligence, multi-source verification, contradictions, claim/evidence | ✅ built (2026-12-19) |
 | 4 | Sports data provider: fixtures, results, lineups, standings (live score if a free option exists) | ⏳ |
 | 5 | Breaking, trending, transfer sagas, timelines, related news | ⏳ |
 | 6 | Full admin bot, analytics, daily/weekly reports, AI cost tracking, source reliability history | ⏳ |
@@ -77,6 +78,37 @@ The roadmap's design is in `ARCHITECTURE.md` §Future (spec section C).
   `articles` columns); queued Phase 1 items go back to `new` so they get a Persian text.
 - **CLI:** `ai-check` (one real call on a made-up item), `validate-config` checks the prompts.
 
+## Phase 3 — what is built
+
+- **Stories** (`domain/stories.py`, pure; `services/stories.py`): a report joins a story inside
+  36 h when sport and event family fit (result + report + line-up = one family; a rumour and an
+  official transfer = one family) and it shares ≥ 2 names (glossary spellings and aliases count
+  as one name) or 1 name + a similar title, or a very similar title. A transfer story is about
+  ONE player. Conservative: a wrong merge hides news, a missed merge only costs a post.
+- **Roles:** lead (the story's post), support (the same news elsewhere: `merged`, no post, raises
+  the story's confidence), update (something new for a published story — a stronger transfer
+  level, a fee / contract / return date / ban length it did not have: a 🔁 post sent as a REPLY
+  to the story's post), contradiction (a human decides; the lead waits too if not yet sent).
+- **Merging without AI:** a plain repeat (≥ 2 shared glossary names, no "official / fee / out
+  for / denies …" words, no different score) of a story whose lead has a checked summary is
+  merged before the AI: no call.
+- **Independent sources (C6):** `sources.yaml` → `owner_group` (one newsroom = one source) and
+  nearly identical texts (an agency copy) = one origin. Confidence (ADR-017): 1 source ≤ 69,
+  2 ≤ 89, 3+ uncapped, + 8 per extra source; an official source confirming it ≥ 95; a
+  contradiction ≤ 59; a failed guard ≤ 49 (always wins).
+- **Contradictions:** score, fee, contract length, return date, ban length (numbers differ),
+  report vs denial → «⚠️ گزارش‌های متفاوت» with every source's value, in the review card and in
+  the post; never a side picked. Same owner group = a correction, not a contradiction.
+- **Claims + evidence (C6):** each checked claim with its verbatim excerpt; later reports that
+  contain its names and numbers add evidence; ≥ 2 independent origins = «confirmed», an
+  official denial = «denied».
+- **Records:** `transfers` (C6 type list, level after `domain/transfer.py`, a "done" type lowered
+  with the level), `injuries` (body part, severity, return only if stated), `suspensions`
+  (reason, length only if stated). Prompt versions `summarize_fa_v2`, `rewrite_fa_v2`.
+- **Line-ups:** «🟢 ترکیب رسمی» only from an official source, else «⚠️ ترکیب احتمالی».
+- **Migration 0003** (story_clusters, claims, evidence, transfers, injuries, suspensions,
+  `articles.story_id/story_role`), status `merged`.
+
 ## Dedup thresholds (measured on `tests/fixtures/dedup_pairs.yaml`)
 
 Level 1 — exact: the same canonical URL key, the same feed GUID, or the same content hash (only
@@ -107,6 +139,15 @@ test `tests/test_dedup.py` checks every pair, so a threshold change that breaks 
 
 ## Real TODOs
 
+Phase 3:
+
+- **Owner:** set `owner_group` in `config/sources.yaml` for sources owned by one group (e.g. two
+  sites of the same newspaper), or they count as two independent sources.
+- Story thresholds are in `pipeline.yaml` → `stories`; measured only on test cases so far —
+  watch `system_logs` (`story_join`) in the first days.
+- Embedding similarity (pgvector) would find more matches; not free on every database, so the
+  rules stay deterministic (ADR-018).
+
 Phase 2:
 
 - **Owner:** create a Gemini API key in Google AI Studio (free tier) and save it as the secret
@@ -123,7 +164,7 @@ Phase 2:
   or raise the interval.
 - Taps wait for the next run (≤ ~15 min). Instant answers need the always-on server (`deploy/`,
   a `serve` command) — later, when the owner wants it.
-- Single source → confidence ≤ 69 («گزارش اولیه»): multi-source confirmation is Phase 3.
+- Single source → confidence ≤ 69 («گزارش اولیه»): ✅ multi-source confirmation built in Phase 3.
 - Team/player popularity for importance (C6) is an admin table — later phase.
 
 Phase 1:

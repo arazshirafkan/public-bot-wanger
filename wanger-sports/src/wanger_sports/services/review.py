@@ -34,12 +34,16 @@ from wanger_sports.domain.enums import (
 )
 from wanger_sports.domain.freshness import too_old
 from wanger_sports.domain.guard import GuardReport
-from wanger_sports.domain.scoring import confidence, label
+from wanger_sports.domain.scoring import confidence, label, story_inputs
 from wanger_sports.domain.summary import SummaryDraft
 from wanger_sports.domain.text import normalize_for_match
 from wanger_sports.domain.transfer import LEVEL_FA
 from wanger_sports.formatting.telegram_html import esc
-from wanger_sports.formatting.templates_fa import ReviewCard, render_review_card
+from wanger_sports.formatting.templates_fa import (
+    ReviewCard,
+    contradiction_line,
+    render_review_card,
+)
 from wanger_sports.services.context import RunContext
 from wanger_sports.services.posts import PostBuilder
 
@@ -173,8 +177,16 @@ class ReviewService:
             original_url=self._posts.link(article),
             transfer_note=transfer_note,
             names_to_check=names,
+            contradictions=await self._contradictions(repos, article),
         )
         return render_review_card(card, self._review.preview_chars), preview is not None
+
+    @staticmethod
+    async def _contradictions(repos: Repositories, article: Article) -> list[str]:
+        story = await repos.stories.get(article.story_id)
+        if story is None:
+            return []
+        return [contradiction_line(c) for c in story.contradictions]
 
     async def send_cards(self, repos: Repositories, ctx: RunContext) -> int:
         await self.expire(repos, ctx)
@@ -352,13 +364,15 @@ class ReviewService:
         return OUTCOME_FA[action]
 
     def _rescore_human(self, article: Article) -> None:
-        """A human checked it: the guard component counts as "human" (still one source)."""
+        """A human checked it: the guard component counts as "human" (the story's independent
+        sources still count; a contradiction stays a cap until the sources agree)."""
         source = self._cfg.source(article.source_id)
         conf = confidence(
             reliability=source.reliability_score if source else 50,
             source_type=source.source_type if source else None,
             guard_state="human",
             cfg=self._cfg.pipeline.scoring,
+            **story_inputs(article.scores),
         )
         article.confidence_score = conf.value
         article.scores = {**(article.scores or {}), "confidence": conf.as_dict()}

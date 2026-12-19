@@ -42,11 +42,14 @@ def route(
     sensitive: list[str],
     confidence: int,
     importance: int,
+    contradicted: bool = False,
 ) -> Route:
     if not guard_passed:
         return Route(ArticleStatus.PENDING_REVIEW, "guard_failed")
     if insufficient:
         return Route(ArticleStatus.PENDING_REVIEW, "insufficient_information")
+    if contradicted:  # Phase 3: sources disagree — never pick a side automatically (spec A6)
+        return Route(ArticleStatus.PENDING_REVIEW, "contradiction")
     if sensitive:
         return Route(ArticleStatus.PENDING_REVIEW, "sensitive:" + ";".join(sensitive))
     if confidence < NEVER_AUTO_BELOW:
@@ -71,6 +74,7 @@ REASONS_FA = {
     "below_auto_threshold": "زیر آستانهٔ انتشار خودکار",
     "human_edit": "ویرایش انسانی (نیاز به تأیید)",
     "very_important": "خبر بسیار مهم",
+    "contradiction": "⚠️ گزارش‌های متفاوت بین منابع",
 }
 EVENT_FA = {
     "transfer_rumor": "شایعهٔ نقل‌وانتقال",

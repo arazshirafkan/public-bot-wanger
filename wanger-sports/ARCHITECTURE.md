@@ -174,6 +174,30 @@ variable). The claim is per (article, channel), so the test channel and the main
 block or repeat each other. Breaking (🚨) is a flag: importance ≥ 85 and ≤ 1 hour old; it changes
 the template only, never a safety check.
 
+**ADR-017 — confidence with independent sources (Phase 3).** raw = weighted(reliability,
+primary source, guard) + 8 per independent source after the first (≤ 24). Caps: 1 source ≤ 69,
+2 ≤ 89, 3+ none; an official source (club / league / federation / player account) stating it —
+for a transfer only at the level "official" — lifts it to ≥ 95 (spec C11 example); a
+contradiction ≤ 59; a failed guard ≤ 49, applied last. Independence: same `owner_group` or a
+near-identical text (Jaccard ≥ 0.8, an agency copy) = one origin. Every number in
+`pipeline.yaml` → `scoring`; the breakdown is stored in `articles.scores`.
+
+**ADR-018 — deterministic story clustering.** Names (AI entities + glossary spellings/aliases,
+players/teams/coaches only), title words, sport, event family, a 36 h window and, for transfers,
+the player. No embeddings: pgvector is not on every free database and an embedding call costs
+quota; rules are explainable and testable. A plain repeat is merged before the AI (no call).
+
+**ADR-019 — an update is a reply.** Something new for a published story (stronger transfer
+level, a stated fee / contract / return / ban) is published as a 🔁 post replying to the story's
+post (`reply_parameters` with `allow_sending_without_reply`), so the channel shows the story's
+thread; the same never-twice claim applies. Other reports of the story are `merged` (no post) and
+only raise its confidence.
+
+**ADR-020 — contradictions go to a human.** Numbers that differ between two independent sources
+(score, fee, contract, return, ban) or a report vs a denial: the new report AND a not-yet-sent
+lead wait for a human; the card and the post show «⚠️ گزارش‌های متفاوت» with each source's value.
+The system never picks a side (spec A6).
+
 ## Future (spec section C) — design, not built
 
 - **C1 taxonomy:** multi-sport from the start — a new sport is a row in `config/sports.yaml`
@@ -190,10 +214,9 @@ the template only, never a safety check.
   New steps (entities, clustering, verification, importance, translation, summary, review gate)
   are new `Stage` values and services. Before AI always: dedup, source filter, rule-based
   classification, glossary matching; AI results cached; every call logged in `ai_runs`.
-- **C6 intelligence:** transfer / injury / suspension / lineup extractors, confidence (0–100,
-  documented formula in config), independent-source counting, contradiction detection,
-  claim/evidence, importance (weights from an admin-editable table), breaking, trending windows,
-  timelines — Phases 3 and 5, over story clusters.
+- **C6 intelligence:** ✅ Phase 3 built transfer / injury / suspension / line-up handling, the
+  confidence formula (ADR-017), independent sources, contradictions (ADR-020), claim/evidence,
+  stories (ADR-018). Breaking, trending, sagas, timelines, related news: Phase 5.
 - **C7 sports data:** the `SportsDataProvider` port (get_matches, get_match, get_live_scores,
   get_team, get_player, get_standings, get_lineups, get_statistics) is defined in `ports.py`,
   separate from the news pipeline, which never depends on it. Live scores need an always-on
