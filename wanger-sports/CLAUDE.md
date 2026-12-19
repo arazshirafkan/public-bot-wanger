@@ -46,7 +46,8 @@ uv venv --python 3.12 .venv && uv pip install --python .venv/bin/python -e ".[de
 .venv/bin/ruff check . && .venv/bin/ruff format --check . && .venv/bin/mypy
 python -m wanger_sports run-once --dry-run # fetch + process, show posts, send nothing
 python -m wanger_sports sources list | sources test [ids] [--all]
-python -m wanger_sports seed | validate-config | db-check | ai-check | migrate [upgrade|downgrade] [rev]
+python -m wanger_sports seed | validate-config | db-check | ai-check | data-check | migrate [upgrade|downgrade] [rev]
+python -m wanger_sports serve | health      # Phase 7: always-on server (deploy/), heartbeat check
 ```
 
 ## Code rules

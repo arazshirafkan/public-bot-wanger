@@ -14,6 +14,7 @@ from pydantic import ValidationError
 
 from wanger_sports.config.models import (
     AppConfig,
+    ChannelsFile,
     EditorialFile,
     GlossaryFile,
     PipelineConfig,
@@ -32,7 +33,7 @@ FILES = {
     "glossary": "glossary.yaml",
 }
 #: files of later phases: optional (absent = the model's defaults)
-OPTIONAL_FILES = {"rules": "rules.yaml"}
+OPTIONAL_FILES = {"rules": "rules.yaml", "channels": "channels.yaml"}
 
 
 class ConfigError(Exception):
@@ -82,6 +83,7 @@ def load_config(config_dir: Path, env: Mapping[str, str] | None = None) -> AppCo
             editorial=EditorialFile.model_validate(raw["editorial"]),
             glossary=GlossaryFile.model_validate(raw["glossary"]),
             rules=RulesFile.model_validate(raw["rules"]),
+            channels=ChannelsFile.model_validate(raw["channels"]),
         )
     except ValidationError as exc:
         raise ConfigError(f"invalid configuration in {config_dir}:\n{exc}") from exc

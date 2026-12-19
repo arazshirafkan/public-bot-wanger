@@ -35,7 +35,8 @@ HELP_PHASE6 = """
 /leagues — لیگ‌ها و مسابقات
 /channel — کانال و حالت انتشار
 /stats — آمار ۲۴ ساعت · /ai — مصرف و هزینهٔ AI
-/live — نتایج زنده · /rules — قواعد سردبیری"""
+/live — نتایج زنده · /rules — قواعد سردبیری
+/recommend N — خبرهای مرتبط با داستان N (یا: /recommend نام، نام)"""
 
 STATE_FA = {"closed": "سالم", "open": "قطع موقت", "half_open": "در حال آزمایش"}
 
@@ -63,6 +64,7 @@ class AdminCommands:
             "ai": self.ai,
             "live": self.live,
             "rules": self.rules,
+            "recommend": self.recommend,
         }
 
     # ---------------------------------------------------------------- pause / settings
@@ -346,6 +348,11 @@ class AdminCommands:
         if not shown:
             lines.append("بازی‌ای در این ساعت‌ها ذخیره نشده.")
         return "\n".join(lines)
+
+    async def recommend(self, repos: Repositories, ctx: RunContext, sender: int, args: str) -> str:
+        from wanger_sports.services.insights import InsightsService
+
+        return await InsightsService(self._cfg).recommend_text(repos, ctx.now(), args)
 
     async def rules(self, repos: Repositories, ctx: RunContext, sender: int, args: str) -> str:
         rules = self._cfg.rules.rules

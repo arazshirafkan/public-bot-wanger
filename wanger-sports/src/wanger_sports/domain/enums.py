@@ -115,6 +115,7 @@ class RunStatus(StrEnum):
     PARTIAL = "partial"  # finished, but some sources or posts failed
     FAILED = "failed"
     SKIPPED_LOCKED = "skipped_locked"
+    STANDBY = "standby"  # Phase 7: a scheduled run while the always-on server is alive
 
 
 class EventType(StrEnum):

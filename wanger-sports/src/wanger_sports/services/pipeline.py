@@ -32,13 +32,16 @@ from wanger_sports.domain.admin_settings import (
     AdminState,
 )
 from wanger_sports.domain.admin_settings import apply as apply_admin
+from wanger_sports.domain.chatref import ChatRef
 from wanger_sports.domain.enums import RunStatus
+from wanger_sports.domain.server import alive
 from wanger_sports.ports import BotApi, Clock, FeedFetcher, RateLimiter, RunLock
 from wanger_sports.services.ai_stage import AIStage
 from wanger_sports.services.commands import CommandService
 from wanger_sports.services.context import RunContext
 from wanger_sports.services.dedup import DedupService
 from wanger_sports.services.digest import DigestService
+from wanger_sports.services.editions import EditionsService
 from wanger_sports.services.inbox import InboxService
 from wanger_sports.services.ingest import HealthSnapshot, IngestService
 from wanger_sports.services.insights import InsightsService
@@ -47,6 +50,7 @@ from wanger_sports.services.posts import PostBuilder
 from wanger_sports.services.publish import PublishService, PublishSetupError, Target
 from wanger_sports.services.queue import QueueService
 from wanger_sports.services.review import ReviewService
+from wanger_sports.services.server import STANDBY_TRIGGERS, read_heartbeat
 from wanger_sports.services.sports_data import MatchSource, SportsDataStage
 
 log = logging.getLogger("wanger_sports.pipeline")
@@ -105,6 +109,7 @@ class Deps:
     sleep: Callable[[float], Any] | None = None  # spacing of AI calls (tests: no wait)
     sports_data: MatchSource | None = None  # Phase 4: None = no key (no data, no guessing)
     mother: MotherSender | None = None  # Phase 6: None = the mother-bot webhook is off
+    edition_chats: dict[str, ChatRef] = field(default_factory=dict)  # Phase 7: channel → chat
 
 
 async def seed(repos: Repositories, config: AppConfig, clock: Clock) -> dict[str, int]:
@@ -147,6 +152,7 @@ class Pipeline:
         self.sports_data = SportsDataStage(config, deps.sports_data, self.publisher)
         self.review = ReviewService(config, PostBuilder(config))
         self.digests = DigestService(config, self.publisher)
+        self.editions = EditionsService(config, self.publisher, deps.ai, deps.edition_chats)
         self.mother = MotherNotifier(deps.mother) if deps.mother is not None else None
         self.commands = CommandService(
             config,
@@ -155,6 +161,16 @@ class Pipeline:
             channel_info=f"{deps.target.mode.value} · {deps.target.key}",
         )
         self.inbox = InboxService(self.commands, self.review)
+
+    async def _server_alive(self) -> bool:
+        """Phase 7: is the always-on server running this bot? (Then a scheduled run stands by.)"""
+        try:
+            async with self._sessions() as session:
+                beat = await read_heartbeat(Repositories(session))
+        except Exception:  # no settings table yet, a database hiccup: run as usual
+            return False
+        worker = self.deps.config.pipeline.worker
+        return alive(beat, self.deps.clock.now(), worker.fallback_after_minutes)
 
     async def _load_admin_state(self) -> None:
         """Phase 6: the admin's /settings, /pause, /sources, /sports apply from this run on."""
@@ -185,6 +201,9 @@ class Pipeline:
             bot=deps.bot,
         )
         ttl = timedelta(minutes=deps.config.pipeline.locks.run_ttl_minutes)
+        if opts.trigger in STANDBY_TRIGGERS and await self._server_alive():
+            log.info("run_standby", extra={"run_id": run_id})
+            return RunSummary(run_id, RunStatus.STANDBY, dry_run)
         if not await deps.lock.acquire(LOCK_NAME, run_id, ttl):
             log.info("run_skipped_locked", extra={"run_id": run_id})
             return RunSummary(run_id, RunStatus.SKIPPED_LOCKED, dry_run)
@@ -226,6 +245,7 @@ class Pipeline:
         await self._stage(ctx, "trending", self._trending_stage, summary)
         await self._stage(ctx, "review", self._review_stage, summary)
         await self._stage(ctx, "publish", self._publish_stage, summary)
+        await self._stage(ctx, "editions", self._editions_stage, summary)
         await self._stage(ctx, "digest", self._digest_stage, summary)
         await self._stage(ctx, "mother", self._mother_stage, summary)
 
@@ -323,6 +343,16 @@ class Pipeline:
             counts = await self.queue.run(Repositories(session), ctx)
         for sport, n in counts.items():
             ctx.count(f"queued:{sport}", n)
+
+    async def _editions_stage(self, ctx: RunContext, summary: RunSummary) -> None:
+        if not self.editions.active:
+            return
+        async with self._sessions() as session:
+            report = await self.editions.run(
+                Repositories(session), ctx, self.deps.target, paused=self.state.paused
+            )
+        summary.publish["editions"] = report.as_dict()
+        ctx.count("ai_calls", report.calls)
 
     async def _digest_stage(self, ctx: RunContext, summary: RunSummary) -> None:
         async with self._sessions() as session:

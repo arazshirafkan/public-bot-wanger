@@ -33,3 +33,38 @@ services:
       timeout: 30s
       start_period: 3m
       retries: 3
+
+  # ------------------------------------------------------------------ Wanger Sports
+  # Off until the owner opts in (profile): a bot without its env file must never stop the
+  # others' deploys. To switch it on: fill /opt/wanger/env/wanger-sports.env, then put
+  # COMPOSE_PROFILES=wanger-sports in /opt/wanger/public-bot-wanger/deploy/.env (deploy/README.md).
+  wanger-sports-migrate:
+    profiles: ["wanger-sports"]
+    image: wanger-sports:local
+    build: ../wanger-sports
+    command: ["migrate"]
+    env_file:
+      - path: "${WANGER_ENV_DIR:-/opt/wanger/env}/wanger-sports.env"
+        required: false
+    restart: "no"
+
+  wanger-sports:
+    <<: *bot
+    profiles: ["wanger-sports"]
+    image: wanger-sports:local
+    build: ../wanger-sports
+    command: ["serve"]
+    env_file:
+      - path: "${WANGER_ENV_DIR:-/opt/wanger/env}/wanger-sports.env"
+        required: false
+    ports:
+      - "127.0.0.1:8081:8080"   # the read-only dashboard: reachable only through an SSH tunnel
+    depends_on:
+      wanger-sports-migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "python", "-m", "wanger_sports", "health"]
+      interval: 2m
+      timeout: 30s
+      start_period: 3m
+      retries: 3

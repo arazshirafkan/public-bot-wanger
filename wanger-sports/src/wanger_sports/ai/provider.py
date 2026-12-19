@@ -16,7 +16,7 @@ from typing import Any, Protocol
 
 from pydantic import BaseModel
 
-from wanger_sports.ai.schemas import SummarizeOutput, VerifyOutput
+from wanger_sports.ai.schemas import LocalizeOutput, SummarizeOutput, VerifyOutput
 
 
 @dataclass(frozen=True, slots=True)
@@ -85,6 +85,10 @@ class AIProvider(Protocol):
     async def rewrite(
         self, items: Sequence[dict[str, Any]], *, event_types: Sequence[str], sports: Sequence[str]
     ) -> AIResult[SummarizeOutput]: ...
+
+    async def localize(
+        self, items: Sequence[dict[str, Any]], *, language: str
+    ) -> AIResult[LocalizeOutput]: ...
 
     def prompt_version(self, operation: str) -> str: ...
 

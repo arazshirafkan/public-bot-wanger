@@ -4,9 +4,9 @@ name: Deploy kit
 # the image builds and starts on arm64 too — Oracle's free machines are ARM (Ampere A1).
 on:
   push:
-    paths: ["deploy/**", "wanger-news/Dockerfile", "wanger-news/pyproject.toml", ".github/workflows/deploy.yml"]
+    paths: ["deploy/**", "wanger-news/Dockerfile", "wanger-news/pyproject.toml", "wanger-sports/Dockerfile", "wanger-sports/pyproject.toml", ".github/workflows/deploy.yml"]
   pull_request:
-    paths: ["deploy/**", "wanger-news/Dockerfile", "wanger-news/pyproject.toml", ".github/workflows/deploy.yml"]
+    paths: ["deploy/**", "wanger-news/Dockerfile", "wanger-news/pyproject.toml", "wanger-sports/Dockerfile", "wanger-sports/pyproject.toml", ".github/workflows/deploy.yml"]
 
 permissions:
   contents: read
@@ -30,6 +30,8 @@ jobs:
             cp "deploy/env/$bot.env.example" "/tmp/env/$bot.env"
           done < deploy/bots
           WANGER_ENV_DIR=/tmp/env docker compose -f deploy/docker-compose.yml config -q
+          WANGER_ENV_DIR=/tmp/env COMPOSE_PROFILES=wanger-sports \
+            docker compose -f deploy/docker-compose.yml config -q
 
   arm64:
     runs-on: ubuntu-24.04-arm
@@ -41,3 +43,6 @@ jobs:
           docker build -q -t wanger-news:arm64 wanger-news
           docker run --rm wanger-news:arm64 validate-config
           docker run --rm wanger-news:arm64 --help | grep -q serve
+          docker build -q -t wanger-sports:arm64 wanger-sports
+          docker run --rm wanger-sports:arm64 validate-config
+          docker run --rm wanger-sports:arm64 --help | grep -q serve

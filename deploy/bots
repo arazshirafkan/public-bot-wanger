@@ -1,3 +1,4 @@
 # The bots this server runs: one folder name per line (each has a <folder>.env in /opt/wanger/env
 # and two services in docker-compose.yml: <folder>-migrate and <folder>).
 wanger-news
+wanger-sports

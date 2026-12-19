@@ -24,7 +24,14 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+# Phase 7: the read-only dashboard/API inside `serve` (the Docker image installs it)
+api = [
+    "fastapi>=0.110",
+    "uvicorn>=0.29",
+]
 dev = [
+    "fastapi>=0.110",
+    "uvicorn>=0.29",
     "pytest>=8",
     "pytest-asyncio>=0.24",
     "ruff>=0.6",
@@ -37,6 +44,9 @@ wanger-sports = "wanger_sports.cli:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.setuptools.package-data]
+"wanger_sports.api" = ["static/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

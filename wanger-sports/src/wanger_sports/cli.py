@@ -1,6 +1,8 @@
 """Command line: ``python -m wanger_sports <command>``.
 
 run-once [--dry-run]   one full pass: fetch → process → publish (the GitHub Actions entrypoint)
+serve                  always-on server: a run every minute, heartbeat, dashboard (Phase 7)
+health                 is the server's heartbeat fresh? (Docker healthcheck)
 sources list           the sources of config/sources.yaml (+ health from the database, if any)
 sources test [ids]     live-test feeds: robots.txt, fetch, parse, sport sample (no database)
 seed                   write config/sports.yaml and config/sources.yaml into the database
@@ -15,6 +17,7 @@ import argparse
 import asyncio
 import json
 import logging
+import signal
 import sys
 from collections.abc import Coroutine, Sequence
 from pathlib import Path
@@ -122,6 +125,68 @@ async def _run_once(settings: Settings, args: argparse.Namespace) -> int:
     if summary.status.value == "failed":
         return EXIT_RUN_FAILED
     return EXIT_OK
+
+
+# ---------------------------------------------------------------- serve (Phase 7)
+
+
+async def _serve(settings: Settings, _args: argparse.Namespace) -> int:
+    """The always-on server: a run every minute, the heartbeat, the dashboard."""
+    from wanger_sports.serve import Server, factory_for
+
+    config = _load(settings)
+    if settings.database_url is None:
+        _out("✖ serve needs WANGER_SPORTS_DATABASE_URL")
+        return EXIT_SETUP
+    problem = await _revision_problem(settings)
+    if problem:
+        _out(f"✖ {problem}")
+        return EXIT_SETUP
+    server = Server(
+        config,
+        factory_for(settings, config, _out),
+        settings.database_url.get_secret_value(),
+        out=_out,
+        dashboard_token=settings.dashboard_token,
+    )
+    task = asyncio.current_task()
+    if task is not None and sys.platform != "win32":  # docker stop (SIGTERM) → a clean stop
+        loop = asyncio.get_running_loop()
+        for sig in (signal.SIGTERM, signal.SIGINT):
+            loop.add_signal_handler(sig, task.cancel)
+    _out(f"✔ Wanger Sports server started (phase {PHASE})")
+    try:
+        await server.run()
+    except asyncio.CancelledError:
+        pass
+    finally:
+        _out(f"■ server stopped after {server.runs} runs")
+    return EXIT_OK
+
+
+async def _health(settings: Settings, _args: argparse.Namespace) -> int:
+    """Docker healthcheck: is this server's heartbeat fresh? (0 healthy, 1 not)"""
+    from wanger_sports.db.engine import create_engine, session_factory
+    from wanger_sports.db.repositories import Repositories
+    from wanger_sports.domain.server import age
+    from wanger_sports.ports import SystemClock
+    from wanger_sports.services.server import read_heartbeat, status_line
+
+    config = _load(settings)
+    if settings.database_url is None:
+        _out("✖ no database configured")
+        return 1
+    engine = create_engine(settings.database_url.get_secret_value())
+    try:
+        async with session_factory(engine)() as session:
+            beat = await read_heartbeat(Repositories(session))
+    finally:
+        await engine.dispose()
+    now = SystemClock().now()
+    worker = config.pipeline.worker
+    _out(status_line(beat, now, worker))
+    seen = age(beat, now)
+    return 0 if seen is not None and seen.total_seconds() < 3 * worker.heartbeat_seconds else 1
 
 
 # ---------------------------------------------------------------- sources
@@ -378,6 +443,9 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--trigger", default="manual", help="who started the run (cron/manual)")
     run.add_argument("--source", action="append", help="only this source id (repeatable)")
 
+    sub.add_parser("serve", help="always-on server: a run every minute + dashboard (Phase 7)")
+    sub.add_parser("health", help="is the always-on server's heartbeat fresh? (exit 0/1)")
+
     sources = sub.add_parser("sources", help="list or live-test the sources")
     ssub = sources.add_subparsers(dest="sources_command", required=True)
     ssub.add_parser("list", help="the sources of config/sources.yaml")
@@ -412,6 +480,10 @@ def main(argv: Sequence[str] | None = None) -> int:
             if args.sources_command == "list":
                 return _run(_sources_list(settings, args))
             return _run(_sources_test(settings, args))
+        if args.command == "serve":
+            return _run(_serve(settings, args))
+        if args.command == "health":
+            return _run(_health(settings, args))
         if args.command == "seed":
             return _run(_seed(settings, args))
         if args.command == "validate-config":

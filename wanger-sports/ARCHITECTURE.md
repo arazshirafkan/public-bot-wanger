@@ -236,6 +236,28 @@ Wanger News (envelope, headers, HMAC of `<timestamp>.<body>`), so one receiver s
 adds an SSRF check of the URL before every call. Copied, not imported (repository rule until the
 shared core).
 
+**ADR-028 — the server is a run loop, not a second pipeline (Phase 7).** `serve` repeats the
+same `Pipeline.run_once` every 60 s (inbox included) and writes a heartbeat; scheduled Actions
+runs stand by while it is fresh. Simpler than Wanger News' separate listener (answers in about a
+minute instead of seconds), with one code path and the same run lock, so Telegram is never read
+twice. On the shared server it is behind a compose profile: a bot the owner has not configured
+can never break the other bots' deploys.
+
+**ADR-029 — the dashboard is read-only (Phase 7).** Approvals, publishing and settings already
+have one guarded path (the bot's admin check + safety rules); a second, web path would double the
+attack surface of a public repository's bot. The API shows counts, titles, links and scores; the
+token is a bearer secret compared in constant time; the page has no inline script and a strict
+CSP; on the server the port is bound to 127.0.0.1 (SSH tunnel).
+
+**ADR-030 — extra channels only repeat what the main channel published.** Routing happens after
+publishing, so no route can bypass the guard, review, rules or freshness; a route can only be
+stricter (`min_confidence` ≥ 50). Chats come from env variables named in `channels.yaml`.
+
+**ADR-031 — a translation translates the checked summary, and is checked again.** The
+`localize` prompt gets the guard-checked Persian summary (not the source) and the source title only
+for spelling; a deterministic check rejects any number that is in neither. Stored as a `summaries`
+row (language, origin `localize`): reused, never re-asked, auditable.
+
 ## Future (spec section C) — design, not built
 
 - **C1 taxonomy:** multi-sport from the start — a new sport is a row in `config/sports.yaml`

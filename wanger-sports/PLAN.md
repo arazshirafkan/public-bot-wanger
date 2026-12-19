@@ -11,7 +11,7 @@ asked for all remaining phases (3–7) in one go, with one report at the end.
 | 4 | Sports data provider: fixtures, results, lineups, standings (live score if a free option exists) | ✅ built (2026-12-19): fixtures, results, standings; line-ups and live scores not free (see below) |
 | 5 | Breaking, trending, transfer sagas, timelines, related news | ✅ built (2026-12-19) |
 | 6 | Full admin bot, analytics, daily/weekly reports, AI cost tracking, source reliability history | ✅ built (2026-12-19) |
-| 7 | Web dashboard, full multi-channel, multilingual, recommendation | ⏳ |
+| 7 | Web dashboard, full multi-channel, multilingual, recommendation | ✅ built (2026-12-19) |
 
 The roadmap's design is in `ARCHITECTURE.md` §Future (spec section C).
 
@@ -148,6 +148,36 @@ The roadmap's design is in `ARCHITECTURE.md` §Future (spec section C).
   name; before the AI the titles must also be similar (`min_title_jaccard_before_ai`).
 - **Migration 0005** (`trending_topics`).
 
+## Phase 7 — what is built
+
+- **Always-on server** (`serve.py`, `python -m wanger_sports serve`; `deploy/`): a full run every
+  60 s (commands and taps answered within about a minute), a heartbeat in `settings`, the
+  dashboard. Scheduled Actions runs (`trigger=cron`) **stand by** while the heartbeat is younger
+  than 5 min and take over when the server stops (SIGTERM clears it at once). `health` = the
+  Docker healthcheck; `/status` says who runs the bot. In `deploy/docker-compose.yml` behind the
+  `wanger-sports` profile: **off on the server until the owner opts in**, so it can never disturb
+  Wanger News' deploys.
+- **Read-only dashboard + API** (`api/app.py`, the `[api]` extra: FastAPI + uvicorn): `/` (a page
+  with a strict CSP, the token kept in `sessionStorage`), `/api/overview`, `/api/articles?status=`,
+  `/api/stories`, `/api/sources`, `/api/ai`, `/api/trending`, `/api/recommend`. Bearer token
+  `WANGER_SPORTS_DASHBOARD_TOKEN` (≥ 16 characters, compared in constant time); no token → no
+  dashboard. No write route at all: every decision stays in the bot. On the server it listens on
+  `127.0.0.1:8081` only (an SSH tunnel; deploy/README.md).
+- **Multi-channel** (`config/channels.yaml`, `domain/routing.py`, `services/editions.py`): extra
+  channels by sport / competition / event type / min importance / min confidence (≥ 50) /
+  breaking only. An item goes there only after the main channel published it. The chat comes from
+  the variable in `chat_env` (never in git). In `test` mode every edition goes to the test channel
+  first. Never twice (`edition:<channel>:<article>`). The 3 sample channels are **off**.
+- **Multilingual** (English; Arabic and Turkish ready): prompt `localize_v1` translates the
+  checked Persian summary (4 items per call, 1 call per run by default, inside the daily quota);
+  a deterministic check (`domain/localize.py`: no number that is not in the source or the summary,
+  bounded length) — a failed check is stored and never published; never translated twice
+  (`summaries`, origin `localize`). Template `formatting/templates_i18n.py`.
+- **Recommendation** (`domain/recommend.py`): published stories of 14 days ranked by shared
+  names, importance and recency — `/recommend N` or `/recommend Kane, Bayern`, and
+  `/api/recommend`.
+- No migration (the Phase 1–6 tables hold everything).
+
 ## Phase 6 — what is built
 
 - **Editorial rules engine** (`domain/rules.py`, `config/rules.yaml`, spec C11): rules as data
@@ -209,6 +239,19 @@ same numbers. Window: 72 hours.
 test `tests/test_dedup.py` checks every pair, so a threshold change that breaks one fails CI.
 
 ## Real TODOs
+
+Phase 7:
+
+- **Owner (optional):** to run the bot on the always-on server, after merge: `bootstrap.sh`, fill
+  `/opt/wanger/env/wanger-sports.env`, `COMPOSE_PROFILES=wanger-sports` in `deploy/.env`
+  (deploy/README.md). Until then GitHub Actions runs it, as before.
+- **Owner (optional):** extra channels: set `enabled: true` in `config/channels.yaml`, create the
+  channel (bot as admin), set its variable (e.g. `WANGER_SPORTS_EN_CHANNEL_ID`) in GitHub
+  variables and/or the server's env file. Read the English posts in the test channel first.
+- **Owner (optional):** `WANGER_SPORTS_DASHBOARD_TOKEN` (server env file) for the dashboard.
+- The Docker image was not built here (this sandbox's proxy blocks PyPI inside Docker builds);
+  `deploy.yml` builds it on GitHub (arm64). The wheel was built and checked.
+- Real translations were not tested (no Gemini key): the tests use `tests/fake_ai.py`.
 
 Phase 6:
 

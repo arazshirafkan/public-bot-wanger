@@ -41,7 +41,19 @@ class VerifyOutput(_Model):
     articles: list[VerifiedArticle]
 
 
-__all__ = ["SummarizeOutput", "VerifyOutput", "json_schema"]
+class LocalizedArticle(_Model):
+    id: str
+    title: str
+    summary: str
+
+
+class LocalizeOutput(_Model):
+    """Phase 7: an edition in another language, translated from the checked Persian summary."""
+
+    articles: list[LocalizedArticle]
+
+
+__all__ = ["LocalizeOutput", "SummarizeOutput", "VerifyOutput", "json_schema"]
 
 _DROP = {"title", "default"}
 

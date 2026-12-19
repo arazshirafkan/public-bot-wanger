@@ -228,6 +228,7 @@ class Harness:
     admin_ids: frozenset[int] = frozenset({OWNER_ID})
     chat: ChatRef | None = TEST_CHANNEL
     sports_data: Any = None  # Phase 4: a fake MatchSource
+    edition_chats: dict[str, ChatRef] = field(default_factory=dict)  # Phase 7
 
     def deps(self) -> Deps:
         http_cfg = self.config.pipeline.http
@@ -251,6 +252,7 @@ class Harness:
             admin_ids=self.admin_ids,
             sleep=no_sleep,
             sports_data=self.sports_data,
+            edition_chats=self.edition_chats,
         )
 
     def pipeline(self) -> Pipeline:

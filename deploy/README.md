@@ -96,3 +96,28 @@ Oracle طبق قوانین فعلی‌اش ممکن است سرور رایگان
 اسم پوشه‌اش را به `deploy/bots` اضافه کنید، دو سرویس `<پوشه>-migrate` و `<پوشه>` را مثل Wanger News در
 `deploy/docker-compose.yml` بنویسید و `deploy/env/<پوشه>.env.example` بسازید. بعد از merge، روی سرور
 `sudo bash /opt/wanger/public-bot-wanger/deploy/bootstrap.sh` (فایل رمز تازه را می‌سازد) و پر کردن آن.
+
+## Wanger Sports روی همین سرور (خاموش تا وقتی خودتان روشنش کنید)
+
+سرویس‌های Wanger Sports در `docker-compose.yml` پشت **profile** هستند: تا روشنش نکنید روی سرور اجرا نمی‌شود و
+نبودن فایل رمزش هیچ‌وقت به‌روزرسانی Wanger News را خراب نمی‌کند. روشن کردن (بعد از merge):
+
+```bash
+sudo bash /opt/wanger/public-bot-wanger/deploy/bootstrap.sh      # فایل رمز تازه را می‌سازد
+sudo nano /opt/wanger/env/wanger-sports.env                      # همان مقدارهای Secretهای GitHub
+echo 'COMPOSE_PROFILES=wanger-sports' | sudo tee /opt/wanger/public-bot-wanger/deploy/.env
+sudo systemctl restart wanger-bots
+```
+
+بعد در ربات Sports دستور `/status` یا با `python -m wanger_sports health` وضعیت را ببینید. تا وقتی سرور علامت
+حیات می‌فرستد، اجراهای زمان‌بندی‌شدهٔ Actions کاری نمی‌کنند (standby) و اگر سرور بیش از ۵ دقیقه خاموش باشد خودشان
+کار را برمی‌دارند.
+
+**داشبورد فقط‌خواندنی:** اگر `WANGER_SPORTS_DASHBOARD_TOKEN` (دست‌کم ۱۶ نویسهٔ تصادفی) را در فایل رمز بگذارید،
+داشبورد روی `127.0.0.1:8081` سرور باز می‌شود (از اینترنت در دسترس نیست). از رایانهٔ خودتان:
+
+```bash
+ssh -i مسیر-کلید.key -L 8081:127.0.0.1:8081 ubuntu@PUBLIC_IP
+```
+
+و در مرورگر `http://localhost:8081` را باز کنید و توکن را وارد کنید.

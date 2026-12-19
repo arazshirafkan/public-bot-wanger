@@ -1,0 +1,35 @@
+# Extra channels (Phase 7, spec C8). Edited by the owner; no code change needed.
+#
+# An item goes to an extra channel only AFTER the main channel published it (every check has
+# passed); a channel can only be stricter. Each channel's chat (@name or -100…) is read from the
+# environment variable named in `chat_env` (a GitHub variable / the server's .env), never from git.
+# The bot must be an admin of the channel with "Post messages".
+#
+# language: fa = the same Persian post · en / ar / tr = a translation of the checked Persian
+#   summary (one AI call for a few items; no new numbers allowed, else not published).
+# In PUBLISH_MODE=test every edition goes to the TEST channel first (to check it); in main, to
+# its own chat. Switched off by default: set `enabled: true` and the variable to start one.
+version: 1
+channels:
+  - id: football-fa
+    name: Wanger Football (فارسی)
+    enabled: false
+    chat_env: WANGER_SPORTS_FOOTBALL_CHANNEL_ID
+    language: fa
+    sports: [football]
+    min_importance: 40
+
+  - id: english
+    name: Wanger Sports English
+    enabled: false
+    chat_env: WANGER_SPORTS_EN_CHANNEL_ID
+    language: en
+    min_importance: 60
+    min_confidence: 70
+
+  - id: transfers
+    name: Wanger Transfers
+    enabled: false
+    chat_env: WANGER_SPORTS_TRANSFERS_CHANNEL_ID
+    language: fa
+    event_types: [transfer, transfer_rumor, contract]

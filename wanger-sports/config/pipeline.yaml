@@ -196,3 +196,17 @@ digest:                          # Phase 6: "Wanger Sports Daily" + weekly (no A
   max_sports: 6
   weekly_items: 10
   min_items: 3                   # fewer important posts that day → no digest
+
+worker:                          # Phase 7: the always-on server (`serve`, deploy/)
+  interval_seconds: 60           # a full run every minute (commands answered within ~1 min)
+  heartbeat_seconds: 60
+  fallback_after_minutes: 5      # scheduled Actions runs stand by while the server is alive
+  dashboard: true                # needs WANGER_SPORTS_DASHBOARD_TOKEN (≥ 16 characters)
+  dashboard_port: 8080
+
+editions:                        # Phase 7: the channels of config/channels.yaml
+  enabled: true
+  max_posts_per_run: 6
+  lookback_hours: 3
+  localize_calls_per_run: 1      # AI calls for translations, per run (the daily quota is shared)
+  localize_items_per_call: 4

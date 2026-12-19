@@ -27,10 +27,12 @@ from wanger_sports.ai.provider import (
     AIUnavailable,
     AIUsage,
 )
-from wanger_sports.ai.schemas import SummarizeOutput, VerifyOutput, json_schema
+from wanger_sports.ai.schemas import LocalizeOutput, SummarizeOutput, VerifyOutput, json_schema
 from wanger_sports.config.models import AIConfig
 
 T = TypeVar("T", bound=BaseModel)
+#: Phase 7 editions: the language names the localize prompt is given
+LANGUAGE_NAMES = {"en": "English", "ar": "Arabic", "tr": "Turkish", "fa": "Persian"}
 
 SAFETY_CATEGORIES = (
     "HARM_CATEGORY_HARASSMENT",
@@ -89,6 +91,13 @@ class GeminiProvider:
             SummarizeOutput,
             event_types=", ".join(event_types),
             sports=", ".join(sports),
+        )
+
+    async def localize(
+        self, items: Sequence[dict[str, Any]], *, language: str
+    ) -> AIResult[LocalizeOutput]:
+        return await self._call(
+            "localize", list(items), LocalizeOutput, language=LANGUAGE_NAMES[language]
         )
 
     # ---------------------------------------------------------------- transport

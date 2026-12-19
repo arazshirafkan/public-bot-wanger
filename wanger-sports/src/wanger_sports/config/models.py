@@ -424,6 +424,31 @@ class DigestConfig(StrictModel):
     min_items: int = Field(default=3, ge=1)  # fewer → no digest that day
 
 
+class WorkerConfig(StrictModel):
+    """Phase 7: the always-on server (``serve``, deploy/)."""
+
+    interval_seconds: float = Field(default=60, ge=15)  # a full run (commands answered within it)
+    heartbeat_seconds: float = Field(default=60, ge=10)
+    #: scheduled Actions runs stand by while the heartbeat is younger than this
+    fallback_after_minutes: float = Field(default=5, gt=0)
+    dashboard: bool = True  # served only when WANGER_SPORTS_DASHBOARD_TOKEN is set
+    #: inside the container; compose publishes it on the host's 127.0.0.1 only (deploy/)
+    dashboard_host: str = "0.0.0.0"  # noqa: S104
+    dashboard_port: int = Field(default=8080, ge=1024, le=65535)
+
+
+class EditionsConfig(StrictModel):
+    """Phase 7: other channels (config/channels.yaml) and other languages."""
+
+    enabled: bool = True
+    max_posts_per_run: int = Field(default=6, ge=0, le=50)  # all extra channels together
+    lookback_hours: float = Field(default=3, gt=0)  # posts of the main edition to consider
+    localize_calls_per_run: int = Field(default=1, ge=0, le=10)
+    localize_items_per_call: int = Field(default=4, ge=1, le=10)
+    max_title_chars: int = Field(default=140, ge=20)
+    max_summary_chars: int = Field(default=700, ge=100)
+
+
 class PipelineConfig(StrictModel):
     timezone: str = "Asia/Tehran"
     http: HttpConfig = HttpConfig()
@@ -442,6 +467,8 @@ class PipelineConfig(StrictModel):
     breaking: BreakingConfig = BreakingConfig()
     trending: TrendingConfig = TrendingConfig()
     digest: DigestConfig = DigestConfig()
+    worker: WorkerConfig = WorkerConfig()
+    editions: EditionsConfig = EditionsConfig()
 
 
 # --------------------------------------------------------------------------------------------
@@ -566,6 +593,43 @@ class RulesFile(StrictModel):
         return [compile_rule(r.name, r.when, r.then) for r in self.rules if r.enabled]
 
 
+# --------------------------------------------------------------------------------------------
+# channels.yaml (Phase 7: more channels, by sport / league / event / importance / language)
+# --------------------------------------------------------------------------------------------
+
+EDITION_LANGUAGES = ("fa", "en", "ar", "tr")
+
+
+class ChannelRoute(StrictModel):
+    id: str = Field(pattern=r"^[a-z][a-z0-9_-]{1,31}$")
+    name: str = Field(min_length=1, max_length=80)
+    enabled: bool = True
+    #: the env variable that holds the chat (@name or -100…): never a chat id in git
+    chat_env: str = Field(pattern=r"^WANGER_SPORTS_[A-Z0-9_]+$")
+    language: Literal["fa", "en", "ar", "tr"] = "fa"
+    sports: list[str] = []  # empty = every sport
+    competitions: list[str] = []  # empty = every competition
+    event_types: list[EventType] = []  # empty = every event type
+    min_importance: int = Field(default=0, ge=0, le=100)
+    min_confidence: int = Field(default=50, ge=50, le=100)  # never below the main channel's floor
+    breaking_only: bool = False
+
+
+class ChannelsFile(StrictModel):
+    version: int = 1
+    channels: list[ChannelRoute] = []
+
+    @model_validator(mode="after")
+    def _unique(self) -> ChannelsFile:
+        ids = [c.id for c in self.channels]
+        if len(ids) != len(set(ids)):
+            raise ValueError("channels.yaml: two channels share an id")
+        envs = [c.chat_env for c in self.channels]
+        if len(envs) != len(set(envs)):
+            raise ValueError("channels.yaml: two channels read the same chat_env")
+        return self
+
+
 class AppConfig(StrictModel):
     sources: SourcesFile
     sports: SportsFile
@@ -573,6 +637,7 @@ class AppConfig(StrictModel):
     editorial: EditorialFile = EditorialFile()
     glossary: GlossaryFile = GlossaryFile()
     rules: RulesFile = RulesFile()
+    channels: ChannelsFile = ChannelsFile()
 
     @model_validator(mode="after")
     def _references(self) -> AppConfig:
@@ -584,6 +649,13 @@ class AppConfig(StrictModel):
                 raise ValueError(f"source {source.id}: unknown sport {source.sport!r}")
             if source.league is not None and self.sports.competition(source.league) is None:
                 raise ValueError(f"source {source.id}: unknown league {source.league!r}")
+        for ch in self.channels.channels:
+            for sport in ch.sports:
+                if self.sports.get(sport) is None:
+                    raise ValueError(f"channel {ch.id}: unknown sport {sport!r}")
+            for comp in ch.competitions:
+                if self.sports.competition(comp) is None:
+                    raise ValueError(f"channel {ch.id}: unknown competition {comp!r}")
         return self
 
     @property

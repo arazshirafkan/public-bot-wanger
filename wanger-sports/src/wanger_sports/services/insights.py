@@ -13,6 +13,7 @@ from wanger_sports.adapters.telegram.client import TelegramError
 from wanger_sports.config.models import AppConfig
 from wanger_sports.db.repositories import Repositories
 from wanger_sports.db.tables import Article, StoryCluster, TrendingTopic
+from wanger_sports.domain import recommend as rec
 from wanger_sports.domain.matches import fa, tehran_time
 from wanger_sports.domain.stories import CLAIM_FA
 from wanger_sports.domain.text import normalize_for_match, truncate
@@ -240,6 +241,62 @@ class InsightsService:
             if lead is not None:
                 out.append((other.title, lead.url))
         return out
+
+    # ------------------------------------------------------------------ recommendation (Phase 7)
+    async def recommend(
+        self,
+        repos: Repositories,
+        now: datetime,
+        *,
+        story_id: int | None = None,
+        names: str = "",
+        limit: int = 5,
+    ) -> list[rec.Recommendation]:
+        """Published stories of the last 14 days that share names with a story or with the
+        names an admin typed (``domain/recommend.py``)."""
+        seed: set[str] = set()
+        exclude: list[int] = []
+        if story_id is not None:
+            story = await repos.stories.get(story_id)
+            if story is None:
+                return []
+            seed |= set(story.names or ())
+            exclude.append(story.id)
+        if names.strip():
+            seed |= {normalize_for_match(n) for n in names.split(",") if n.strip()}
+        if not seed:
+            return []
+        candidates = []
+        for other in await repos.stories.published_since(now - timedelta(days=14)):
+            lead = await repos.articles.get(other.lead_article_id)
+            candidates.append(
+                rec.Candidate(
+                    story_id=other.id,
+                    title=other.title,
+                    names=frozenset(other.names or ()),
+                    importance=other.importance_score or 0,
+                    last_updated=other.last_updated,
+                    url=lead.url if lead is not None else None,
+                )
+            )
+        return rec.recommend(seed, candidates, now, exclude=exclude, limit=limit)
+
+    async def recommend_text(self, repos: Repositories, now: datetime, args: str) -> str:
+        arg = args.strip()
+        story_id = int(arg.lstrip("#")) if arg.lstrip("#").isdigit() else None
+        found = await self.recommend(
+            repos, now, story_id=story_id, names="" if story_id is not None else arg
+        )
+        if not arg:
+            return "یک شمارهٔ داستان یا نام لازم است: /recommend N یا /recommend Kane, Bayern"
+        if not found:
+            return "خبر منتشرشدهٔ مرتبطی در ۱۴ روز اخیر نیست."
+        lines = ["🧭 <b>پیشنهاد خبرهای مرتبط</b>"]
+        for r in found:
+            title = truncate(r.candidate.title, 90)
+            shown = link(r.candidate.url, title) if r.candidate.url else esc(title)
+            lines.append(f"• #{fa(r.candidate.story_id)} {shown}")
+        return "\n".join(lines)
 
 
 def _step(r: Any) -> SagaStep:

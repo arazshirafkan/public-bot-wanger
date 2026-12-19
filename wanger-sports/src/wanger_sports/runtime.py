@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator, Callable
+import os
+from collections.abc import AsyncIterator, Callable, Mapping
 from contextlib import asynccontextmanager
 
 import httpx
@@ -17,6 +18,7 @@ from wanger_sports.ai.gemini import GeminiProvider
 from wanger_sports.ai.prompts import PromptLibrary
 from wanger_sports.config.models import AppConfig
 from wanger_sports.db.engine import MEMORY_URL, create_all, create_engine
+from wanger_sports.domain.chatref import ChatRef
 from wanger_sports.ports import SystemClock
 from wanger_sports.services.coordination import DbRunLock, IntervalRateLimiter
 from wanger_sports.services.pipeline import Deps
@@ -51,6 +53,18 @@ def feed_client(config: AppConfig) -> httpx.AsyncClient:
 def safe_fetcher(config: AppConfig, client: httpx.AsyncClient) -> SafeFetcher:
     http = config.pipeline.http
     return SafeFetcher(client, UrlGuard(SystemResolver(), http.allowed_ports), http)
+
+
+def edition_chats(config: AppConfig, env: Mapping[str, str] | None = None) -> dict[str, ChatRef]:
+    """Phase 7: each extra channel's chat, from the variable its ``chat_env`` names (a chat id
+    is never in git). A channel whose variable is empty is skipped."""
+    env = os.environ if env is None else env
+    out = {}
+    for route in config.channels.channels:
+        raw = (env.get(route.chat_env) or "").strip()
+        if route.enabled and raw:
+            out[route.id] = ChatRef.parse(raw)
+    return out
 
 
 @asynccontextmanager
@@ -112,6 +126,7 @@ async def build(
             sports_data = FootballDataProvider(
                 settings.football_data_key, ai_http, config.pipeline.sports_data
             )
+        chats = edition_chats(config)
         mother = None
         if settings.mother_url is not None and settings.mother_secret is not None:
             mother = MotherWebhook(
@@ -140,6 +155,7 @@ async def build(
                 admin_ids=settings.admin_id_set,
                 sports_data=sports_data,
                 mother=mother,
+                edition_chats=chats,
             )
         finally:
             await engine.dispose()

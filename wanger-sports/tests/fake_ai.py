@@ -9,7 +9,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from wanger_sports.ai.provider import AIResult, AIUsage
-from wanger_sports.ai.schemas import SummarizeOutput, VerifyOutput
+from wanger_sports.ai.schemas import LocalizeOutput, SummarizeOutput, VerifyOutput
 
 GENERIC: dict[str, Any] = {
     "title": "عنوان فارسی آزمایشی",
@@ -37,6 +37,8 @@ class FakeAI:
     #: substring of the source text → the model "forgets" this item
     missing: set[str] = field(default_factory=set)
     failures: dict[str, list[Exception]] = field(default_factory=dict)
+    #: substring of the Persian title → the translation's fields (Phase 7 editions)
+    localized: dict[str, dict[str, Any]] = field(default_factory=dict)
     calls: list[tuple[str, list[str]]] = field(default_factory=list)
     payloads: list[tuple[str, list[dict[str, Any]]]] = field(default_factory=list)
 
@@ -124,6 +126,19 @@ class FakeAI:
                 answers.append(self._draft(item, {text: fix}))
         return AIResult(
             SummarizeOutput.model_validate({"articles": answers}), self._usage("rewrite")
+        )
+
+    async def localize(
+        self, items: Sequence[dict[str, Any]], *, language: str
+    ) -> AIResult[LocalizeOutput]:
+        self._check("localize", items)
+        answers = []
+        for item in items:
+            base = {"id": item["id"], "title": f"[{language}] news", "summary": "A short report."}
+            base.update(self._match(self.localized, str(item.get("title_fa", ""))) or {})
+            answers.append(base)
+        return AIResult(
+            LocalizeOutput.model_validate({"articles": answers}), self._usage("localize")
         )
 
     async def verify(self, items: Sequence[dict[str, Any]]) -> AIResult[VerifyOutput]:

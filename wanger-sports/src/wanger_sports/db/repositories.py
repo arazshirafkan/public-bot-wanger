@@ -418,6 +418,16 @@ class ArticleRepo:
         )
         return list((await self.s.scalars(stmt)).all())
 
+    async def recent_by_status(self, status: str, limit: int) -> list[Article]:
+        """Phase 7 dashboard: the newest items with this status."""
+        stmt = (
+            sa.select(Article)
+            .where(Article.status == status)
+            .order_by(Article.id.desc())
+            .limit(limit)
+        )
+        return list((await self.s.scalars(stmt)).all())
+
     async def count_new_since(self, source_id: str, since: datetime) -> int:
         """Items counted against the source's hourly burst limit."""
         counted = [
@@ -934,6 +944,19 @@ class SummaryRepo:
 
     async def get(self, summary_id: int | None) -> Summary | None:
         return None if summary_id is None else await self.s.get(Summary, summary_id)
+
+    async def localized(self, article_id: int, language: str) -> Summary | None:
+        """Phase 7: the latest translation of an article (valid or not: never asked twice)."""
+        return await self.s.scalar(
+            sa.select(Summary)
+            .where(
+                Summary.article_id == article_id,
+                Summary.language == language,
+                Summary.origin == "localize",
+            )
+            .order_by(Summary.id.desc())
+            .limit(1)
+        )
 
     async def cached(self, source_hash: str, prompt_version: str) -> Summary | None:
         """A valid AI summary of exactly the same source text and prompt (no second call)."""

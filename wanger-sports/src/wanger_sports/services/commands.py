@@ -33,6 +33,7 @@ from wanger_sports.services.ai_stage import daily_quota, quota_day_start
 from wanger_sports.services.context import RunContext
 from wanger_sports.services.insights import InsightsService
 from wanger_sports.services.review import ReviewService
+from wanger_sports.services.server import read_heartbeat, status_line
 from wanger_sports.services.sports_data import fa_team
 
 log = logging.getLogger("wanger_sports.commands")
@@ -151,6 +152,7 @@ class CommandService:
         lines = [
             "📊 <b>وضعیت Wanger Sports</b>",
             f"AI امروز: {fa(used)} از {fa(quota)} درخواست",
+            status_line(await read_heartbeat(repos), ctx.now(), self._cfg.pipeline.worker),
         ]
         for status in (
             "ai_pending",
