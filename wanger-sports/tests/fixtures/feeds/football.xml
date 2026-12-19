@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0" xmlns:media="http://search.yahoo.com/mrss/">
+  <channel>
+    <title>Example Football</title>
+    <link>https://www.football.example/</link>
+    <language>en-gb</language>
+    <item>
+      <title>Arsenal beat Chelsea 2-1 in the Premier League</title>
+      <description><![CDATA[<p>Arsenal came from behind to beat <b>Chelsea</b> 2-1 at the Emirates.</p><script>alert(1)</script>]]></description>
+      <link>https://www.football.example/news/arsenal-chelsea?utm_source=rss&amp;utm_medium=feed&amp;at_campaign=x</link>
+      <guid isPermaLink="false">fb-1</guid>
+      <pubDate>Fri, 18 Dec 2026 11:00:00 GMT</pubDate>
+      <category>Football</category>
+      <media:content url="https://img.football.example/arsenal.jpg" medium="image" width="1024" height="576"/>
+    </item>
+    <item>
+      <title>Coach says &lt;b&gt;"we'll win"&lt;/b&gt; &amp; more at Barcelona</title>
+      <description>Barcelona's coach spoke before the La Liga match.</description>
+      <link>https://www.football.example/news/barcelona-coach</link>
+      <guid isPermaLink="false">fb-2</guid>
+      <pubDate>Fri, 18 Dec 2026 10:30:00 GMT</pubDate>
+    </item>
+    <item>
+      <title>An old story that must never be published</title>
+      <description>More than three days old.</description>
+      <link>https://www.football.example/news/old</link>
+      <guid isPermaLink="false">fb-old</guid>
+      <pubDate>Tue, 15 Dec 2026 08:00:00 GMT</pubDate>
+    </item>
+  </channel>
+</rss>

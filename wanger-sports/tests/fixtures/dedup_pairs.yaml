@@ -1,0 +1,17 @@
+# Labelled title/text pairs for the level-2 thresholds (pipeline.yaml → dedup). Used by
+# tests/test_dedup.py: every `duplicate: true` pair must match, every `false` pair must not.
+# Sources: patterns seen in real feeds on 2026-12-18 (BBC/Guardian/ESPN/Sky), rewritten.
+pairs:
+  - {a: "Arsenal beat Chelsea 2-1 in the Premier League", b: "Arsenal beat Chelsea 2-1 in Premier League", duplicate: true, why: "same headline, one word dropped"}
+  - {a: "Salah signs new Liverpool contract until 2028", b: "Salah signs a new Liverpool contract until 2028", duplicate: true, why: "article added"}
+  - {a: "The Chequered Flag Podcast", b: "The Chequered Flag Podcast", duplicate: true, why: "identical (a repeated podcast title)"}
+  - {a: "Verstappen takes pole for Abu Dhabi Grand Prix", b: "Verstappen takes pole for the Abu Dhabi Grand Prix", duplicate: true, why: "article added"}
+  - {a: "Arsenal beat Chelsea 2-1 in the Premier League", b: "Arsenal and Chelsea draw 2-2 in the Premier League", duplicate: false, why: "different score"}
+  - {a: "Salah signs new Liverpool contract until 2028", b: "Salah signs new Liverpool contract until 2029", duplicate: false, why: "different year: never a copy"}
+  - {a: "Liverpool v Arsenal: match preview", b: "Liverpool v Arsenal: match report", duplicate: false, why: "preview vs report"}
+  - {a: "Arsenal v Chelsea", b: "Arsenal v Chelsea", duplicate: false, why: "too short to judge by title (3 words; the exact keys still apply)"}
+  - {a: "Djokovic withdraws from Australian Open with injury", b: "Alcaraz withdraws from Australian Open with injury", duplicate: false, why: "different player"}
+  - {a: "England bowled out for 150 on day two in South Africa", b: "England bowl South Africa out for 150 on day two", duplicate: false, why: "who bowled whom out differs (too different to call a copy)"}
+  - {a: "NBA trade intel: Execs on Nuggets-Clippers deal", b: "NBA trade intel: execs on the Nuggets-Clippers deal", duplicate: true, why: "case and article"}
+  - {a: "Arsenal beat Chelsea 2-1 in the Premier League", b: "Chelsea beat Arsenal 2-1 in the Premier League", duplicate: false, why: "winner and loser swapped (word order matters)"}
+  - {a: "Man Utd sack manager after 4-0 defeat at Brighton", b: "Man Utd sack manager after 4-0 defeat at Brighton - reports", duplicate: true, why: "suffix added"}

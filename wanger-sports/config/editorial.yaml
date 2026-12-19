@@ -1,0 +1,46 @@
+# Wanger Sports — editorial decisions (Phase 2). Edited by the owner; code never changes it.
+#
+# Every Persian post needs a summary that passed the hallucination guard (or a human edit).
+# Then, in this order (the safety reasons always win over the mode):
+#   guard failed / insufficient information → human review
+#   sensitive (event types and keywords below, or very important) → human review   (spec C9)
+#   confidence < 50 ("unconfirmed")                                   → human review
+#   mode of the event type: auto → published | semi → human review | manual → held
+version: 1
+
+# auto | semi | manual — for event types not listed under "modes"
+default_mode: auto
+modes:
+  official_statement: semi
+  coaching_change: semi
+  other: semi
+
+auto_publish:
+  min_confidence: 50     # never below 50 (enforced)
+  min_importance: 0
+
+sensitive:
+  # spec C9: transfer rumours, deaths, suspensions, medical news, accusations / legal matters.
+  # These five can not be removed (enforced); more may be added.
+  event_types: [transfer_rumor, death_obituary, suspension, injury, legal_disciplinary]
+  importance_at_least: 90   # "very important news"
+  # words in the SOURCE text (lower-case match) that make an item sensitive
+  keywords: [doping, banned substance, arrested, charged with, court, lawsuit, allegation,
+             alleged, assault, abuse, racism, racist, betting, match-fixing, match fixing,
+             died, dies, death, passed away, cardiac arrest, collapsed, hospital, surgery,
+             دوپینگ, بازداشت, دادگاه, شکایت, اتهام, شرط‌بندی, تبانی, درگذشت, فوت, بیمارستان,
+             جراحی]
+
+review:
+  max_cards_per_run: 5
+  send_to: all_admins      # owner | all_admins (WANGER_SPORTS_OWNER_ID + WANGER_SPORTS_ADMIN_IDS)
+  preview_chars: 2500
+
+# one more hashtag for some event types (after the sport and competition, max 3 in total)
+event_hashtags:
+  transfer: نقل_وانتقالات
+  transfer_rumor: نقل_وانتقالات
+  injury: مصدومیت
+  match_result: نتیجه
+  coaching_change: سرمربی
+  record: رکورد

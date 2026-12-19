@@ -1,0 +1,161 @@
+name: Wanger Sports
+
+# Wanger Sports (wanger-sports/), Phase 2, free:
+# - test: on every push/PR touching wanger-sports/ — lint, types, offline tests (+ a PostgreSQL
+#   service for migrations and concurrency), a live dry run of the real feeds on an in-memory
+#   database, and a migrate + run-once smoke on the service database (dry run: nothing is sent).
+# - run:  every 15 minutes by GitHub's schedule (it can start late; the design does not depend on
+#   timing: a lock and the publish state in the database make every run idempotent), by an
+#   optional external timer (cron-job.org → workflow_dispatch, trigger=cron), and on demand.
+#   Does nothing (apart from a read-only `sources test`) until the WANGER_SPORTS_DATABASE_URL
+#   secret exists. Publishing is a dry run unless the repository variable
+#   WANGER_SPORTS_PUBLISH_MODE is "test" (the test channel) or "main" (the main channel: only
+#   with the WANGER_SPORTS_GEMINI_API_KEY secret, so only Persian posts; the owner decides).
+#   Phase 2: Persian summaries (Gemini free tier), review cards to the owner/admins, and their
+#   taps/commands read with getUpdates at the start of every run (no server needed).
+
+on:
+  push:
+    paths: ["wanger-sports/**", ".github/workflows/wanger-sports.yml"]
+  pull_request:
+    paths: ["wanger-sports/**", ".github/workflows/wanger-sports.yml"]
+  schedule:
+    - cron: "4-59/15 * * * *"
+  workflow_dispatch:
+    inputs:
+      command:
+        description: What to run
+        type: choice
+        options: [run-once, run-once --dry-run, migrate, db-check, ai-check, sources test]
+        default: run-once
+      trigger:
+        description: Who started it (an external timer sends "cron")
+        type: choice
+        options: [manual, cron]
+        default: manual
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    if: github.event_name == 'push' || github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    concurrency:
+      group: wanger-sports-test-${{ github.ref }}
+      cancel-in-progress: true
+    defaults:
+      run:
+        working-directory: wanger-sports
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: wanger_sports_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s
+          --health-timeout 5s --health-retries 12
+    env:
+      WANGER_SPORTS_TEST_POSTGRES_URL: postgresql://postgres:postgres@localhost:5432/wanger_sports_test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: wanger-sports/pyproject.toml
+      - run: pip install -e ".[dev]"
+      - run: ruff check .
+      - run: ruff format --check .
+      - run: mypy
+      - name: Tests (offline fixtures and mocks; PostgreSQL for migrations and concurrency)
+        run: pytest -q -rs
+      - name: Smoke — live feeds, dry run on an in-memory database (nothing is sent)
+        run: python -m wanger_sports run-once --dry-run
+      - name: Smoke — migrate and run twice on PostgreSQL (dry run, no bot token)
+        env:
+          PGPASSWORD: postgres
+          WANGER_SPORTS_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/wanger_sports_smoke
+        run: |
+          psql -h localhost -U postgres -c "create database wanger_sports_smoke"
+          python -m wanger_sports migrate
+          python -m wanger_sports db-check
+          python -m wanger_sports run-once --dry-run
+          python -m wanger_sports run-once --dry-run
+          python -m wanger_sports migrate downgrade base
+          python -m wanger_sports migrate
+      - name: Docker image builds and docker-compose.yml is valid (development only)
+        run: |
+          docker build -q -t wanger-sports:ci .
+          docker run --rm wanger-sports:ci validate-config
+          cp .env.example .env && docker compose config -q && rm .env
+
+  run:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    concurrency:
+      group: wanger-sports-run
+      cancel-in-progress: false
+    defaults:
+      run:
+        working-directory: wanger-sports
+    env:
+      WANGER_SPORTS_BOT_TOKEN: ${{ secrets.WANGER_SPORTS_BOT_TOKEN }}
+      WANGER_SPORTS_DATABASE_URL: ${{ secrets.WANGER_SPORTS_DATABASE_URL }}
+      WANGER_SPORTS_GEMINI_API_KEY: ${{ secrets.WANGER_SPORTS_GEMINI_API_KEY }}
+      # Public settings (not secrets): repository variables.
+      WANGER_SPORTS_OWNER_ID: ${{ vars.WANGER_SPORTS_OWNER_ID }}
+      WANGER_SPORTS_ADMIN_IDS: ${{ vars.WANGER_SPORTS_ADMIN_IDS }}
+      WANGER_SPORTS_TELEGRAM_TEST_CHANNEL_ID: ${{ vars.WANGER_SPORTS_TELEGRAM_TEST_CHANNEL_ID }}
+      WANGER_SPORTS_TELEGRAM_CHANNEL_ID: ${{ vars.WANGER_SPORTS_TELEGRAM_CHANNEL_ID }}
+      WANGER_SPORTS_PUBLISH_MODE: ${{ vars.WANGER_SPORTS_PUBLISH_MODE || 'dry_run' }}
+      WANGER_SPORTS_MAX_POSTS_PER_RUN: ${{ vars.WANGER_SPORTS_MAX_POSTS_PER_RUN }}
+      WANGER_SPORTS_MAX_ARTICLE_AGE_HOURS: ${{ vars.WANGER_SPORTS_MAX_ARTICLE_AGE_HOURS }}
+      COMMAND: ${{ github.event_name == 'schedule' && 'run-once' || inputs.command }}
+      TRIGGER: ${{ github.event_name == 'schedule' && 'cron' || inputs.trigger || 'manual' }}
+    steps:
+      - name: Skip until the database secret exists
+        id: gate
+        run: |
+          if [ -z "$WANGER_SPORTS_DATABASE_URL" ] && [ "$COMMAND" != "sources test" ]; then
+            echo "WANGER_SPORTS_DATABASE_URL is not set: skipping."
+            echo "go=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "go=true" >> "$GITHUB_OUTPUT"
+          fi
+        working-directory: .
+      - if: steps.gate.outputs.go == 'true'
+        uses: actions/checkout@v4
+      - if: steps.gate.outputs.go == 'true'
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: wanger-sports/pyproject.toml
+      - if: steps.gate.outputs.go == 'true'
+        run: pip install .
+      - if: steps.gate.outputs.go == 'true'
+        name: Run
+        run: |
+          case "$COMMAND" in
+            "run-once")
+              # a scheduled run with a setup problem (wrong secret, database not migrated)
+              # warns instead of failing: no failure e-mail every 15 minutes. Manual runs fail.
+              status=0
+              python -m wanger_sports run-once --trigger "$TRIGGER" || status=$?
+              if [ "$status" = "1" ] && [ "$TRIGGER" = "cron" ]; then
+                echo "::warning::setup problem (see the lines above); run 'db-check' from Actions"
+                status=0
+              fi
+              exit "$status" ;;
+            "run-once --dry-run") python -m wanger_sports run-once --dry-run --trigger "$TRIGGER" ;;
+            "migrate")            python -m wanger_sports migrate ;;
+            "db-check")           python -m wanger_sports db-check ;;
+            "ai-check")           python -m wanger_sports ai-check ;;
+            "sources test")       python -m wanger_sports sources test ;;
+            *) echo "unknown command: $COMMAND"; exit 1 ;;
+          esac

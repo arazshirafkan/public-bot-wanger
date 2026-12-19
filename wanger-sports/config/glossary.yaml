@@ -1,0 +1,50 @@
+# Wanger Sports — Persian names (spec C3). Edited by the owner.
+#
+# The glossary is read FIRST: a name found here is given to the AI with its Persian spelling.
+#   verified: true  → the spelling is mandatory (a draft that writes it differently is rewritten,
+#                     then sent to a human)
+#   verified: false → a proposal: given to the AI as the preferred spelling, not enforced
+# New names the AI writes are stored in the database as unverified proposals; admins confirm
+# them with /names and /name in the bot. Only a human ever sets verified.
+#
+# The entries below are PROPOSALS written during development (all unverified): the owner checks
+# them and sets verified: true.
+version: 1
+names:
+  - {original: Real Madrid, fa: رئال مادرید, kind: team, sport: football}
+  - {original: Barcelona, fa: بارسلونا, kind: team, sport: football, aliases: [Barca, Barça]}
+  - {original: Manchester United, fa: منچستریونایتد, kind: team, sport: football, aliases: [Man Utd, Man United]}
+  - {original: Manchester City, fa: منچسترسیتی, kind: team, sport: football, aliases: [Man City]}
+  - {original: Liverpool, fa: لیورپول, kind: team, sport: football}
+  - {original: Arsenal, fa: آرسنال, kind: team, sport: football}
+  - {original: Chelsea, fa: چلسی, kind: team, sport: football}
+  - {original: Tottenham Hotspur, fa: تاتنهام, kind: team, sport: football, aliases: [Tottenham, Spurs]}
+  - {original: Bayern Munich, fa: بایرن مونیخ, kind: team, sport: football, aliases: [Bayern]}
+  - {original: Juventus, fa: یوونتوس, kind: team, sport: football}
+  - {original: Paris Saint-Germain, fa: پاری‌سن‌ژرمن, kind: team, sport: football, aliases: [PSG]}
+  - {original: Inter Milan, fa: اینتر, kind: team, sport: football, aliases: [Inter]}
+  - {original: AC Milan, fa: میلان, kind: team, sport: football}
+  - {original: Persepolis, fa: پرسپولیس, kind: team, sport: football}
+  - {original: Esteghlal, fa: استقلال, kind: team, sport: football}
+  - {original: Sepahan, fa: سپاهان, kind: team, sport: football}
+  - {original: Tractor, fa: تراکتور, kind: team, sport: football}
+  - {original: Los Angeles Lakers, fa: لس‌آنجلس لیکرز, kind: team, sport: basketball, aliases: [Lakers]}
+  - {original: Boston Celtics, fa: بوستون سلتیکس, kind: team, sport: basketball, aliases: [Celtics]}
+  - {original: Ferrari, fa: فراری, kind: team, sport: formula1}
+  - {original: Red Bull, fa: ردبول, kind: team, sport: formula1}
+  - {original: Mercedes, fa: مرسدس, kind: team, sport: formula1}
+  - {original: McLaren, fa: مک‌لارن, kind: team, sport: formula1}
+  - {original: Cristiano Ronaldo, fa: کریستیانو رونالدو, kind: player, sport: football}
+  - {original: Lionel Messi, fa: لیونل مسی, kind: player, sport: football}
+  - {original: Kylian Mbappe, fa: کیلیان امباپه, kind: player, sport: football, aliases: [Kylian Mbappé, Mbappe, Mbappé]}
+  - {original: Erling Haaland, fa: ارلینگ هالند, kind: player, sport: football, aliases: [Haaland]}
+  - {original: Mohamed Salah, fa: محمد صلاح, kind: player, sport: football, aliases: [Salah]}
+  - {original: Max Verstappen, fa: مکس ورستاپن, kind: player, sport: formula1, aliases: [Verstappen]}
+  - {original: Lewis Hamilton, fa: لوئیس همیلتون, kind: player, sport: formula1, aliases: [Hamilton]}
+  - {original: LeBron James, fa: لبران جیمز, kind: player, sport: basketball, aliases: [LeBron]}
+  - {original: Novak Djokovic, fa: نوواک جوکوویچ, kind: player, sport: tennis, aliases: [Djokovic]}
+  - {original: Carlos Alcaraz, fa: کارلوس آلکاراز, kind: player, sport: tennis, aliases: [Alcaraz]}
+  - {original: Jannik Sinner, fa: یانیک سینر, kind: player, sport: tennis, aliases: [Sinner]}
+  - {original: Premier League, fa: لیگ برتر انگلیس, kind: competition, sport: football}
+  - {original: Champions League, fa: لیگ قهرمانان اروپا, kind: competition, sport: football}
+  - {original: La Liga, fa: لالیگا, kind: competition, sport: football, aliases: [LaLiga]}

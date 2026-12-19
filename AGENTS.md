@@ -8,6 +8,7 @@ the separate `Wanger-bot` repository.)
 | Folder | Bot | Workflow | Secret prefix |
 |---|---|---|---|
 | `wanger-news/` | Wanger News | `.github/workflows/wanger-news.yml` | `WANGER_NEWS_` |
+| `wanger-sports/` | Wanger Sports | `.github/workflows/wanger-sports.yml` | `WANGER_SPORTS_` |
 
 ## Rules for every bot
 

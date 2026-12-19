@@ -1,0 +1,396 @@
+"""Command line: ``python -m wanger_sports <command>``.
+
+run-once [--dry-run]   one full pass: fetch → process → publish (the GitHub Actions entrypoint)
+sources list           the sources of config/sources.yaml (+ health from the database, if any)
+sources test [ids]     live-test feeds: robots.txt, fetch, parse, sport sample (no database)
+seed                   write config/sports.yaml and config/sources.yaml into the database
+validate-config        load and validate config/*.yaml
+migrate [upgrade|downgrade] [revision]   alembic (same as `alembic upgrade head`)
+db-check               exit 1 unless the database is at the latest migration
+"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import json
+import logging
+import sys
+from collections.abc import Coroutine, Sequence
+from pathlib import Path
+from typing import Any
+from zoneinfo import ZoneInfo
+
+from wanger_sports import PHASE, __version__
+from wanger_sports.config.loader import ConfigError, load_config
+from wanger_sports.config.models import AppConfig
+from wanger_sports.logging_setup import configure
+from wanger_sports.settings import Settings
+
+log = logging.getLogger("wanger_sports.cli")
+
+EXIT_OK, EXIT_SETUP, EXIT_RUN_FAILED = 0, 1, 2
+
+
+def _out(text: str) -> None:
+    sys.stdout.write(text + ("" if text.endswith("\n") else "\n"))
+    sys.stdout.flush()
+
+
+def _run(coro: Coroutine[Any, Any, int]) -> int:
+    if sys.platform == "win32":  # psycopg's async mode needs the selector loop on Windows
+        with asyncio.Runner(loop_factory=asyncio.SelectorEventLoop) as runner:
+            return runner.run(coro)
+    return asyncio.run(coro)
+
+
+def _load(settings: Settings) -> AppConfig:
+    return load_config(settings.config_dir)
+
+
+# ---------------------------------------------------------------- database helpers
+
+
+def _alembic_config(settings: Settings) -> Any:
+    from alembic.config import Config
+
+    ini = Path("alembic.ini")
+    if not ini.is_file():
+        raise ConfigError("alembic.ini not found: run from the wanger-sports/ folder")
+    cfg = Config(str(ini))
+    cfg.attributes["settings"] = settings
+    return cfg
+
+
+async def _revision_problem(settings: Settings) -> str | None:
+    from alembic.runtime.migration import MigrationContext
+    from alembic.script import ScriptDirectory
+    from sqlalchemy.exc import SQLAlchemyError
+
+    from wanger_sports.db.engine import create_engine
+    from wanger_sports.settings import describe_db_error
+
+    assert settings.database_url is not None
+    head = ScriptDirectory.from_config(_alembic_config(settings)).get_current_head()
+    engine = create_engine(settings.database_url.get_secret_value())
+    try:
+        async with engine.connect() as conn:
+            current = await conn.run_sync(
+                lambda sync_conn: MigrationContext.configure(sync_conn).get_current_revision()
+            )
+    except (SQLAlchemyError, OSError) as exc:  # a clear line, not a traceback with the host
+        return describe_db_error(exc)
+    finally:
+        await engine.dispose()
+    if current != head:
+        return (
+            f"database is at revision {current or 'none'}, code expects {head}: "
+            "run `python -m wanger_sports migrate` first"
+        )
+    return None
+
+
+# ---------------------------------------------------------------- run-once
+
+
+async def _run_once(settings: Settings, args: argparse.Namespace) -> int:
+    from wanger_sports.runtime import SetupError, build
+    from wanger_sports.services.pipeline import Pipeline, RunOptions
+    from wanger_sports.services.publish import PublishSetupError
+
+    config = _load(settings)
+    if settings.database_url is not None:
+        problem = await _revision_problem(settings)
+        if problem:
+            _out(f"✖ {problem}")
+            return EXIT_SETUP
+    try:
+        async with build(settings, config, dry_run=args.dry_run, out=_out) as deps:
+            mode = deps.target.mode.value
+            _out(f"▶ run-once: mode={mode}, channel={deps.target.key}, phase {PHASE}")
+            summary = await Pipeline(deps).run_once(
+                RunOptions(
+                    trigger=args.trigger,
+                    only_sources=frozenset(args.source) if args.source else None,
+                )
+            )
+    except (SetupError, PublishSetupError) as exc:
+        _out(f"✖ {exc}")
+        return EXIT_SETUP
+    data = summary.as_dict()
+    _out(json.dumps(data, ensure_ascii=False, indent=2, default=str))
+    if summary.status.value == "failed":
+        return EXIT_RUN_FAILED
+    return EXIT_OK
+
+
+# ---------------------------------------------------------------- sources
+
+
+async def _sources_list(settings: Settings, _args: argparse.Namespace) -> int:
+    config = _load(settings)
+    health: dict[str, Any] = {}
+    if settings.database_url is not None:
+        from wanger_sports.db.engine import create_engine, session_factory
+        from wanger_sports.db.repositories import Repositories
+
+        engine = create_engine(settings.database_url.get_secret_value())
+        try:
+            async with session_factory(engine)() as session:
+                health = await Repositories(session).sources.all_health()
+        finally:
+            await engine.dispose()
+    tz = ZoneInfo(config.pipeline.timezone)
+    for source in config.sources.sources:
+        flag = "✔" if source.active else "·"
+        row = health.get(source.id)
+        state = ""
+        if row is not None:
+            last = (
+                row.last_success_at.astimezone(tz).strftime("%m-%d %H:%M")
+                if row.last_success_at
+                else "-"
+            )
+            state = (
+                f"  [{row.state}, ok={row.total_successes} fail={row.total_failures}, last={last}]"
+            )
+        reason = (
+            f"  ({source.inactive_reason})" if not source.active and source.inactive_reason else ""
+        )
+        _out(
+            f"{flag} {source.id:<24} {source.sport or 'multi':<16} "
+            f"rel={source.reliability_score:<3} prio={source.priority:<3} {source.language} "
+            f"{source.name}{state}{reason}"
+        )
+    active = len(config.active_sources)
+    _out(f"\n{active} active / {len(config.sources.sources)} in config/sources.yaml")
+    return EXIT_OK
+
+
+async def _sources_test(settings: Settings, args: argparse.Namespace) -> int:
+    from wanger_sports.adapters.http.robots import RobotsChecker
+    from wanger_sports.runtime import feed_client, safe_fetcher
+    from wanger_sports.services.sources_check import check_sources
+
+    config = _load(settings)
+    if args.ids:
+        unknown = sorted(set(args.ids) - {s.id for s in config.sources.sources})
+        if unknown:
+            _out(f"✖ unknown source id(s): {', '.join(unknown)}")
+            return EXIT_SETUP
+        sources = [s for s in config.sources.sources if s.id in set(args.ids)]
+    else:
+        sources = config.sources.sources if args.all else config.active_sources
+    async with feed_client(config) as client:
+        fetcher = safe_fetcher(config, client)
+        robots = RobotsChecker(fetcher, config.pipeline.http.robots_user_agent)
+        results = await check_sources(config, fetcher, robots, sources)
+    tz = ZoneInfo(config.pipeline.timezone)
+    failed = 0
+    for r in results:
+        active = "" if r.source.active else " [inactive]"
+        if r.ok:
+            newest = r.newest.astimezone(tz).strftime("%Y-%m-%d %H:%M") if r.newest else "undated"
+            sports = ", ".join(f"{k}={v}" for k, v in r.sports.most_common(3))
+            _out(
+                f"✔ {r.source.id}{active}: {r.entries} items ({r.dated} dated), newest {newest} "
+                f"Tehran; sports: {sports}"
+            )
+            for title in r.sample:
+                _out(f"    · {title}")
+            if r.warning:
+                _out(f"    ⚠ malformed but usable: {r.warning[:120]}")
+        else:
+            failed += 1
+            _out(f"✖ {r.source.id}{active}: {r.error}")
+    _out(f"\n{len(results) - failed} ok, {failed} failed (of {len(results)})")
+    return EXIT_OK if failed == 0 or not args.strict else EXIT_RUN_FAILED
+
+
+async def _seed(settings: Settings, _args: argparse.Namespace) -> int:
+    from wanger_sports.db.engine import create_engine, session_factory
+    from wanger_sports.db.repositories import Repositories
+    from wanger_sports.ports import SystemClock
+    from wanger_sports.services.pipeline import seed
+
+    if settings.database_url is None:
+        _out("✖ WANGER_SPORTS_DATABASE_URL is not set")
+        return EXIT_SETUP
+    problem = await _revision_problem(settings)
+    if problem:
+        _out(f"✖ {problem}")
+        return EXIT_SETUP
+    config = _load(settings)
+    engine = create_engine(settings.database_url.get_secret_value())
+    try:
+        async with session_factory(engine)() as session:
+            repos = Repositories(session)
+            counts = await seed(repos, config, SystemClock())
+            await repos.commit()
+    finally:
+        await engine.dispose()
+    _out(f"✔ seeded {counts['sports']} sports and {counts['sources']} sources")
+    return EXIT_OK
+
+
+# ---------------------------------------------------------------- config / database
+
+
+def _validate_config(settings: Settings, _args: argparse.Namespace) -> int:
+    from wanger_sports.ai.prompts import PromptError, PromptLibrary
+
+    config = _load(settings)
+    try:
+        prompts = PromptLibrary.load(settings.prompts_dir)
+        for operation in ("summarize", "verify", "rewrite"):
+            prompts.get(operation, config.pipeline.ai.output_language)
+    except PromptError as exc:
+        _out(f"✖ prompts: {exc}")
+        return EXIT_SETUP
+    verified = sum(1 for n in config.glossary.names if n.verified)
+    _out(
+        f"✔ config OK: {len(config.sports.sports)} sports, "
+        f"{sum(len(s.competitions) for s in config.sports.sports)} competitions, "
+        f"{len(config.active_sources)}/{len(config.sources.sources)} sources active; "
+        f"glossary {len(config.glossary.names)} names ({verified} verified); "
+        f"prompts {', '.join(prompts.versions)}; "
+        f"AI {'on' if config.pipeline.ai.enabled else 'off'} "
+        f"(key {'set' if settings.gemini_api_key else 'not set'}); "
+        f"publish mode {settings.publish_mode.value}"
+    )
+    return EXIT_OK
+
+
+AI_CHECK_ITEM = {
+    "id": "check",
+    "language": "en",
+    "sport_hint": "football",
+    "text": (
+        "Example FC beat Sample United 2-1 on Saturday. Alex Example scored twice for Example FC."
+    ),
+    "glossary": [],
+}
+
+
+async def _ai_check(settings: Settings, _args: argparse.Namespace) -> int:
+    """One real summarize call on a made-up two-line report: is the key/model/quota working?
+    Nothing is stored or published. The key is never printed."""
+    import httpx
+
+    from wanger_sports.ai.gemini import GeminiProvider
+    from wanger_sports.ai.prompts import PromptLibrary
+    from wanger_sports.ai.provider import AIError
+
+    config = _load(settings)
+    if settings.gemini_api_key is None:
+        _out("✖ WANGER_SPORTS_GEMINI_API_KEY is not set")
+        return EXIT_SETUP
+    ai = config.pipeline.ai
+    async with httpx.AsyncClient(timeout=ai.timeout_seconds) as http:
+        provider = GeminiProvider(
+            settings.gemini_api_key, http, ai, PromptLibrary.load(settings.prompts_dir)
+        )
+        try:
+            result = await provider.summarize(
+                [AI_CHECK_ITEM],
+                event_types=["match_result", "other"],
+                sports=[s.id for s in config.sports.sports if s.active],
+            )
+        except AIError as exc:
+            _out(f"✖ AI check failed ({exc.status}): {str(exc)[:300]}")
+            return EXIT_SETUP
+    article = result.data.articles[0] if result.data.articles else None
+    _out(
+        f"✔ AI works: model {result.usage.model}, prompt {result.usage.prompt_version}, "
+        f"{result.usage.input_tokens} in / {result.usage.output_tokens} out tokens"
+    )
+    if article is not None:
+        _out(f"  {article.title}\n  {article.summary}")
+    return EXIT_OK
+
+
+async def _db_check(settings: Settings, _args: argparse.Namespace) -> int:
+    if settings.database_url is None:
+        _out("✖ WANGER_SPORTS_DATABASE_URL is not set")
+        return EXIT_SETUP
+    problem = await _revision_problem(settings)
+    _out(f"✖ {problem}" if problem else "✔ database is at the latest migration")
+    return EXIT_SETUP if problem else EXIT_OK
+
+
+def _migrate(settings: Settings, args: argparse.Namespace) -> int:
+    from alembic import command
+
+    if settings.database_url is None:
+        _out("✖ WANGER_SPORTS_DATABASE_URL is not set")
+        return EXIT_SETUP
+    cfg = _alembic_config(settings)
+    if args.direction == "upgrade":
+        command.upgrade(cfg, args.revision or "head")
+    else:
+        command.downgrade(cfg, args.revision or "-1")
+    _out(f"✔ {args.direction} {args.revision or ('head' if args.direction == 'upgrade' else '-1')}")
+    return EXIT_OK
+
+
+# ---------------------------------------------------------------- parser
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="wanger-sports", description=f"Wanger Sports News Bot {__version__} (phase {PHASE})"
+    )
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    run = sub.add_parser("run-once", help="one full pass: fetch → process → publish")
+    run.add_argument("--dry-run", action="store_true", help="do everything except sending")
+    run.add_argument("--trigger", default="manual", help="who started the run (cron/manual)")
+    run.add_argument("--source", action="append", help="only this source id (repeatable)")
+
+    sources = sub.add_parser("sources", help="list or live-test the sources")
+    ssub = sources.add_subparsers(dest="sources_command", required=True)
+    ssub.add_parser("list", help="the sources of config/sources.yaml")
+    test = ssub.add_parser("test", help="live-test feeds (needs internet, no database)")
+    test.add_argument("ids", nargs="*", help="source ids (default: every active source)")
+    test.add_argument("--all", action="store_true", help="inactive sources too")
+    test.add_argument("--strict", action="store_true", help="exit 2 if any feed fails")
+
+    sub.add_parser("seed", help="write sports and sources into the database")
+    sub.add_parser("validate-config", help="load and validate config/*.yaml")
+    sub.add_parser("db-check", help="is the database at the latest migration?")
+    sub.add_parser("ai-check", help="one real Gemini call on a made-up item (key/quota check)")
+    mig = sub.add_parser("migrate", help="alembic upgrade (default) or downgrade")
+    mig.add_argument("direction", nargs="?", choices=["upgrade", "downgrade"], default="upgrade")
+    mig.add_argument("revision", nargs="?", default=None)
+    return parser
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
+    try:
+        settings = Settings()
+    except ValueError as exc:
+        _out(f"✖ invalid environment settings: {exc}")
+        return EXIT_SETUP
+    configure(settings.log_level, settings.log_format, settings.secrets())
+    try:
+        if args.command == "run-once":
+            return _run(_run_once(settings, args))
+        if args.command == "sources":
+            if args.sources_command == "list":
+                return _run(_sources_list(settings, args))
+            return _run(_sources_test(settings, args))
+        if args.command == "seed":
+            return _run(_seed(settings, args))
+        if args.command == "validate-config":
+            return _validate_config(settings, args)
+        if args.command == "db-check":
+            return _run(_db_check(settings, args))
+        if args.command == "ai-check":
+            return _run(_ai_check(settings, args))
+        if args.command == "migrate":
+            return _migrate(settings, args)
+    except ConfigError as exc:
+        _out(f"✖ {exc}")
+        return EXIT_SETUP
+    raise AssertionError(f"unknown command {args.command}")
