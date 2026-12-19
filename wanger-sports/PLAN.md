@@ -10,7 +10,7 @@ asked for all remaining phases (3–7) in one go, with one report at the end.
 | 3 | Story clustering, transfer/injury intelligence, multi-source verification, contradictions, claim/evidence | ✅ built (2026-12-19) |
 | 4 | Sports data provider: fixtures, results, lineups, standings (live score if a free option exists) | ✅ built (2026-12-19): fixtures, results, standings; line-ups and live scores not free (see below) |
 | 5 | Breaking, trending, transfer sagas, timelines, related news | ✅ built (2026-12-19) |
-| 6 | Full admin bot, analytics, daily/weekly reports, AI cost tracking, source reliability history | ⏳ |
+| 6 | Full admin bot, analytics, daily/weekly reports, AI cost tracking, source reliability history | ✅ built (2026-12-19) |
 | 7 | Web dashboard, full multi-channel, multilingual, recommendation | ⏳ |
 
 The roadmap's design is in `ARCHITECTURE.md` §Future (spec section C).
@@ -148,6 +148,38 @@ The roadmap's design is in `ARCHITECTURE.md` §Future (spec section C).
   name; before the AI the titles must also be similar (`min_title_jaccard_before_ai`).
 - **Migration 0005** (`trending_topics`).
 
+## Phase 6 — what is built
+
+- **Editorial rules engine** (`domain/rules.py`, `config/rules.yaml`, spec C11): rules as data
+  (`when: event_type == transfer_rumor and confidence < 70` → `then: {human_review: true}`),
+  parsed by a small grammar (and/or/not, ( ), == != < <= > >= in, lists) — never `eval`. Actions:
+  `human_review`, `hold`, `priority` (critical/high/normal/low: the publish queue order),
+  `confidence_min` (only when the guard passed and nothing contradicts it), `confidence_max`,
+  `breaking`. Rules only make the bot stricter or reorder it: the safety checks run first and a
+  rule can never publish what they send to a human. Matched rules are stored in
+  `articles.scores.rules`; the card says «قاعدهٔ سردبیری: …». The 3 spec examples are in the file
+  (the 4th, `duplicate_similarity > 0.92 → merge`, is the dedup thresholds). `/rules`.
+- **Admin settings from the bot** (`domain/admin_settings.py`): `/settings` (mode, min_confidence
+  ≥ 50, min_importance, breaking threshold and per-hour cap, max_posts, ai_calls, review_cards,
+  daily_hour — each bounded), `/pause` `/resume` (no channel post at all), `/sources on|off ID`,
+  `/sports on|off ID`. Stored in `settings`, applied on top of the files at the start of every
+  run (the files are never rewritten).
+- **More commands:** `/leagues`, `/channel` (read-only: the channel and mode stay env decisions),
+  `/stats` (24 h: statuses, posts, sports, busiest sources, event types), `/ai` (calls, failures,
+  tokens and estimated cost per operation, today and 7 days; the quota), `/live` (explains that
+  live scores are not free and shows the stored matches of the last hours).
+- **Digests** (`domain/digest.py`, `services/digest.py`, `pipeline.yaml` → `digest`): «Wanger
+  Sports Daily» at 22:00 Tehran — per sport (with its emoji) the most important posts of the day,
+  only sports with important news, none on a quiet day — and the weekly top 10 on Friday 21:00.
+  Built only from posts already sent (Persian title + link to the post); no AI call. Never twice
+  (`daily:<date>`, `weekly:<YYYY-Www>` through `publish_text`).
+- **Source reliability history** (migration 0006, `source_reliability_history`): every change of
+  `reliability_score` in `sources.yaml` is a row. `/sources` shows health, the last changes and a
+  **suggestion** (rejected share in 30 days, `domain/reliability.py`) — shown only, never applied.
+- **Mother bot** (`adapters/mother/webhook.py`): the same signed protocol as Wanger News
+  (HMAC-SHA256, `X-Wanger-*` headers), HTTPS only, SSRF-checked; a `run` report when a run
+  published, sent cards or failed. Off unless `WANGER_SPORTS_MOTHER_URL` and `_SECRET` are set.
+
 ## Dedup thresholds (measured on `tests/fixtures/dedup_pairs.yaml`)
 
 Level 1 — exact: the same canonical URL key, the same feed GUID, or the same content hash (only
@@ -177,6 +209,14 @@ same numbers. Window: 72 hours.
 test `tests/test_dedup.py` checks every pair, so a threshold change that breaks one fails CI.
 
 ## Real TODOs
+
+Phase 6:
+
+- **Owner (optional):** to connect the mother bot, add the secrets `WANGER_SPORTS_MOTHER_URL`
+  (https) and `WANGER_SPORTS_MOTHER_SECRET` (the same HMAC key the mother bot expects).
+- Commands and settings are read on the next run (≤ ~15 min on Actions); instant answers come
+  with the always-on server (Phase 7 `serve`).
+- Reliability suggestions need ≥ 10 human decisions per source in 30 days; until then none.
 
 Phase 4:
 

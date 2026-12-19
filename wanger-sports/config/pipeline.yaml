@@ -185,3 +185,14 @@ trending:                        # Phase 5: entity counts vs their usual rate
   alerts: true                   # a private message to the admins
   alert_every_hours: 12          # per entity
   max_alerts_per_run: 3
+
+digest:                          # Phase 6: "Wanger Sports Daily" + weekly (no AI; published posts only)
+  enabled: true
+  daily_hour: 22                 # Tehran; null = no daily digest
+  weekly_weekday: 5              # ISO weekday (5 = Friday); null = no weekly report
+  weekly_hour: 21
+  min_importance: 50             # a sport gets a section only with news this important
+  per_sport: 4
+  max_sports: 6
+  weekly_items: 10
+  min_items: 3                   # fewer important posts that day → no digest

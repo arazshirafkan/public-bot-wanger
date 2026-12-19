@@ -5,6 +5,8 @@ anyone else is ignored without a reply. Commands are read on the next run (getUp
 
 /start /help · /status · /pending · /approve N · /publish N · /reject N · /names · /name ID [نام]
 Phase 4: /standings [CODE] · /fixtures · Phase 5: /trending · /transfers [player] · /story N
+Phase 6 (services/admin_commands.py): /pause /resume /settings /sources /sports /leagues
+/channel /stats /ai /live /rules
 """
 
 from __future__ import annotations
@@ -26,6 +28,7 @@ from wanger_sports.domain.matches import tehran_time
 from wanger_sports.domain.text import to_persian_digits, truncate
 from wanger_sports.formatting.telegram_html import esc
 from wanger_sports.formatting.templates_fa import render_standings
+from wanger_sports.services.admin_commands import HELP_PHASE6, AdminCommands
 from wanger_sports.services.ai_stage import daily_quota, quota_day_start
 from wanger_sports.services.context import RunContext
 from wanger_sports.services.insights import InsightsService
@@ -74,10 +77,18 @@ def fa(n: int | str) -> str:
 
 
 class CommandService:
-    def __init__(self, config: AppConfig, review: ReviewService) -> None:
+    def __init__(
+        self,
+        config: AppConfig,
+        review: ReviewService,
+        *,
+        base: AppConfig | None = None,
+        channel_info: str = "",
+    ) -> None:
         self._cfg = config
         self._review = review
         self._insights = InsightsService(config)
+        self._admin = AdminCommands(config, base or config, channel_info)
 
     async def handle(self, repos: Repositories, ctx: RunContext, message: Message) -> str:
         sender = message.from_user.id if message.from_user else None
@@ -106,6 +117,7 @@ class CommandService:
             "trending": self._trending,
             "transfers": self._transfers,
             "story": self._story,
+            **self._admin.handlers(),
         }.get(command)
         if handler is None:
             await self.reply(ctx, message.chat.id, "دستور ناشناخته. /help")
@@ -129,7 +141,7 @@ class CommandService:
 
     # ---------------------------------------------------------------- commands
     async def _help(self, repos: Repositories, ctx: RunContext, sender: int, args: str) -> str:
-        return HELP
+        return HELP + "\n" + HELP_PHASE6
 
     async def _status(self, repos: Repositories, ctx: RunContext, sender: int, args: str) -> str:
         counts = await repos.articles.status_counts()

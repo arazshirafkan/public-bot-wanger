@@ -46,6 +46,11 @@ class Settings(BaseSettings):
     gemini_api_key: SecretStr | None = None  # Phase 2: Persian summaries (Gemini free tier)
     #: Phase 4: football-data.org free plan (fixtures, results, standings); empty = no data
     football_data_key: SecretStr | None = None
+    #: Phase 6: the mother bot's webhook (https) and the HMAC secret; both empty = off
+    mother_url: SecretStr | None = None
+    mother_secret: SecretStr | None = None
+    #: Phase 7: the read-only dashboard/API token (empty = the dashboard refuses every request)
+    dashboard_token: SecretStr | None = None
     #: the owner's numeric Telegram id. Read from the environment, never hard-coded.
     owner_id: int | None = None
     admin_ids: str = ""  # comma-separated numeric ids, besides the owner
@@ -64,7 +69,14 @@ class Settings(BaseSettings):
     telegram_api_base: str = "https://api.telegram.org"
 
     @field_validator(
-        "bot_token", "database_url", "gemini_api_key", "football_data_key", mode="before"
+        "bot_token",
+        "database_url",
+        "gemini_api_key",
+        "football_data_key",
+        "mother_url",
+        "mother_secret",
+        "dashboard_token",
+        mode="before",
     )
     @classmethod
     def _empty_is_none(cls, value: object) -> object:
@@ -123,6 +135,9 @@ class Settings(BaseSettings):
                 self.database_url,
                 self.gemini_api_key,
                 self.football_data_key,
+                self.mother_url,
+                self.mother_secret,
+                self.dashboard_token,
             )
             if s is not None and s.get_secret_value()
         ]

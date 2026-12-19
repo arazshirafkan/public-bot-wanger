@@ -89,6 +89,8 @@ def reason_fa(reason: str | None) -> str:
     """The review card's "why" line, in Persian."""
     if not reason:
         return "—"
+    if reason.startswith("rule:"):
+        return "قاعدهٔ سردبیری: " + reason.removeprefix("rule:").replace(",", "، ")
     if reason.startswith("sensitive:"):
         parts = []
         for part in reason.removeprefix("sensitive:").split(";"):

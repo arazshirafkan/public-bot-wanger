@@ -46,6 +46,7 @@ from wanger_sports.db.repositories import Repositories
 from wanger_sports.db.tables import AIRun, Article, ProcessingJob, Summary
 from wanger_sports.domain import breaking as breaking_rules
 from wanger_sports.domain import guard as guard_layer1
+from wanger_sports.domain import rules as rules_engine
 from wanger_sports.domain import scoring, transfer
 from wanger_sports.domain import stories as st
 from wanger_sports.domain.editorial import Route, route, sensitive_reasons
@@ -190,6 +191,7 @@ class AIStage:
         self._sports = [s.id for s in config.sports.sports if s.active]
         self._stories = StoryService(config)
         self._glossary = Glossary([])
+        self._rules = config.rules.compiled()
 
     @property
     def active(self) -> bool:
@@ -666,6 +668,32 @@ class AIStage:
             data_confirmed=data is not None and data.verdict == "confirmed",
             data_mismatch=mismatch,
         )
+        contradicted = mismatch or bool(
+            placement and (placement.contradicted or placement.story.contradictions)
+        )
+        # editorial rules (Phase 6, spec C11): stricter or reordered, never looser
+        outcome = rules_engine.apply(
+            self._rules,
+            {
+                "event_type": draft.event_type,
+                "sport": article.sport,
+                "competition": article.competition,
+                "source": article.source_id,
+                "source_type": source.source_type.value if source else None,
+                "language": article.language,
+                "confidence": conf.value,
+                "importance": importance.value,
+                "independent_sources": conf.breakdown.get("independent_sources", 1),
+                "official_confirmation": bool(placement and placement.official),
+                "transfer_level": draft.transfer.level if draft.transfer else None,
+                "guard_passed": item.report.passed,
+                "contradicted": contradicted,
+                "story_role": placement.role.value if placement else None,
+            },
+        )
+        conf_value = outcome.apply_confidence(
+            conf.value, guard_passed=item.report.passed, contradicted=contradicted
+        )
         sensitive = sensitive_reasons(
             cfg.editorial,
             event_type=draft.event_type,
@@ -678,15 +706,25 @@ class AIStage:
             guard_passed=item.report.passed,
             insufficient=draft.insufficient_information,
             sensitive=sensitive,
-            confidence=conf.value,
+            confidence=conf_value,
             importance=importance.value,
             contradicted=mismatch or bool(placement and placement.contradicted),
         )
         if placement is not None and placement.role is StoryRole.SUPPORT and not mismatch:
             decision = Route(ArticleStatus.MERGED, f"same story #{placement.story.id}")
+        elif decision.status is ArticleStatus.QUEUED and (outcome.human_review or outcome.hold):
+            decision = Route(
+                ArticleStatus.HELD if outcome.hold else ArticleStatus.PENDING_REVIEW,
+                "rule:" + ",".join(outcome.matched),
+            )
         breaking = await self._breaking(
             repos, ctx, draft.event_type, importance.value, age_hours, decision.status
         )
+        if outcome.breaking is not None:
+            breaking = outcome.breaking and decision.status in (
+                ArticleStatus.QUEUED,
+                ArticleStatus.PENDING_REVIEW,
+            )
 
         if reuse is None:
             summary = await repos.summaries.add(
@@ -722,10 +760,13 @@ class AIStage:
         article.players = [e.original for e in draft.entities if e.type == "player"]
         article.coaches = [e.original for e in draft.entities if e.type == "coach"]
         article.importance_score = importance.value
-        article.confidence_score = conf.value
+        article.confidence_score = conf_value
         article.scores = {
             "importance": importance.as_dict(),
-            "confidence": conf.as_dict(),
+            "confidence": {**conf.as_dict(), "value": conf_value}
+            if conf_value != conf.value
+            else conf.as_dict(),
+            **({"rules": outcome.matched} if outcome.matched else {}),
             "breaking": breaking,
             "route": decision.reason,
             **({"transfer_lowered_from": lowered} if lowered else {}),
@@ -740,7 +781,13 @@ class AIStage:
         article.review_reason = None if decision.status is ArticleStatus.QUEUED else decision.reason
         await repos.articles.set_status(article, decision.status, now, decision.reason)
         if decision.status is ArticleStatus.QUEUED:
-            await repos.jobs.enqueue(article.id, Stage.PUBLISH, now, importance.value, reset=True)
+            await repos.jobs.enqueue(
+                article.id,
+                Stage.PUBLISH,
+                now,
+                importance.value + (outcome.priority or 0),
+                reset=True,
+            )
         await repos.jobs.finish(
             item.job,
             JobStatus.DONE,

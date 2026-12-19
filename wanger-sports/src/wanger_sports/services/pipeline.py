@@ -24,15 +24,25 @@ from wanger_sports.ai.provider import AIProvider
 from wanger_sports.config.models import AppConfig
 from wanger_sports.db.engine import session_factory
 from wanger_sports.db.repositories import Repositories
+from wanger_sports.domain.admin_settings import (
+    OVERRIDES_KEY,
+    PAUSED_KEY,
+    SOURCES_OFF_KEY,
+    SPORTS_OFF_KEY,
+    AdminState,
+)
+from wanger_sports.domain.admin_settings import apply as apply_admin
 from wanger_sports.domain.enums import RunStatus
 from wanger_sports.ports import BotApi, Clock, FeedFetcher, RateLimiter, RunLock
 from wanger_sports.services.ai_stage import AIStage
 from wanger_sports.services.commands import CommandService
 from wanger_sports.services.context import RunContext
 from wanger_sports.services.dedup import DedupService
+from wanger_sports.services.digest import DigestService
 from wanger_sports.services.inbox import InboxService
 from wanger_sports.services.ingest import HealthSnapshot, IngestService
 from wanger_sports.services.insights import InsightsService
+from wanger_sports.services.mother import MotherNotifier, MotherSender
 from wanger_sports.services.posts import PostBuilder
 from wanger_sports.services.publish import PublishService, PublishSetupError, Target
 from wanger_sports.services.queue import QueueService
@@ -94,6 +104,7 @@ class Deps:
     admin_ids: frozenset[int] = frozenset()
     sleep: Callable[[float], Any] | None = None  # spacing of AI calls (tests: no wait)
     sports_data: MatchSource | None = None  # Phase 4: None = no key (no data, no guessing)
+    mother: MotherSender | None = None  # Phase 6: None = the mother-bot webhook is off
 
 
 async def seed(repos: Repositories, config: AppConfig, clock: Clock) -> dict[str, int]:
@@ -105,24 +116,57 @@ async def seed(repos: Repositories, config: AppConfig, clock: Clock) -> dict[str
     return {"sports": sports, "sources": sources, "glossary": names}
 
 
+async def admin_state(repos: Repositories) -> AdminState:
+    keys = (OVERRIDES_KEY, PAUSED_KEY, SOURCES_OFF_KEY, SPORTS_OFF_KEY)
+    return AdminState.of({k: await repos.settings.get(k) for k in keys})
+
+
 class Pipeline:
     def __init__(self, deps: Deps) -> None:
         self.deps = deps
         self._sessions = session_factory(deps.engine)
-        self.dedup = DedupService(deps.config.pipeline.dedup)
-        self.ingest = IngestService(deps.config, deps.fetcher, deps.robots, self.dedup)
+        self.state = AdminState()
+        self._configure(deps.config)
+
+    def _configure(self, config: AppConfig) -> None:
+        """Build the stages for this config (the files, or the files + the admin's settings)."""
+        deps = self.deps
+        self.config = config
+        self.dedup = DedupService(config.pipeline.dedup)
+        self.ingest = IngestService(config, deps.fetcher, deps.robots, self.dedup)
         self.ai = (
-            AIStage(deps.config, deps.ai, deps.sleep)
+            AIStage(config, deps.ai, deps.sleep)
             if deps.sleep is not None
-            else AIStage(deps.config, deps.ai)
+            else AIStage(config, deps.ai)
         )
-        self.queue = QueueService(deps.config, ai_active=self.ai.active)
-        self.publisher = PublishService(deps.config, deps.bot, deps.limiter)
-        self.insights = InsightsService(deps.config)
-        self.sports_data = SportsDataStage(deps.config, deps.sports_data, self.publisher)
-        self.review = ReviewService(deps.config, PostBuilder(deps.config))
-        self.commands = CommandService(deps.config, self.review)
+        self.queue = QueueService(
+            config, ai_active=self.ai.active, sports_off=frozenset(self.state.sports_off)
+        )
+        self.publisher = PublishService(config, deps.bot, deps.limiter)
+        self.insights = InsightsService(config)
+        self.sports_data = SportsDataStage(config, deps.sports_data, self.publisher)
+        self.review = ReviewService(config, PostBuilder(config))
+        self.digests = DigestService(config, self.publisher)
+        self.mother = MotherNotifier(deps.mother) if deps.mother is not None else None
+        self.commands = CommandService(
+            config,
+            self.review,
+            base=deps.config,
+            channel_info=f"{deps.target.mode.value} · {deps.target.key}",
+        )
         self.inbox = InboxService(self.commands, self.review)
+
+    async def _load_admin_state(self) -> None:
+        """Phase 6: the admin's /settings, /pause, /sources, /sports apply from this run on."""
+        try:
+            async with self._sessions() as session:
+                state = await admin_state(Repositories(session))
+        except Exception:  # the settings table must never stop a run: the files still apply
+            log.exception("admin_state_failed")
+            return
+        if state != self.state:
+            self.state = state
+            self._configure(apply_admin(self.deps.config, state))
 
     async def run_once(self, opts: RunOptions | None = None) -> RunSummary:
         opts = opts or RunOptions()
@@ -144,6 +188,8 @@ class Pipeline:
         if not await deps.lock.acquire(LOCK_NAME, run_id, ttl):
             log.info("run_skipped_locked", extra={"run_id": run_id})
             return RunSummary(run_id, RunStatus.SKIPPED_LOCKED, dry_run)
+        await self._load_admin_state()
+        ctx.config = self.config
         summary = RunSummary(run_id, RunStatus.OK, dry_run)
         try:
             await self._stages(ctx, summary)
@@ -180,6 +226,8 @@ class Pipeline:
         await self._stage(ctx, "trending", self._trending_stage, summary)
         await self._stage(ctx, "review", self._review_stage, summary)
         await self._stage(ctx, "publish", self._publish_stage, summary)
+        await self._stage(ctx, "digest", self._digest_stage, summary)
+        await self._stage(ctx, "mother", self._mother_stage, summary)
 
     async def _stage(
         self, ctx: RunContext, name: str, fn: Callable[..., Any], summary: RunSummary
@@ -276,7 +324,24 @@ class Pipeline:
         for sport, n in counts.items():
             ctx.count(f"queued:{sport}", n)
 
+    async def _digest_stage(self, ctx: RunContext, summary: RunSummary) -> None:
+        async with self._sessions() as session:
+            done = await self.digests.run(Repositories(session), ctx, self.deps.target)
+        if done:
+            summary.publish["digests"] = done
+
+    async def _mother_stage(self, ctx: RunContext, summary: RunSummary) -> None:
+        if self.mother is None or ctx.dry_run:
+            return
+        async with self._sessions() as session:
+            sent = await self.mother.run(Repositories(session), ctx, summary.as_dict())
+        if sent:
+            summary.publish["mother"] = sent
+
     async def _publish_stage(self, ctx: RunContext, summary: RunSummary) -> None:
+        if self.state.paused:
+            summary.publish = {"skipped": "paused (/resume)"}
+            return
         target = self.deps.target
         try:
             await self.publisher.check_channel(target)

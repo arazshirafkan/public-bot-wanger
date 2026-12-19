@@ -409,6 +409,21 @@ class TrendingConfig(StrictModel):
     max_alerts_per_run: int = Field(default=3, ge=0)
 
 
+class DigestConfig(StrictModel):
+    """Phase 6 (spec C10): "Wanger Sports Daily" and the weekly report, from stored posts only
+    (no AI call, nothing new is claimed: titles and links of what was already published)."""
+
+    enabled: bool = True
+    daily_hour: int | None = Field(default=22, ge=0, le=23)  # Tehran; None = no daily
+    weekly_weekday: int | None = Field(default=5, ge=1, le=7)  # ISO (5 = Friday); None = none
+    weekly_hour: int = Field(default=21, ge=0, le=23)
+    min_importance: int = Field(default=50, ge=0, le=100)
+    per_sport: int = Field(default=4, ge=1, le=10)
+    max_sports: int = Field(default=6, ge=1, le=20)
+    weekly_items: int = Field(default=10, ge=1, le=30)
+    min_items: int = Field(default=3, ge=1)  # fewer → no digest that day
+
+
 class PipelineConfig(StrictModel):
     timezone: str = "Asia/Tehran"
     http: HttpConfig = HttpConfig()
@@ -426,6 +441,7 @@ class PipelineConfig(StrictModel):
     sports_data: SportsDataConfig = SportsDataConfig()
     breaking: BreakingConfig = BreakingConfig()
     trending: TrendingConfig = TrendingConfig()
+    digest: DigestConfig = DigestConfig()
 
 
 # --------------------------------------------------------------------------------------------
@@ -514,12 +530,49 @@ class GlossaryFile(StrictModel):
     names: list[GlossaryEntry] = []
 
 
+# --------------------------------------------------------------------------------------------
+# rules.yaml (Phase 6: editorial rules engine, spec C11; owner-edited, optional)
+# --------------------------------------------------------------------------------------------
+
+
+class RuleConfig(StrictModel):
+    name: str = Field(min_length=1, max_length=80)
+    when: str = Field(min_length=1, max_length=500)
+    then: dict[str, Any]
+    enabled: bool = True
+
+
+class RulesFile(StrictModel):
+    version: int = 1
+    rules: list[RuleConfig] = []
+
+    @model_validator(mode="after")
+    def _compiles(self) -> RulesFile:
+        from wanger_sports.domain.rules import RuleError, compile_rule
+
+        names = [r.name for r in self.rules]
+        if len(names) != len(set(names)):
+            raise ValueError("rules.yaml: rule names must be unique")
+        for rule in self.rules:
+            try:
+                compile_rule(rule.name, rule.when, rule.then)
+            except RuleError as exc:
+                raise ValueError(str(exc)) from exc
+        return self
+
+    def compiled(self) -> list[Any]:
+        from wanger_sports.domain.rules import compile_rule
+
+        return [compile_rule(r.name, r.when, r.then) for r in self.rules if r.enabled]
+
+
 class AppConfig(StrictModel):
     sources: SourcesFile
     sports: SportsFile
     pipeline: PipelineConfig
     editorial: EditorialFile = EditorialFile()
     glossary: GlossaryFile = GlossaryFile()
+    rules: RulesFile = RulesFile()
 
     @model_validator(mode="after")
     def _references(self) -> AppConfig:

@@ -299,3 +299,44 @@ def render_standings(competition_fa: str, rows: Sequence[dict[str, object]], top
         )
     lines.append(f"📊 {link(DATA_SOURCE_URL, DATA_SOURCE_NAME)}")
     return "\n".join(lines)
+
+
+def render_daily_digest(
+    day_fa: str,
+    sections: Sequence[tuple[str, str, Sequence[tuple[str, str | None]]]],
+    channel_tag: str = "WangerSports",
+    limit: int = 4096,
+) -> str:
+    """🗞 Wanger Sports Daily: ``sections`` = (emoji, sport name, [(title, link)]) from posts
+    already published (Phase 6)."""
+    blocks = [f"🗞 <b>Wanger Sports Daily</b> — {esc(day_fa)}", "مهم‌ترین خبرهای ورزشی امروز:"]
+    for icon, name, items in sections:
+        lines = [f"{icon} <b>{esc(name)}</b>"]
+        for title, url in items:
+            lines.append(f"• {link(url, title) if url else esc(title)}")
+        blocks.append("\n".join(lines))
+    blocks.append(hashtags_line([channel_tag, "خلاصه_روز"]))
+    text = "\n\n".join(blocks)
+    while utf16_len(text) > limit and len(blocks) > 3:
+        blocks.pop(-2)
+        text = "\n\n".join(blocks)
+    return text
+
+
+def render_weekly_digest(
+    week_fa: str, items: Sequence[tuple[str, str, str | None]], limit: int = 4096
+) -> str:
+    """📆 the week's top stories: (emoji, title, link)."""
+    blocks = [f"📆 <b>مرور هفته در Wanger Sports</b> — {esc(week_fa)}"]
+    lines = []
+    for n, (icon, title, url) in enumerate(items, 1):
+        shown = link(url, title) if url else esc(title)
+        lines.append(f"{fa(n)}. {icon} {shown}")
+    blocks.append("\n".join(lines))
+    blocks.append(hashtags_line(["WangerSports", "مرور_هفته"]))
+    text = "\n\n".join(blocks)
+    while utf16_len(text) > limit and len(lines) > 1:
+        lines.pop()
+        blocks[1] = "\n".join(lines)
+        text = "\n\n".join(blocks)
+    return text

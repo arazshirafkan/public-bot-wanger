@@ -214,6 +214,28 @@ alerts go to the admins' private chats (not the channel): a trend is a signal fo
 **ADR-023 — breaking is rare by construction.** Thresholds per C6 kind plus a 3-per-hour cap,
 kept in `settings` (`breaking.recent`); the flag changes the template only.
 
+**ADR-024 — rules can only tighten (Phase 6).** Editorial rules (spec C11) are data in
+`config/rules.yaml`, parsed by a fixed grammar (no `eval`, unknown fields and actions are
+config errors). They are applied after the confidence formula and before routing; routing still
+runs every safety check first, and a rule's `human_review` / `hold` only replaces an `auto`
+decision. `confidence_min` never lifts a failed guard or a contradicted report. So no rule can
+publish anything the safety rules send to a human.
+
+**ADR-025 — admin settings are overrides, not file edits (Phase 6).** `/settings`, `/pause`,
+`/sources`, `/sports` write to `settings`; each run reads them and builds its config as
+"files + overrides" (`domain/admin_settings.apply`). Only a fixed list of keys, each bounded
+(`min_confidence` ≥ 50); the channel, the publish mode and `reliability_score` stay env / file
+decisions of the owner. A stored value is re-validated on every read.
+
+**ADR-026 — digests repeat, never add (Phase 6).** The daily and weekly reports list posts the
+channel already sent (Persian title + link), so they need no AI call and cannot state anything
+new (spec A6). Keyed `daily:<date>` / `weekly:<week>` through `publish_text` (never twice).
+
+**ADR-027 — one mother-bot protocol (Phase 6).** Wanger Sports signs its reports exactly like
+Wanger News (envelope, headers, HMAC of `<timestamp>.<body>`), so one receiver serves both; it
+adds an SSRF check of the URL before every call. Copied, not imported (repository rule until the
+shared core).
+
 ## Future (spec section C) — design, not built
 
 - **C1 taxonomy:** multi-sport from the start — a new sport is a row in `config/sports.yaml`

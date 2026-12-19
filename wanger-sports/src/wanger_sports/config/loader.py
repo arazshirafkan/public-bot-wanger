@@ -17,6 +17,7 @@ from wanger_sports.config.models import (
     EditorialFile,
     GlossaryFile,
     PipelineConfig,
+    RulesFile,
     SourcesFile,
     SportsFile,
 )
@@ -30,6 +31,8 @@ FILES = {
     "editorial": "editorial.yaml",
     "glossary": "glossary.yaml",
 }
+#: files of later phases: optional (absent = the model's defaults)
+OPTIONAL_FILES = {"rules": "rules.yaml"}
 
 
 class ConfigError(Exception):
@@ -68,6 +71,9 @@ def _read_yaml(path: Path, env: Mapping[str, str]) -> Any:
 def load_config(config_dir: Path, env: Mapping[str, str] | None = None) -> AppConfig:
     env = environment() if env is None else env
     raw = {key: _read_yaml(config_dir / name, env) for key, name in FILES.items()}
+    for key, name in OPTIONAL_FILES.items():  # later phases: absent = defaults
+        path = config_dir / name
+        raw[key] = _read_yaml(path, env) if path.is_file() else {}
     try:
         return AppConfig(
             sources=SourcesFile.model_validate(raw["sources"]),
@@ -75,6 +81,7 @@ def load_config(config_dir: Path, env: Mapping[str, str] | None = None) -> AppCo
             pipeline=PipelineConfig.model_validate(raw["pipeline"]),
             editorial=EditorialFile.model_validate(raw["editorial"]),
             glossary=GlossaryFile.model_validate(raw["glossary"]),
+            rules=RulesFile.model_validate(raw["rules"]),
         )
     except ValidationError as exc:
         raise ConfigError(f"invalid configuration in {config_dir}:\n{exc}") from exc

@@ -16,9 +16,16 @@ BATCH = 200
 
 
 class QueueService:
-    def __init__(self, config: AppConfig, *, ai_active: bool = False) -> None:
+    def __init__(
+        self,
+        config: AppConfig,
+        *,
+        ai_active: bool = False,
+        sports_off: frozenset[str] = frozenset(),
+    ) -> None:
         self._cfg = config
         self._ai = ai_active
+        self._off = sports_off  # Phase 6: /sports off ID (no AI call, never published)
 
     async def run(self, repos: Repositories, ctx: RunContext) -> dict[str, int]:
         counts: dict[str, int] = {}
@@ -30,6 +37,12 @@ class QueueService:
                 now = ctx.now()
                 source = self._cfg.source(article.source_id)
                 priority = source.priority if source else 50
+                if (article.sport or "other") in self._off:
+                    await repos.articles.set_status(
+                        article, ArticleStatus.SKIPPED, now, "sport switched off (/sports)"
+                    )
+                    counts["off"] = counts.get("off", 0) + 1
+                    continue
                 if self._ai:
                     await repos.articles.set_status(
                         article, ArticleStatus.AI_PENDING, now, "waiting for the AI"

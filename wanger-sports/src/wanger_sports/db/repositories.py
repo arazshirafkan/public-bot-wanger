@@ -29,6 +29,7 @@ from wanger_sports.db.tables import (
     Setting,
     Source,
     SourceHealth,
+    SourceReliabilityHistory,
     Sport,
     Standing,
     StoryCluster,
@@ -172,7 +173,22 @@ class SourceRepo:
         A source removed from the file stays in the table, inactive (its articles keep their
         reference). ``reliability_score`` comes from the file only: a human decides it.
         """
+        known = {
+            sid: score
+            for sid, score in (
+                await self.s.execute(sa.select(Source.id, Source.reliability_score))
+            ).all()
+        }
         for cfg in configs:
+            if known.get(cfg.id) != cfg.reliability_score:  # Phase 6: a human changed it
+                self.s.add(
+                    SourceReliabilityHistory(
+                        source_id=cfg.id,
+                        old_score=known.get(cfg.id),
+                        new_score=cfg.reliability_score,
+                        changed_at=now,
+                    )
+                )
             data = cfg.model_dump(mode="json")
             digest = hashlib.sha256(json.dumps(data, sort_keys=True).encode()).hexdigest()
             values = {
@@ -230,6 +246,28 @@ class SourceRepo:
     async def all_sources(self) -> list[Source]:
         return list((await self.s.scalars(sa.select(Source).order_by(Source.id))).all())
 
+    async def reliability_history(
+        self, source_id: str | None = None, limit: int = 20
+    ) -> list[SourceReliabilityHistory]:
+        stmt = sa.select(SourceReliabilityHistory)
+        if source_id is not None:
+            stmt = stmt.where(SourceReliabilityHistory.source_id == source_id)
+        stmt = stmt.order_by(SourceReliabilityHistory.id.desc()).limit(limit)
+        return list((await self.s.scalars(stmt)).all())
+
+    async def outcomes_since(self, since: datetime) -> dict[str, dict[str, int]]:
+        """Per source: how many of its items were published, rejected by a human, sent to a
+        human, merged … since ``since`` (the input of the reliability suggestion)."""
+        stmt = (
+            sa.select(Article.source_id, Article.status, sa.func.count())
+            .where(Article.fetched_at >= since)
+            .group_by(Article.source_id, Article.status)
+        )
+        out: dict[str, dict[str, int]] = {}
+        for source_id, status, count in (await self.s.execute(stmt)).all():
+            out.setdefault(source_id, {})[status] = int(count)
+        return out
+
 
 class ChannelRepo:
     def __init__(self, session: AsyncSession) -> None:
@@ -265,6 +303,9 @@ class ChannelRepo:
 
     async def all(self) -> list[Channel]:
         return list((await self.s.scalars(sa.select(Channel).order_by(Channel.id))).all())
+
+    async def by_key(self, chat_key: str) -> Channel | None:
+        return await self.s.scalar(sa.select(Channel).where(Channel.telegram_chat_id == chat_key))
 
 
 @dataclass(frozen=True, slots=True)
@@ -436,9 +477,25 @@ class ArticleRepo:
             f"{level.value}/{kind} duplicate of #{original_id}",
         )
 
-    async def status_counts(self) -> dict[str, int]:
+    async def status_counts(self, since: datetime | None = None) -> dict[str, int]:
         stmt = sa.select(Article.status, sa.func.count()).group_by(Article.status)
+        if since is not None:
+            stmt = stmt.where(Article.fetched_at >= since)
         return {status: int(count) for status, count in (await self.s.execute(stmt)).all()}
+
+    async def counts_by(self, column: str, since: datetime) -> dict[str, int]:
+        """Phase 6 analytics: new items since ``since`` grouped by sport | source_id |
+        event_type."""
+        col = {"sport": Article.sport, "source": Article.source_id, "event": Article.event_type}[
+            column
+        ]
+        stmt = (
+            sa.select(col, sa.func.count())
+            .where(Article.fetched_at >= since)
+            .group_by(col)
+            .order_by(sa.func.count().desc())
+        )
+        return {str(k or "—"): int(n) for k, n in (await self.s.execute(stmt)).all()}
 
 
 def idempotency_key(article_id: int, channel_id: int) -> str:
@@ -455,6 +512,35 @@ class PostRepo:
             .where(PublishedPost.idempotency_key == key)
             .execution_options(populate_existing=True)
         )
+
+    async def sent_count(self, since: datetime) -> dict[str, int]:
+        """Phase 6 analytics: sent posts since ``since``: news (an article) and other posts."""
+        stmt = (
+            sa.select(PublishedPost.article_id.is_(None), sa.func.count())
+            .where(PublishedPost.status == "sent", PublishedPost.sent_at >= since)
+            .group_by(PublishedPost.article_id.is_(None))
+        )
+        out = {"news": 0, "other": 0}
+        for is_other, n in (await self.s.execute(stmt)).all():
+            out["other" if is_other else "news"] += int(n)
+        return out
+
+    async def sent_articles(
+        self, channel_id: int, since: datetime, until: datetime
+    ) -> list[tuple[PublishedPost, Article]]:
+        """The news posts sent to a channel in [since, until) (Phase 6 digests)."""
+        stmt = (
+            sa.select(PublishedPost, Article)
+            .join(Article, Article.id == PublishedPost.article_id)
+            .where(
+                PublishedPost.channel_id == channel_id,
+                PublishedPost.status == "sent",
+                PublishedPost.sent_at >= since,
+                PublishedPost.sent_at < until,
+            )
+            .order_by(PublishedPost.sent_at)
+        )
+        return [(p, a) for p, a in (await self.s.execute(stmt)).all()]
 
     async def claim(
         self,
@@ -804,6 +890,37 @@ class AIRunRepo:
     async def recent(self, limit: int = 20) -> list[AIRun]:
         stmt = sa.select(AIRun).order_by(AIRun.id.desc()).limit(limit)
         return list((await self.s.scalars(stmt)).all())
+
+    async def usage(self, since: datetime) -> list[AIUsage]:
+        """Phase 6 (spec C5): calls, failures, tokens and the estimated cost per operation."""
+        failed = sa.func.sum(sa.case((AIRun.status.not_in(["ok", "skipped"]), 1), else_=0))
+        stmt = (
+            sa.select(
+                AIRun.operation,
+                sa.func.count(),
+                failed,
+                sa.func.coalesce(sa.func.sum(AIRun.input_tokens), 0),
+                sa.func.coalesce(sa.func.sum(AIRun.output_tokens + AIRun.thinking_tokens), 0),
+                sa.func.coalesce(sa.func.sum(AIRun.cost_usd), 0.0),
+            )
+            .where(AIRun.started_at >= since, AIRun.status != "skipped")
+            .group_by(AIRun.operation)
+            .order_by(AIRun.operation)
+        )
+        return [
+            AIUsage(str(op), int(n), int(bad or 0), int(i), int(o), float(c))
+            for op, n, bad, i, o, c in (await self.s.execute(stmt)).all()
+        ]
+
+
+@dataclass(frozen=True, slots=True)
+class AIUsage:
+    operation: str
+    calls: int
+    failed: int
+    input_tokens: int
+    output_tokens: int
+    cost_usd: float
 
 
 class SummaryRepo:

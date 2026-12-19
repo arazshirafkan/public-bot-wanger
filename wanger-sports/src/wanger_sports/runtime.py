@@ -10,6 +10,7 @@ import httpx
 from wanger_sports.adapters.http.fetcher import SafeFetcher
 from wanger_sports.adapters.http.robots import RobotsChecker
 from wanger_sports.adapters.http.ssrf import SystemResolver, UrlGuard
+from wanger_sports.adapters.mother.webhook import MotherWebhook
 from wanger_sports.adapters.sportsdata.football_data import FootballDataProvider
 from wanger_sports.adapters.telegram.client import TelegramClient
 from wanger_sports.ai.gemini import GeminiProvider
@@ -111,6 +112,14 @@ async def build(
             sports_data = FootballDataProvider(
                 settings.football_data_key, ai_http, config.pipeline.sports_data
             )
+        mother = None
+        if settings.mother_url is not None and settings.mother_secret is not None:
+            mother = MotherWebhook(
+                settings.mother_url,
+                settings.mother_secret,
+                tg_http,
+                UrlGuard(SystemResolver(), [443]),
+            )
         ai = None
         if ai_active and settings.gemini_api_key is not None and prompts is not None:
             ai = GeminiProvider(settings.gemini_api_key, ai_http, config.pipeline.ai, prompts)
@@ -130,6 +139,7 @@ async def build(
                 owner_id=settings.owner_id,
                 admin_ids=settings.admin_id_set,
                 sports_data=sports_data,
+                mother=mother,
             )
         finally:
             await engine.dispose()

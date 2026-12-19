@@ -567,3 +567,18 @@ class TrendingTopic(Base):
     ratio: Mapped[float] = mapped_column(sa.Float)
     detected_at: Mapped[datetime] = mapped_column(index=True)
     alerted_at: Mapped[datetime | None] = mapped_column()
+
+
+# ------------------------------------------------------------------------------ Phase 6
+
+
+class SourceReliabilityHistory(Base):
+    """Every change of a source's ``reliability_score`` (a human's edit of sources.yaml, seen by
+    the seed). The bot only suggests a change (/sources); it never makes one."""
+
+    __tablename__ = "source_reliability_history"
+    id: Mapped[int] = mapped_column(BigId, primary_key=True, autoincrement=True)
+    source_id: Mapped[str] = mapped_column(sa.String(64), index=True)
+    old_score: Mapped[int | None] = mapped_column(sa.Integer)
+    new_score: Mapped[int] = mapped_column(sa.Integer)
+    changed_at: Mapped[datetime] = mapped_column()

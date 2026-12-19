@@ -1,0 +1,29 @@
+# Editorial rules (Phase 6, spec C11). Edited by the owner; no code change needed.
+# Each rule: `when` (a condition) → `then` (actions). Later rules win for the same action.
+#
+# Condition: comparisons joined by and / or / not, with ( ) — e.g.
+#   event_type == transfer_rumor and confidence < 70
+#   sport in [football, futsal] and importance >= 90
+# Fields: event_type, sport, competition, source, source_type, language, confidence,
+#   importance, independent_sources, official_confirmation, guard_passed, contradicted,
+#   transfer_level, story_role.
+# Actions: human_review: true · hold: true · priority: critical|high|normal|low ·
+#   confidence_min: N (only when the guard passed and no source contradicts it) ·
+#   confidence_max: N · breaking: true|false
+#
+# Rules never publish what a safety rule sends to a human (guard, insufficient information,
+# C9 sensitive events, contradictions, confidence < 50): those are checked first, always.
+# (`duplicate_similarity > 0.92 → merge` from the spec is the dedup thresholds in pipeline.yaml.)
+version: 1
+rules:
+  - name: rumour-needs-review
+    when: event_type == transfer_rumor and confidence < 70
+    then: {human_review: true}
+
+  - name: very-important-first
+    when: importance > 90
+    then: {priority: critical}
+
+  - name: official-confirmation
+    when: official_confirmation == true
+    then: {confidence_min: 95}
