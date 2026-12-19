@@ -1,7 +1,7 @@
 """One full pass (``run-once``): lock → seed (sports, sources, glossary) → inbox (admin taps and
 commands) → sports data (Phase 4: fixtures, results, standings) → ingest (incl. sport
-detection) → queue → AI (Persian summary, guard, stories, scores, route) → review cards →
-publish.
+detection) → queue → AI (Persian summary, guard, stories, scores, route) → trending → review
+cards → publish.
 
 Every stage is isolated: a failure is recorded and the next stage still runs. Every stage is
 resumable: its input is a status (or a pending job) in the database, so an interrupted run is
@@ -32,6 +32,7 @@ from wanger_sports.services.context import RunContext
 from wanger_sports.services.dedup import DedupService
 from wanger_sports.services.inbox import InboxService
 from wanger_sports.services.ingest import HealthSnapshot, IngestService
+from wanger_sports.services.insights import InsightsService
 from wanger_sports.services.posts import PostBuilder
 from wanger_sports.services.publish import PublishService, PublishSetupError, Target
 from wanger_sports.services.queue import QueueService
@@ -117,6 +118,7 @@ class Pipeline:
         )
         self.queue = QueueService(deps.config, ai_active=self.ai.active)
         self.publisher = PublishService(deps.config, deps.bot, deps.limiter)
+        self.insights = InsightsService(deps.config)
         self.sports_data = SportsDataStage(deps.config, deps.sports_data, self.publisher)
         self.review = ReviewService(deps.config, PostBuilder(deps.config))
         self.commands = CommandService(deps.config, self.review)
@@ -175,6 +177,7 @@ class Pipeline:
         await self._stage(ctx, "ingest", self._ingest_stage, summary)
         await self._stage(ctx, "queue", self._queue_stage, summary)
         await self._stage(ctx, "ai", self._ai_stage, summary)
+        await self._stage(ctx, "trending", self._trending_stage, summary)
         await self._stage(ctx, "review", self._review_stage, summary)
         await self._stage(ctx, "publish", self._publish_stage, summary)
 
@@ -256,6 +259,11 @@ class Pipeline:
             report = await self.sports_data.run(Repositories(session), ctx, self.deps.target)
         summary.data = report.as_dict()
         ctx.count("data_requests", report.requests)
+
+    async def _trending_stage(self, ctx: RunContext, summary: RunSummary) -> None:
+        async with self._sessions() as session:
+            report = await self.insights.run_trending(Repositories(session), ctx)
+        summary.review["trending"] = report.as_dict()
 
     async def _review_stage(self, ctx: RunContext, summary: RunSummary) -> None:
         async with self._sessions() as session:

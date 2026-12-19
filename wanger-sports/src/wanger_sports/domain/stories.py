@@ -98,6 +98,23 @@ def name_keys(names: Iterable[str]) -> set[str]:
     return {k for k in (normalize_for_match(n) for n in names) if len(k) >= 3}
 
 
+def name_groups(groups: Iterable[Iterable[str]]) -> tuple[frozenset[str], ...]:
+    """One frozenset of match keys per name (its spellings); empty groups dropped, merged when
+    two names share a spelling."""
+    out: list[set[str]] = []
+    for group in groups:
+        keys = name_keys(group)
+        if not keys:
+            continue
+        for existing in out:
+            if existing & keys:
+                existing |= keys
+                break
+        else:
+            out.append(set(keys))
+    return tuple(frozenset(g) for g in out)
+
+
 def title_words(title: str) -> set[str]:
     return {t for t in tokens(title) if len(t) >= 3 and t not in _STOP}
 
@@ -134,6 +151,13 @@ class Candidate:
     words: frozenset[str]
     player_key: str | None
     at: datetime
+    #: the spellings of each name (glossary original + aliases): one group = ONE shared name
+    groups: tuple[frozenset[str], ...] = ()
+
+    def shared(self, names: frozenset[str]) -> int:
+        if self.groups:
+            return sum(1 for g in self.groups if g & names)
+        return len(self.names & names)
 
 
 @dataclass(frozen=True, slots=True)
@@ -153,6 +177,8 @@ class MatchRules:
     min_shared_names: int = 2
     min_title_jaccard: float = 0.5
     min_title_jaccard_with_one_name: float = 0.3
+    #: a floor on title similarity for every match (before the AI the event family is unknown)
+    min_title_jaccard_always: float = 0.0
 
 
 def match(cand: Candidate, stories: Sequence[StoryView], rules: MatchRules) -> Match | None:
@@ -177,8 +203,10 @@ def match(cand: Candidate, stories: Sequence[StoryView], rules: MatchRules) -> M
             continue
         if cand.player_key and story.player_key and cand.player_key != story.player_key:
             continue  # a transfer story is about one player
-        shared = len(cand.names & story.names)
+        shared = cand.shared(story.names)
         sim = jaccard(set(cand.words), set(story.words))
+        if sim < rules.min_title_jaccard_always:
+            continue
         ok = (
             shared >= rules.min_shared_names
             or (shared >= 1 and sim >= rules.min_title_jaccard_with_one_name)

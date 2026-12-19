@@ -5,13 +5,14 @@ from __future__ import annotations
 
 from wanger_sports.config.models import AppConfig
 from wanger_sports.db.repositories import Repositories
-from wanger_sports.db.tables import Article
+from wanger_sports.db.tables import Article, StoryCluster
 from wanger_sports.domain.enums import EventType, StoryRole
 from wanger_sports.domain.normalize import url_policy
 from wanger_sports.domain.scoring import label
 from wanger_sports.domain.summary import SummaryDraft
 from wanger_sports.domain.urls import clean_link
 from wanger_sports.formatting.templates_fa import FaPost, contradiction_line, render_fa_post
+from wanger_sports.services.insights import InsightsService
 
 
 class PostBuilder:
@@ -39,6 +40,17 @@ class PostBuilder:
         if extra:
             tags.append(extra)
         return list(dict.fromkeys(tags))
+
+    async def _related(
+        self, repos: Repositories, article: Article, story: StoryCluster | None
+    ) -> list[tuple[str, str]]:
+        """Phase 5: up to 2 related published stories, for a story's first post only."""
+        if story is None or article.story_role != StoryRole.LEAD.value:
+            return []
+        found = await InsightsService(self._cfg).related(repos, story, article.effective_at)
+        return [
+            (title, clean_link(url, url_policy(self._cfg.pipeline.dedup))) for title, url in found
+        ]
 
     async def build(self, repos: Repositories, article: Article) -> str | None:
         """None when the article has no Persian text yet."""
@@ -86,6 +98,7 @@ class PostBuilder:
                 ),
                 lineup_official=official,
                 update=article.story_role == StoryRole.UPDATE.value,
+                related=await self._related(repos, article, story),
             ),
             self._cfg.pipeline.publish.message_limit,
         )

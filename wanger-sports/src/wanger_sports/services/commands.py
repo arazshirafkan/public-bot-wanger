@@ -4,7 +4,7 @@ Only numeric ids from WANGER_SPORTS_OWNER_ID / WANGER_SPORTS_ADMIN_IDS are answe
 anyone else is ignored without a reply. Commands are read on the next run (getUpdates, ADR-013).
 
 /start /help · /status · /pending · /approve N · /publish N · /reject N · /names · /name ID [نام]
-Phase 4: /standings [CODE] · /fixtures
+Phase 4: /standings [CODE] · /fixtures · Phase 5: /trending · /transfers [player] · /story N
 """
 
 from __future__ import annotations
@@ -28,6 +28,7 @@ from wanger_sports.formatting.telegram_html import esc
 from wanger_sports.formatting.templates_fa import render_standings
 from wanger_sports.services.ai_stage import daily_quota, quota_day_start
 from wanger_sports.services.context import RunContext
+from wanger_sports.services.insights import InsightsService
 from wanger_sports.services.review import ReviewService
 from wanger_sports.services.sports_data import fa_team
 
@@ -45,6 +46,9 @@ HELP = """🤖 <b>Wanger Sports — دستورهای ادمین</b>
 /name ID املای درست — تأیید با املای تازه
 /standings [PL] — جدول لیگ (PL، PD، SA، BL1، FL1)
 /fixtures — بازی‌های امروز
+/trending — بازیکنان و تیم‌های ترند
+/transfers [نام بازیکن] — نقل‌وانتقالات و پرونده‌ها
+/story N — روند داستان N
 
 دستورها و دکمه‌ها در اجرای بعدی ربات (چند دقیقه) خوانده می‌شوند."""
 
@@ -73,6 +77,7 @@ class CommandService:
     def __init__(self, config: AppConfig, review: ReviewService) -> None:
         self._cfg = config
         self._review = review
+        self._insights = InsightsService(config)
 
     async def handle(self, repos: Repositories, ctx: RunContext, message: Message) -> str:
         sender = message.from_user.id if message.from_user else None
@@ -98,6 +103,9 @@ class CommandService:
             "name": self._name,
             "standings": self._standings,
             "fixtures": self._fixtures,
+            "trending": self._trending,
+            "transfers": self._transfers,
+            "story": self._story,
         }.get(command)
         if handler is None:
             await self.reply(ctx, message.chat.id, "دستور ناشناخته. /help")
@@ -244,3 +252,17 @@ class CommandService:
                 f" ({esc(MATCH_STATUS_FA.get(m.status, m.status))})"
             )
         return "\n".join(lines)
+
+    # ---------------------------------------------------------------- Phase 5 (insights)
+    async def _trending(self, repos: Repositories, ctx: RunContext, sender: int, args: str) -> str:
+        return await self._insights.trending_text(repos, ctx.now())
+
+    async def _transfers(self, repos: Repositories, ctx: RunContext, sender: int, args: str) -> str:
+        return await self._insights.transfers_text(repos, ctx.now(), args.strip()[:100])
+
+    async def _story(self, repos: Repositories, ctx: RunContext, sender: int, args: str) -> str:
+        try:
+            story_id = int(args.split()[0].lstrip("#"))
+        except (IndexError, ValueError):
+            return "شمارهٔ داستان لازم است: /story N"
+        return await self._insights.story_text(repos, story_id)

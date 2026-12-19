@@ -331,6 +331,8 @@ class StoriesConfig(StrictModel):
     syndication_min_jaccard: float = Field(default=0.8, gt=0, le=1)
     #: a report that joins a story with a summary and brings nothing new skips the AI
     attach_before_ai: bool = True
+    #: before the AI (event family unknown) the titles must also be this similar
+    min_title_jaccard_before_ai: float = Field(default=0.3, ge=0, le=1)
     max_open_stories: int = Field(default=500, ge=10)
 
 
@@ -372,6 +374,41 @@ class SportsDataConfig(StrictModel):
     cross_check: bool = True
 
 
+class BreakingConfig(StrictModel):
+    """Phase 5 (spec C6): the 🚨 flag. A flag only: it never skips a safety check."""
+
+    enabled: bool = True
+    #: the general threshold; editorial.yaml → breaking_importance_at_least is used when None
+    importance_at_least: int | None = Field(default=None, ge=0, le=100)
+    max_age_hours: float = Field(default=1, gt=0)
+    #: the C6 kinds, with their own (lower) importance thresholds
+    event_thresholds: dict[str, int] = {
+        "transfer": 75,  # an official transfer
+        "death_obituary": 50,
+        "coaching_change": 70,
+        "injury": 80,
+        "match_result": 85,
+        "record": 75,
+        "official_statement": 80,  # e.g. a federation decision
+        "legal_disciplinary": 80,
+    }
+    max_per_hour: int = Field(default=3, ge=0)
+
+
+class TrendingConfig(StrictModel):
+    """Phase 5 (spec C6): entity counts per window vs their usual rate (domain/trending.py)."""
+
+    enabled: bool = True
+    windows_minutes: list[int] = [30, 120]
+    baseline_hours: float = Field(default=72, gt=0)
+    min_count: int = Field(default=3, ge=2)
+    min_ratio: float = Field(default=3.0, gt=1)
+    #: alert the admins about a new trend at most once per entity in this many hours
+    alert_every_hours: float = Field(default=12, gt=0)
+    alerts: bool = True
+    max_alerts_per_run: int = Field(default=3, ge=0)
+
+
 class PipelineConfig(StrictModel):
     timezone: str = "Asia/Tehran"
     http: HttpConfig = HttpConfig()
@@ -387,6 +424,8 @@ class PipelineConfig(StrictModel):
     scoring: ScoringConfig = ScoringConfig()
     stories: StoriesConfig = StoriesConfig()
     sports_data: SportsDataConfig = SportsDataConfig()
+    breaking: BreakingConfig = BreakingConfig()
+    trending: TrendingConfig = TrendingConfig()
 
 
 # --------------------------------------------------------------------------------------------

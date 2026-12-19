@@ -30,7 +30,8 @@ PHASE1_TABLES = {
 PHASE2_TABLES = {"ai_runs", "summaries", "review_requests", "name_glossary", "telegram_updates"}
 PHASE3_TABLES = {"story_clusters", "claims", "evidence", "transfers", "injuries", "suspensions"}
 PHASE4_TABLES = {"teams", "matches", "standings"}
-ALL_TABLES = PHASE1_TABLES | PHASE2_TABLES | PHASE3_TABLES | PHASE4_TABLES
+PHASE5_TABLES = {"trending_topics"}
+ALL_TABLES = PHASE1_TABLES | PHASE2_TABLES | PHASE3_TABLES | PHASE4_TABLES | PHASE5_TABLES
 
 
 def alembic_config(url: str) -> Config:

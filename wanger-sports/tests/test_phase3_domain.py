@@ -245,3 +245,14 @@ def test_contradiction_block_sources_and_lineups() -> None:
 @pytest.mark.parametrize("field", ["score", "fee", "denial", "unknown_field"])
 def test_contradiction_line_never_fails(field: str) -> None:
     assert contradiction_line({"field": field})
+
+
+def test_aliases_of_one_name_count_once() -> None:
+    groups = st.name_groups([["Mbappe", "Kylian Mbappe"], ["Kylian Mbappe"], ["Lyon"]])
+    assert len(groups) == 2  # the two spellings of Mbappé are one name
+    story = view(names=frozenset({"mbappe", "kylian mbappe"}), words=frozenset({"x"}))
+    one_name = cand(groups=groups[:1], names=groups[0], words=frozenset({"y"}))
+    assert st.match(one_name, [story], RULES) is None  # 1 name, different titles
+    strict = st.MatchRules(min_title_jaccard_always=0.3)
+    two = cand(words=frozenset({"other", "words"}))
+    assert st.match(two, [view()], strict) is None  # names alone are not enough before AI

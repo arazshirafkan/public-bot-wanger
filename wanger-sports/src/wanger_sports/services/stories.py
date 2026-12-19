@@ -109,6 +109,7 @@ class StoryService:
             min_shared_names=max(2, self._s.min_shared_names),
             min_title_jaccard=max(0.6, self._s.min_title_jaccard),
             min_title_jaccard_with_one_name=max(0.5, self._s.min_title_jaccard_with_one_name),
+            min_title_jaccard_always=self._s.min_title_jaccard_before_ai,
         )
 
     @property
@@ -212,16 +213,19 @@ class StoryService:
         ctx: RunContext,
         article: Article,
         text: str,
-        names: list[str],
+        names: list[list[str]],
     ) -> StoryCluster | None:
+        """``names``: the glossary names found in the text, each with its spellings."""
         """Merge a plain repeat of a prepared story without an AI call (the story is returned)."""
         if not (self.enabled and self._s.attach_before_ai) or st.may_upgrade(text):
             return None
         now = ctx.now()
+        groups = st.name_groups(names)
         cand = st.Candidate(
             sport=article.sport,
             family=None,
-            names=frozenset(st.name_keys(names)),
+            groups=groups,
+            names=frozenset(k for g in groups for k in g),
             words=frozenset(st.title_words(article.title_original)),
             player_key=None,
             at=article.effective_at,
@@ -260,20 +264,22 @@ class StoryService:
         article: Article,
         draft: SummaryDraft,
         text: str,
-        spellings: list[str] | None = None,
+        spellings: dict[str, list[str]] | None = None,
     ) -> Placement | None:
-        """``spellings``: the glossary's other spellings of the draft's names."""
+        """``spellings``: entity original → the glossary's spellings of that name."""
         if not self.enabled:
             return None
         now = ctx.now()
         fam = st.family(draft.event_type)
-        names = [e.original for e in draft.entities if e.type in NAME_TYPES]
-        names += spellings or []
+        originals = [e.original for e in draft.entities if e.type in NAME_TYPES]
+        groups = st.name_groups([[o, *(spellings or {}).get(o, [])] for o in originals])
+        names = sorted({k for g in groups for k in g})
         pkey = st.player_key(draft.transfer.model_dump()) if draft.transfer else None
         cand = st.Candidate(
             sport=article.sport,
             family=fam,
-            names=frozenset(st.name_keys(names)),
+            groups=groups,
+            names=frozenset(names),
             words=frozenset(st.title_words(article.title_original)),
             player_key=pkey,
             at=article.effective_at,

@@ -44,6 +44,7 @@ from wanger_sports.ai.provider import (
 from wanger_sports.config.models import AIConfig, AppConfig
 from wanger_sports.db.repositories import Repositories
 from wanger_sports.db.tables import AIRun, Article, ProcessingJob, Summary
+from wanger_sports.domain import breaking as breaking_rules
 from wanger_sports.domain import guard as guard_layer1
 from wanger_sports.domain import scoring, transfer
 from wanger_sports.domain import stories as st
@@ -72,6 +73,7 @@ log = logging.getLogger("wanger_sports.ai")
 #: entity types that become glossary proposals
 NAME_KINDS = frozenset({"player", "team", "coach", "competition", "venue", "organization"})
 RETRY_AFTER_MINUTES = 10
+BREAKING_KEY = "breaking.recent"  # Phase 5: when the last breaking flags were given
 DAILY_QUOTA_KEY = "ai.daily_quota"  # a daily limit Google stated in a 429 (overrides config)
 
 
@@ -295,7 +297,7 @@ class AIStage:
                 ctx,
                 article,
                 text,
-                [s for n in names if n.kind in STORY_NAME_TYPES for s in (n.original, *n.aliases)],
+                [[n.original, *n.aliases] for n in names if n.kind in STORY_NAME_TYPES],
             )
             if story is not None:  # a plain repeat of a prepared story: no AI call
                 await repos.jobs.finish(
@@ -682,9 +684,8 @@ class AIStage:
         )
         if placement is not None and placement.role is StoryRole.SUPPORT and not mismatch:
             decision = Route(ArticleStatus.MERGED, f"same story #{placement.story.id}")
-        breaking = (
-            importance.value >= cfg.editorial.breaking_importance_at_least
-            and age_hours <= cfg.pipeline.scoring.recency_full_hours
+        breaking = await self._breaking(
+            repos, ctx, draft.event_type, importance.value, age_hours, decision.status
         )
 
         if reuse is None:
@@ -767,16 +768,48 @@ class AIStage:
         report.processed += 1
         report.routed[decision.status.value] = report.routed.get(decision.status.value, 0) + 1
 
-    def _spellings(self, draft: SummaryDraft) -> list[str]:
-        """Every spelling the glossary knows for the draft's names (so "Inter" and
-        "Inter Milan" are one name when stories are matched)."""
-        out: list[str] = []
+    async def _breaking(
+        self,
+        repos: Repositories,
+        ctx: RunContext,
+        event_type: str,
+        importance: int,
+        age_hours: float,
+        status: ArticleStatus,
+    ) -> bool:
+        """Phase 5: the 🚨 flag, at most ``breaking.max_per_hour`` automatic ones."""
+        cfg = self._cfg.pipeline.breaking
+        if cfg.importance_at_least is None:
+            cfg = cfg.model_copy(
+                update={"importance_at_least": self._cfg.editorial.breaking_importance_at_least}
+            )
+        now = ctx.now()
+        recent = [datetime.fromisoformat(t) for t in await repos.settings.get(BREAKING_KEY) or []]
+        verdict = breaking_rules.decide(
+            event_type=event_type,
+            importance=importance,
+            age_hours=age_hours,
+            cfg=cfg,
+            recent=recent,
+            now=now,
+        )
+        if verdict.reason == "capped":
+            await ctx.event(repos, "info", "breaking_capped", event_type=event_type)
+        if verdict.breaking and status in (ArticleStatus.QUEUED, ArticleStatus.PENDING_REVIEW):
+            kept = breaking_rules.prune([*recent, now], now)
+            await repos.settings.set(BREAKING_KEY, [t.isoformat() for t in kept], now)
+        return verdict.breaking
+
+    def _spellings(self, draft: SummaryDraft) -> dict[str, list[str]]:
+        """The spellings the glossary knows for each of the draft's names (so "Inter" and
+        "Inter Milan" are ONE name when stories are matched)."""
+        out: dict[str, list[str]] = {}
         for entity in draft.entities:
             if entity.type not in STORY_NAME_TYPES:
                 continue  # a shared competition does not make two reports one story
             name = self._glossary.get(entity.original)
             if name is not None:
-                out.extend((name.original, *name.aliases))
+                out[entity.original] = [name.original, *name.aliases]
         return out
 
     async def _propose_names(

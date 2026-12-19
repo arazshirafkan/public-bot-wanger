@@ -9,7 +9,7 @@ asked for all remaining phases (3–7) in one go, with one report at the end.
 | 2 | AI (Gemini free tier) translation + summary, entity extraction with the glossary, importance and confidence, **basic human review**, publishing to the main channel (after the owner's approval) | ✅ built (2026-12-18) |
 | 3 | Story clustering, transfer/injury intelligence, multi-source verification, contradictions, claim/evidence | ✅ built (2026-12-19) |
 | 4 | Sports data provider: fixtures, results, lineups, standings (live score if a free option exists) | ✅ built (2026-12-19): fixtures, results, standings; line-ups and live scores not free (see below) |
-| 5 | Breaking, trending, transfer sagas, timelines, related news | ⏳ |
+| 5 | Breaking, trending, transfer sagas, timelines, related news | ✅ built (2026-12-19) |
 | 6 | Full admin bot, analytics, daily/weekly reports, AI cost tracking, source reliability history | ⏳ |
 | 7 | Web dashboard, full multi-channel, multilingual, recommendation | ⏳ |
 
@@ -128,6 +128,25 @@ The roadmap's design is in `ARCHITECTURE.md` §Future (spec section C).
   scores are delayed; live scores also need an always-on process (not a 5–15 min Actions cron).
   Free options checked: football-data.org (free: delayed, 12 competitions, 10 req/min) is the
   one used. Live score = a paid plan + the always-on server (`deploy/`) — the owner's decision.
+
+## Phase 5 — what is built
+
+- **Breaking** (`domain/breaking.py`, `pipeline.yaml` → `breaking`): fresh (≤ 1 h) and important
+  enough — general threshold 85, lower ones for the C6 kinds (official transfer 75, death 50,
+  coaching change 70, record 75 …); at most 3 🚨 per hour. A flag only: never a safety check.
+- **Trending** (`domain/trending.py`): distinct stories per player / team / coach in 30 min and
+  2 h windows vs their rate over the previous 72 h (copies of one story count once); ≥ 3 stories
+  and ≥ 3× the usual → a `trending_topics` row (history kept) and a private alert to the admins
+  (once per entity per 12 h). `/trending`.
+- **Transfer sagas:** `transfers` rows by player → `/transfers` (the week: 🔴 → 🟡 → 🔵 per
+  player) and `/transfers name` (the saga, step by step).
+- **Story timeline:** `/story N` — sources, independent count, contradictions, timeline (Tehran
+  time), claims and their status.
+- **Related news:** a story's first post links up to 2 published stories of the last 7 days
+  that share its player or ≥ 2 names («📎 مرتبط»).
+- **Matching fixes:** the spellings of one name (glossary original + aliases) count as ONE shared
+  name; before the AI the titles must also be similar (`min_title_jaccard_before_ai`).
+- **Migration 0005** (`trending_topics`).
 
 ## Dedup thresholds (measured on `tests/fixtures/dedup_pairs.yaml`)
 

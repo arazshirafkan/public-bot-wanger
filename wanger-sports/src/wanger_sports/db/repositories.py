@@ -38,6 +38,7 @@ from wanger_sports.db.tables import (
     Team,
     TelegramUpdate,
     TransferRecord,
+    TrendingTopic,
 )
 from wanger_sports.domain.article import ArticleDraft
 from wanger_sports.domain.enums import (
@@ -1080,6 +1081,15 @@ class StoryRepo:
         stmt = sa.select(Article).where(Article.story_id == story_id).order_by(Article.id)
         return list((await self.s.scalars(stmt)).all())
 
+    async def published_since(self, since: datetime, limit: int = 300) -> list[StoryCluster]:
+        stmt = (
+            sa.select(StoryCluster)
+            .where(StoryCluster.status == "published", StoryCluster.last_updated >= since)
+            .order_by(StoryCluster.last_updated.desc())
+            .limit(limit)
+        )
+        return list((await self.s.scalars(stmt)).all())
+
     async def by_player(self, player_key: str, limit: int = 20) -> list[StoryCluster]:
         stmt = (
             sa.select(StoryCluster)
@@ -1327,6 +1337,61 @@ class SportsDataRepo:
         return list((await self.s.scalars(sa.select(Standing))).all())
 
 
+#: statuses that are real news for trending (not baseline, duplicates, stale or throttled)
+NEWS_STATUSES = (
+    ArticleStatus.AI_PENDING,
+    ArticleStatus.PENDING_REVIEW,
+    ArticleStatus.HELD,
+    ArticleStatus.QUEUED,
+    ArticleStatus.PUBLISHED,
+    ArticleStatus.PREVIEWED,
+    ArticleStatus.UNCERTAIN,
+    ArticleStatus.MERGED,
+    ArticleStatus.REJECTED,
+    ArticleStatus.EXPIRED,
+)
+
+
+class TrendingRepo:
+    """Phase 5: entity mentions and trending detections."""
+
+    def __init__(self, session: AsyncSession) -> None:
+        self.s = session
+
+    async def mentions_since(self, since: datetime) -> list[Article]:
+        stmt = sa.select(Article).where(
+            Article.effective_at >= since,
+            Article.status.in_([s.value for s in NEWS_STATUSES]),
+            Article.event_type.is_not(None),
+        )
+        return list((await self.s.scalars(stmt)).all())
+
+    async def add(self, topic: TrendingTopic) -> TrendingTopic:
+        self.s.add(topic)
+        await self.s.flush()
+        return topic
+
+    async def last_alert(self, key: str) -> datetime | None:
+        return await self.s.scalar(
+            sa.select(sa.func.max(TrendingTopic.alerted_at)).where(TrendingTopic.key == key)
+        )
+
+    async def recent(self, since: datetime, limit: int = 10) -> list[TrendingTopic]:
+        stmt = (
+            sa.select(TrendingTopic)
+            .where(TrendingTopic.detected_at >= since)
+            .order_by(TrendingTopic.detected_at.desc(), TrendingTopic.ratio.desc())
+            .limit(limit * 4)
+        )
+        seen: set[str] = set()
+        out: list[TrendingTopic] = []
+        for row in (await self.s.scalars(stmt)).all():
+            if row.key not in seen:
+                seen.add(row.key)
+                out.append(row)
+        return out[:limit]
+
+
 class Repositories:
     """One unit of work: all repositories share one session (one transaction until commit)."""
 
@@ -1350,6 +1415,7 @@ class Repositories:
         self.claims = ClaimRepo(session)
         self.intel = IntelRepo(session)
         self.sports_data = SportsDataRepo(session)
+        self.trending = TrendingRepo(session)
 
     async def commit(self) -> None:
         await self.session.commit()

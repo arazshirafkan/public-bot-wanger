@@ -59,6 +59,8 @@ class FaPost:
     contradictions: Sequence[str] = ()  # contradiction_line() of each
     lineup_official: bool = False  # 🟢 only when the source is official (spec C6)
     update: bool = False  # an update of a published story (sent as a reply)
+    # ---- Phase 5
+    related: Sequence[tuple[str, str]] = ()  # (title, url) of related published stories
 
 
 def template_of(post: FaPost) -> str:
@@ -121,6 +123,8 @@ def _tail(post: FaPost) -> list[str]:
         lines.append(f"🏆 {esc(post.competition_fa)}")
     if kind == "injury":
         lines.append(f"⏳ زمان بازگشت: {esc(post.injury_return or UNKNOWN_RETURN)}")
+    for title, url in post.related[:2]:
+        lines.append(f"📎 مرتبط: {link(url, truncate(title, 80))}")
     if post.confidence_label:
         lines.append(f"📌 وضعیت: {esc(LABELS_FA.get(post.confidence_label, '—'))}")
     source = esc(post.source_name)

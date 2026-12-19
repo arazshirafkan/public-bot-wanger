@@ -206,6 +206,14 @@ send → record protocol, keyed `result:<provider>:<id>` / `fixtures:<date>`. A 
 long after it ended gets no post (B3: never old news). News scores are cross-checked against
 it: a mismatch is a contradiction (ADR-020), a match an extra independent source.
 
+**ADR-022 — trending counts stories, not articles (Phase 5).** A widely copied story would
+otherwise look like a trend. Baseline = the entity's average per window over 72 h (floor 0.5 so
+a new name is not "infinitely" rising). Detections are rows (`trending_topics`), never deleted;
+alerts go to the admins' private chats (not the channel): a trend is a signal for the editors.
+
+**ADR-023 — breaking is rare by construction.** Thresholds per C6 kind plus a 3-per-hour cap,
+kept in `settings` (`breaking.recent`); the flag changes the template only.
+
 ## Future (spec section C) — design, not built
 
 - **C1 taxonomy:** multi-sport from the start — a new sport is a row in `config/sports.yaml`

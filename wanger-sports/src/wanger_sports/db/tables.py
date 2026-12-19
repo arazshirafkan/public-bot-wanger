@@ -9,6 +9,7 @@ and the summary/score/review columns of ``articles``.
 Phase 3 (migration 0003): story_clusters, claims, evidence, transfers, injuries, suspensions,
 and ``articles.story_id`` / ``story_role``.
 Phase 4 (migration 0004): teams, matches, standings (spec C2/C7, from the data provider).
+Phase 5 (migration 0005): trending_topics (spec C6/C13).
 The tables of later phases are designed in ARCHITECTURE.md and get their own migrations.
 """
 
@@ -546,3 +547,23 @@ class Standing(Base):
     competition: Mapped[str | None] = mapped_column(sa.String(48))
     rows: Mapped[list[dict[str, Any]]] = mapped_column(JSONType, default=list)
     fetched_at: Mapped[datetime] = mapped_column()
+
+
+# ------------------------------------------------------------------------------ Phase 5
+
+
+class TrendingTopic(Base):
+    """One detection of a trending entity (history is kept: spec C13, nothing deleted)."""
+
+    __tablename__ = "trending_topics"
+    __table_args__ = (sa.Index("ix_trending_topics_key_detected_at", "key", "detected_at"),)
+    id: Mapped[int] = mapped_column(BigId, primary_key=True, autoincrement=True)
+    key: Mapped[str] = mapped_column(sa.String(200))
+    name: Mapped[str] = mapped_column(sa.String(200))
+    kind: Mapped[str] = mapped_column(sa.String(16))
+    window_minutes: Mapped[int] = mapped_column(sa.Integer)
+    count: Mapped[int] = mapped_column(sa.Integer)
+    baseline: Mapped[float] = mapped_column(sa.Float)
+    ratio: Mapped[float] = mapped_column(sa.Float)
+    detected_at: Mapped[datetime] = mapped_column(index=True)
+    alerted_at: Mapped[datetime | None] = mapped_column()

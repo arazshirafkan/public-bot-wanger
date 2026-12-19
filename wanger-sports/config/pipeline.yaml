@@ -135,6 +135,7 @@ stories:                         # Phase 3: deterministic story clustering (ADR-
   min_title_jaccard_with_one_name: 0.3
   syndication_min_jaccard: 0.8   # nearly the same text on two sites = one agency copy
   attach_before_ai: true         # a plain repeat of a prepared story costs no AI call
+  min_title_jaccard_before_ai: 0.3  # before the AI the titles must also be this similar
   max_open_stories: 500
 
 sports_data:                     # Phase 4: football-data.org free plan (spec C7), optional
@@ -159,3 +160,28 @@ sports_data:                     # Phase 4: football-data.org free plan (spec C7
   result_post_competitions: [PL, PD, SA, BL1, FL1, CL, WC]
   standings_competitions: [PL, PD, SA, BL1, FL1]
   fixtures_competitions: [PL, PD, SA, BL1, FL1, CL, WC]
+
+breaking:                        # Phase 5: the 🚨 flag (never skips a safety check)
+  enabled: true
+  importance_at_least: null      # null = editorial.yaml → breaking_importance_at_least (85)
+  max_age_hours: 1
+  max_per_hour: 3                # 🚨 must stay rare
+  event_thresholds:              # spec C6 kinds, lower thresholds
+    transfer: 75                 # an official transfer
+    death_obituary: 50
+    coaching_change: 70
+    injury: 80
+    match_result: 85
+    record: 75
+    official_statement: 80       # e.g. a federation decision
+    legal_disciplinary: 80
+
+trending:                        # Phase 5: entity counts vs their usual rate
+  enabled: true
+  windows_minutes: [30, 120]
+  baseline_hours: 72
+  min_count: 3                   # distinct stories (copies of one story count once)
+  min_ratio: 3.0
+  alerts: true                   # a private message to the admins
+  alert_every_hours: 12          # per entity
+  max_alerts_per_run: 3
