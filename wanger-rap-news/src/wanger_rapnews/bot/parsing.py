@@ -1,0 +1,40 @@
+"""Admin input parsing and validation (spec §8: every input is validated). Pure."""
+
+from __future__ import annotations
+
+import re
+
+from wanger_rapnews.core.chatref import ChatRef, ChatRefError
+
+_COMMAND = re.compile(r"^/([A-Za-z0-9_]{1,32})(?:@([A-Za-z0-9_]{3,64}))?(?:\s+(.*))?$", re.S)
+MAX_ARGS_CHARS = 500
+
+
+def parse_command(text: str) -> tuple[str, str] | None:
+    """``/name@bot args`` → (name, args). None when the text is not a command."""
+    match = _COMMAND.match(text.strip())
+    if match is None:
+        return None
+    args = (match.group(3) or "").strip()[:MAX_ARGS_CHARS]
+    return match.group(1).lower(), args
+
+
+def split_args(args: str, limit: int) -> list[str]:
+    """At most ``limit`` parts; the last one keeps the rest (a CTA text may have spaces)."""
+    parts = args.split(maxsplit=limit - 1) if args else []
+    return parts
+
+
+def chat_ref(raw: str) -> ChatRef | str:
+    """A channel reference or a Persian error message."""
+    if not raw:
+        return (
+            "نام کاربری یا شناسهٔ کانال را بنویسید، مثل <code>@channel</code> یا <code>-100…</code>"
+        )
+    try:
+        return ChatRef.parse(raw.split()[0])
+    except ChatRefError:
+        return (
+            "نام کاربری یا شناسهٔ کانال معتبر نیست. نمونه: <code>@channel</code>، "
+            "<code>https://t.me/channel</code> یا شناسهٔ عددی <code>-1001234567890</code>"
+        )
