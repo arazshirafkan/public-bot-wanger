@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 from typing import Literal
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -179,6 +180,17 @@ class AIConfig(_Strict):
     #: planning only (the free tier costs nothing): USD per million tokens
     price_input_per_million: float = Field(0.30, ge=0)
     price_output_per_million: float = Field(2.50, ge=0)
+    #: the embedding model (Phase 3 uses embeddings; Phase 2 only implements the call)
+    embedding_model: str = Field("gemini-embedding-001", min_length=1, max_length=64)
+
+    @field_validator("quota_reset_timezone")
+    @classmethod
+    def _zone(cls, value: str) -> str:
+        try:
+            ZoneInfo(value)
+        except (ZoneInfoNotFoundError, ValueError):
+            raise ValueError(f"ai.quota_reset_timezone: unknown time zone {value!r}") from None
+        return value
 
     @field_validator("api_base")
     @classmethod

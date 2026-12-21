@@ -16,6 +16,8 @@ from typing import Any
 import httpx
 
 from wanger_rapnews.adapters import redis as redis_adapter
+from wanger_rapnews.ai.gemini import GeminiProvider
+from wanger_rapnews.ai.prompts import PromptBook
 from wanger_rapnews.ai.provider import AIProvider, NoAIProvider
 from wanger_rapnews.ai.service import AIService
 from wanger_rapnews.bot.channels import ChannelService
@@ -61,6 +63,26 @@ def new_worker_id() -> str:
     return f"{socket.gethostname()}:{os.getpid()}:{secrets.token_hex(3)}"
 
 
+def choose_provider(
+    settings: Settings, cfg: AppConfig, closers: list[Callable[[], Awaitable[Any]]]
+) -> tuple[AIProvider, str | None]:
+    """(the provider, why it is not the configured one). Gemini needs ``ai.provider: gemini``,
+    this bot's own key and every prompt file; otherwise there is no AI (D-21) and ``/status``
+    and ``doctor`` say why."""
+    ai = cfg.pipeline.ai
+    if ai.provider != "gemini":
+        return NoAIProvider(), "ai.provider is none"
+    if settings.gemini_api_key is None:
+        return NoAIProvider(), "WANGER_RAPNEWS_GEMINI_API_KEY is not set"
+    prompts = PromptBook.load(settings.prompts_dir)
+    missing = prompts.missing()
+    if missing:
+        return NoAIProvider(), f"prompt files missing: {', '.join(missing)}"
+    http = httpx.AsyncClient(timeout=ai.timeout_seconds)
+    closers.append(http.aclose)
+    return GeminiProvider(settings.gemini_api_key, http, ai, prompts), None
+
+
 @dataclass
 class Runtime:
     settings: Settings
@@ -90,6 +112,8 @@ class Runtime:
     poller: Poller | None
     worker_id: str
     redis: Any = None
+    #: Phase 2: why there is no AI although the config asks for one (None: as configured)
+    ai_note: str | None = None
     _closers: list[Callable[[], Awaitable[Any]]] = field(default_factory=list)
 
     async def start(self) -> None:
@@ -170,7 +194,11 @@ def build(
     admins = settings.admin_list
     notifier = Notifier(api, admins, cfg.pipeline.notices.notify)
     classifier = Classifier(cfg.classification)
-    provider: AIProvider = ai_provider or NoAIProvider()
+    ai_note: str | None = None
+    if ai_provider is not None:
+        provider: AIProvider = ai_provider
+    else:
+        provider, ai_note = choose_provider(settings, cfg, closers)
     ai = AIService(provider, cfg.pipeline.ai, db, clock, sleep=sleep or asyncio.sleep)
     transformer = Transformer(ai, cfg.pipeline.ai)
     renderer = Renderer(settings.templates_dir, cfg.pipeline.templates)
@@ -255,5 +283,6 @@ def build(
         poller=poller,
         worker_id=worker_id,
         redis=redis_client,
+        ai_note=ai_note,
         _closers=closers,
     )

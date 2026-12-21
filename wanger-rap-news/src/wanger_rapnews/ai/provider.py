@@ -1,7 +1,8 @@
-"""The ``AIProvider`` port (spec §9). Phase 1 ships no real provider: ``NoAIProvider`` raises
+"""The ``AIProvider`` port (spec §9). Phase 1 shipped no real provider: ``NoAIProvider`` raises
 ``AIUnavailable`` and REWRITE / SUMMARIZE / SMART posts wait for a human; tests inject
-``FakeAIProvider``. Every output is a Pydantic model — an answer that does not validate is a
-failure, never published (docs/DECISIONS.md D-07)."""
+``FakeAIProvider``. Phase 2 adds Google Gemini (``ai/gemini.py``, chosen in config, D-21).
+Every output is a Pydantic model — an answer that does not validate is a failure, never
+published (docs/DECISIONS.md D-07)."""
 
 from __future__ import annotations
 
@@ -17,8 +18,21 @@ class AIUnavailable(Exception):
     """No provider (or no key): the post goes to a human."""
 
 
+class AIBudgetExhausted(AIUnavailable):
+    """Phase 2 (D-21): this bot's daily call budget, or the provider's quota (HTTP 429), is
+    used up. Public-source articles wait (``ai.budget_retry_minutes``); a channel post goes to
+    a human as with ``AIUnavailable``. ``daily_limit``: the provider's stated per-day quota."""
+
+    daily_limit: int | None = None
+
+
 class AIFailed(Exception):
     """The provider answered badly (timeout, invalid JSON, schema error) after every retry."""
+
+
+class AIBlocked(AIFailed):
+    """Phase 2: the provider refused or cut the answer (safety block, recitation, max tokens).
+    Not retried: a human decides."""
 
 
 class _Out(BaseModel):
@@ -91,60 +105,75 @@ class AICall[T: BaseModel]:
 
 
 class AIProvider(Protocol):
+    """Phase 2 adds keyword arguments with defaults (callers of Phase 1 are unchanged):
+    ``glossary`` — the channel's terms found in the text (D-23), rendered for the prompt;
+    ``source`` — what the admins say about the source's reliability (D-20)."""
+
     name: str
 
-    async def translate(self, text: str, target_language: str) -> AICall[TranslateOutput]: ...
+    async def translate(
+        self, text: str, target_language: str, *, glossary: str = ""
+    ) -> AICall[TranslateOutput]: ...
 
-    async def summarize(self, text: str, *, max_chars: int) -> AICall[SummaryOutput]: ...
+    async def summarize(
+        self, text: str, *, max_chars: int, glossary: str = ""
+    ) -> AICall[SummaryOutput]: ...
 
-    async def rewrite(self, text: str) -> AICall[RewriteOutput]: ...
+    async def rewrite(self, text: str, *, glossary: str = "") -> AICall[RewriteOutput]: ...
 
     async def classify(self, text: str) -> AICall[ClassifyOutput]: ...
 
     async def extract_entities(self, text: str) -> AICall[EntitiesOutput]: ...
 
-    async def generate_headline(self, text: str) -> AICall[HeadlineOutput]: ...
+    async def generate_headline(
+        self, text: str, *, glossary: str = ""
+    ) -> AICall[HeadlineOutput]: ...
 
     async def detect_sensitive_content(self, text: str) -> AICall[SensitiveOutput]: ...
 
     async def detect_duplicate(self, text: str, other: str) -> AICall[DuplicateOutput]: ...
 
-    async def verify(self, text: str) -> AICall[VerifyOutput]: ...
+    async def verify(self, text: str, *, source: str = "") -> AICall[VerifyOutput]: ...
 
     async def embed(self, text: str) -> AICall[EmbedOutput]: ...
 
 
 class NoAIProvider:
-    """Phase 1 default (``ai.provider: none``)."""
+    """No AI (``ai.provider: none``, or no API key): every call raises ``AIUnavailable``."""
 
     name = "none"
+    _WHY = "no AI provider is configured"
 
-    async def translate(self, text: str, target_language: str) -> AICall[TranslateOutput]:
-        raise AIUnavailable("no AI provider is configured (Phase 1)")
+    async def translate(
+        self, text: str, target_language: str, *, glossary: str = ""
+    ) -> AICall[TranslateOutput]:
+        raise AIUnavailable(self._WHY)
 
-    async def summarize(self, text: str, *, max_chars: int) -> AICall[SummaryOutput]:
-        raise AIUnavailable("no AI provider is configured (Phase 1)")
+    async def summarize(
+        self, text: str, *, max_chars: int, glossary: str = ""
+    ) -> AICall[SummaryOutput]:
+        raise AIUnavailable(self._WHY)
 
-    async def rewrite(self, text: str) -> AICall[RewriteOutput]:
-        raise AIUnavailable("no AI provider is configured (Phase 1)")
+    async def rewrite(self, text: str, *, glossary: str = "") -> AICall[RewriteOutput]:
+        raise AIUnavailable(self._WHY)
 
     async def classify(self, text: str) -> AICall[ClassifyOutput]:
-        raise AIUnavailable("no AI provider is configured (Phase 1)")
+        raise AIUnavailable(self._WHY)
 
     async def extract_entities(self, text: str) -> AICall[EntitiesOutput]:
-        raise AIUnavailable("no AI provider is configured (Phase 1)")
+        raise AIUnavailable(self._WHY)
 
-    async def generate_headline(self, text: str) -> AICall[HeadlineOutput]:
-        raise AIUnavailable("no AI provider is configured (Phase 1)")
+    async def generate_headline(self, text: str, *, glossary: str = "") -> AICall[HeadlineOutput]:
+        raise AIUnavailable(self._WHY)
 
     async def detect_sensitive_content(self, text: str) -> AICall[SensitiveOutput]:
-        raise AIUnavailable("no AI provider is configured (Phase 1)")
+        raise AIUnavailable(self._WHY)
 
     async def detect_duplicate(self, text: str, other: str) -> AICall[DuplicateOutput]:
-        raise AIUnavailable("no AI provider is configured (Phase 1)")
+        raise AIUnavailable(self._WHY)
 
-    async def verify(self, text: str) -> AICall[VerifyOutput]:
-        raise AIUnavailable("no AI provider is configured (Phase 1)")
+    async def verify(self, text: str, *, source: str = "") -> AICall[VerifyOutput]:
+        raise AIUnavailable(self._WHY)
 
     async def embed(self, text: str) -> AICall[EmbedOutput]:
-        raise AIUnavailable("no AI provider is configured (Phase 1)")
+        raise AIUnavailable(self._WHY)

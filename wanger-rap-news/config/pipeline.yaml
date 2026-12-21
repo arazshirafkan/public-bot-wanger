@@ -93,6 +93,7 @@ ai:
   sensitive_check: non_persian   # AI check of sensitive topics: non_persian | always | off
   price_input_per_million: 0.30  # USD, paid-tier list price, for planning (free tier = 0)
   price_output_per_million: 2.50
+  embedding_model: gemini-embedding-001   # Phase 3 (stories); Phase 2 only has the call
 
 defaults:
   source:                        # a newly added source channel (changeable with /sourcesettings)

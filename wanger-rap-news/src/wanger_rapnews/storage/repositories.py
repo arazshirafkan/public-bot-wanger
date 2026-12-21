@@ -881,7 +881,7 @@ class AIRunRepo:
 
     async def count_calls_since(self, since: datetime, provider: str) -> int:
         """Calls that reached the provider (the daily budget, D-21): not the ones refused
-        before sending (``unavailable``, ``quota``)."""
+        before an answer (``unavailable``, ``quota``)."""
         return int(
             await self.s.scalar(
                 sa.select(sa.func.count())
@@ -889,7 +889,7 @@ class AIRunRepo:
                 .where(
                     AIRun.created_at >= since,
                     AIRun.provider == provider,
-                    AIRun.status.in_(["ok", "error"]),
+                    AIRun.status.in_(["ok", "error", "blocked"]),
                 )
             )
             or 0

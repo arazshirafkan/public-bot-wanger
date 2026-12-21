@@ -3,17 +3,34 @@
 COPY uses no AI: the source text keeps its formatting (entities → HTML at publish time).
 REWRITE / SUMMARIZE / SMART go through ``AIService``; an unavailable or failing AI, or a
 post-check problem, sends the post to a human — never an incomplete text to the channel.
+
+Phase 2 (all optional, Phase 1 callers unchanged): ``glossary`` (the channel's terms, D-23),
+``source`` and ``cap`` (the source's reliability, D-20), ``precomputed`` (an AI classification
+made earlier for the relevance filter — not asked twice), ``summary_only`` (a public-source
+article: always a short summary of at most that many characters, written in Persian straight
+from the source language — never a rewrite of the whole article, D-18), ``article_id`` (on the
+``ai_runs`` rows). ``calls`` lists every successful call for the audit tables (D-24).
 """
 
 from __future__ import annotations
 
 import uuid
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Any
 
+from pydantic import BaseModel
+
 from wanger_rapnews.ai.postcheck import postcheck
-from wanger_rapnews.ai.provider import AIFailed, AIUnavailable
-from wanger_rapnews.ai.service import AIService
+from wanger_rapnews.ai.provider import (
+    AIBlocked,
+    AIBudgetExhausted,
+    AICall,
+    AIFailed,
+    AIUnavailable,
+    ClassifyOutput,
+)
+from wanger_rapnews.ai.service import AIService, CallMeta
 from wanger_rapnews.config.models import AIConfig
 from wanger_rapnews.enums import Mode, Verification
 from wanger_rapnews.processing.classify import Classification
@@ -30,6 +47,18 @@ class Transformed:
     review_reasons: list[str] = field(default_factory=list)
     ai_output: dict[str, Any] | None = None
     scores: dict[str, int] | None = None
+    #: Phase 2: every successful AI call (operation, answer) — for translations / summaries
+    calls: list[CallMeta] = field(default_factory=list)
+    #: Phase 2: the deterministic post-check's findings (empty = nothing found)
+    postcheck: list[str] = field(default_factory=list)
+
+
+#: why no AI text came back (``review_reasons``): the article pipeline waits or retries on the
+#: first two instead of asking a human
+AI_BUDGET = "ai_budget"
+AI_FAILED = "ai_failed"
+AI_UNAVAILABLE = "ai_unavailable"
+AI_BLOCKED = "ai_blocked"
 
 
 class Transformer:
@@ -38,43 +67,65 @@ class Transformer:
         self._cfg = cfg
 
     async def run(
-        self, *, post_id: uuid.UUID | None, mode: Mode, text: str, classification: Classification
+        self,
+        *,
+        post_id: uuid.UUID | None,
+        mode: Mode,
+        text: str,
+        classification: Classification,
+        article_id: uuid.UUID | None = None,
+        glossary: str = "",
+        source: str = "",
+        cap: Verification = Verification.REPORTED,
+        precomputed: ClassifyOutput | None = None,
+        summary_only: int | None = None,
     ) -> Transformed:
         if mode is Mode.COPY or not text.strip():
             return Transformed(mode_used=Mode.COPY)
         if not self._ai.available:
-            return Transformed(mode_used=mode, review_reasons=["ai_unavailable"])
-        source = text[: self._cfg.max_input_chars]
+            return Transformed(mode_used=mode, review_reasons=[AI_UNAVAILABLE])
+        source_text = text[: self._cfg.max_input_chars]
         provider = self._ai.provider
         steps: list[str] = []
+        calls: list[CallMeta] = []
+
+        async def ask[M: BaseModel](operation: str, call: Callable[[], Awaitable[AICall[M]]]) -> M:
+            return await self._ai.run(operation, post_id, call, article_id=article_id, meta=calls)
+
         try:
             chosen = mode
-            if mode is Mode.SMART:
+            if summary_only is not None:
+                chosen, source_for_ai = Mode.SUMMARIZE, source_text
+            elif mode is Mode.SMART:
                 if classification.language not in (None, "fa"):
-                    translated = await self._ai.run(
-                        "translate", post_id, lambda: provider.translate(source, "fa")
+                    translated = await ask(
+                        "translate",
+                        lambda: provider.translate(source_text, "fa", glossary=glossary),
                     )
                     steps.append("translate")
                     source_for_ai = translated.text
                 else:
-                    source_for_ai = source
+                    source_for_ai = source_text
                 chosen = (
                     Mode.SUMMARIZE
                     if len(source_for_ai) > self._cfg.smart_summary_chars
                     else Mode.REWRITE
                 )
             else:
-                source_for_ai = source
+                source_for_ai = source_text
             if chosen is Mode.SUMMARIZE:
                 limit = max(80, int(len(source_for_ai) * self._cfg.max_summary_ratio))
-                summary = await self._ai.run(
-                    "summarize", post_id, lambda: provider.summarize(source_for_ai, max_chars=limit)
+                if summary_only is not None:
+                    limit = min(limit, summary_only)
+                summary = await ask(
+                    "summarize",
+                    lambda: provider.summarize(source_for_ai, max_chars=limit, glossary=glossary),
                 )
                 headline, body = summary.headline, summary.summary
                 too_long = len(body) > limit
             else:
-                rewrite = await self._ai.run(
-                    "rewrite", post_id, lambda: provider.rewrite(source_for_ai)
+                rewrite = await ask(
+                    "rewrite", lambda: provider.rewrite(source_for_ai, glossary=glossary)
                 )
                 headline, body = rewrite.headline, rewrite.text
                 too_long = False
@@ -83,25 +134,33 @@ class Transformer:
             scores: dict[str, int] | None = None
             try:
                 verdict = (
-                    await self._ai.run("verify", post_id, lambda: provider.verify(source))
+                    await ask("verify", lambda: provider.verify(source_text, source=source))
                 ).verification
-                scored = await self._ai.run("classify", post_id, lambda: provider.classify(source))
+                scored = precomputed or await ask(
+                    "classify", lambda: provider.classify(source_text)
+                )
                 scores = {"importance": scored.importance, "confidence": scored.confidence}
+            except AIBudgetExhausted:
+                raise
             except AIFailed:
                 verdict, scores = None, None  # no verdict → «تأییدنشده», no score gate
+        except AIBudgetExhausted:
+            return Transformed(mode_used=mode, review_reasons=[AI_BUDGET], calls=calls)
         except AIUnavailable:
-            return Transformed(mode_used=mode, review_reasons=["ai_unavailable"])
+            return Transformed(mode_used=mode, review_reasons=[AI_UNAVAILABLE], calls=calls)
+        except AIBlocked:
+            return Transformed(mode_used=mode, review_reasons=[AI_BLOCKED], calls=calls)
         except AIFailed:
-            return Transformed(mode_used=mode, review_reasons=["ai_failed"])
-        check = postcheck(source, f"{headline}\n{body}")
+            return Transformed(mode_used=mode, review_reasons=[AI_FAILED], calls=calls)
+        check = postcheck(source_text, f"{headline}\n{body}")
         reasons = [f"postcheck:{p}" for p in check.problems]
         if too_long:
             reasons.append("summary_too_long")
         return Transformed(
-            mode_used=mode,
+            mode_used=Mode.SUMMARIZE if summary_only is not None else mode,
             headline=headline.strip(),
             text=body.strip(),
-            verification=decide(classification, verdict),
+            verification=decide(classification, verdict, cap=cap),
             review_reasons=reasons,
             ai_output={
                 "steps": steps,
@@ -110,4 +169,6 @@ class Transformer:
                 "translated_quotes": check.translated_quotes,
             },
             scores=scores,
+            calls=calls,
+            postcheck=list(check.problems),
         )
