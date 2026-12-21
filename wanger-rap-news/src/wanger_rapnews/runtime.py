@@ -1,0 +1,252 @@
+"""The only composition root: settings + config → every service, wired to its ports. Tests call
+``build`` with fakes (``api=FakeTelegram``, an in-memory database, ``FakeAIProvider``)."""
+
+from __future__ import annotations
+
+import contextlib
+import os
+import secrets
+import socket
+import uuid
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass, field
+from typing import Any
+
+import httpx
+
+from wanger_rapnews.adapters import redis as redis_adapter
+from wanger_rapnews.ai.provider import AIProvider, NoAIProvider
+from wanger_rapnews.ai.service import AIService
+from wanger_rapnews.bot.channels import ChannelService
+from wanger_rapnews.bot.notify import Notifier
+from wanger_rapnews.bot.router import BotRouter
+from wanger_rapnews.config.models import AppConfig
+from wanger_rapnews.core.telegram_client import TelegramClient
+from wanger_rapnews.enums import JobKind
+from wanger_rapnews.ingestion.adapter import BotApiWebhook
+from wanger_rapnews.ingestion.inbox import Poller
+from wanger_rapnews.ingestion.ingest import IngestService
+from wanger_rapnews.ingestion.processor import UpdateProcessor
+from wanger_rapnews.observability.metrics import StatsService
+from wanger_rapnews.ports import (
+    BotApi,
+    Clock,
+    LocalThrottle,
+    LocalWakeBus,
+    SendThrottle,
+    SystemClock,
+    WakeBus,
+)
+from wanger_rapnews.processing.classify import Classifier
+from wanger_rapnews.processing.deletions import DeletionService
+from wanger_rapnews.processing.pipeline import Pipeline
+from wanger_rapnews.processing.review import ReviewService
+from wanger_rapnews.processing.transform import Transformer
+from wanger_rapnews.publishing.edits import EditService
+from wanger_rapnews.publishing.publisher import PublishService
+from wanger_rapnews.publishing.render import Renderer
+from wanger_rapnews.scheduler.scheduler import Scheduler
+from wanger_rapnews.settings import Settings
+from wanger_rapnews.storage.db import Database
+from wanger_rapnews.workers.jobs import JobHandler, JobRunner
+from wanger_rapnews.workers.worker import Worker
+
+
+class SetupError(Exception):
+    """A deployment problem, explained in one line (no secret in it)."""
+
+
+def new_worker_id() -> str:
+    return f"{socket.gethostname()}:{os.getpid()}:{secrets.token_hex(3)}"
+
+
+@dataclass
+class Runtime:
+    settings: Settings
+    cfg: AppConfig
+    db: Database
+    clock: Clock
+    api: BotApi | None
+    wake: WakeBus
+    throttle: SendThrottle
+    notifier: Notifier
+    classifier: Classifier
+    ai_provider: AIProvider
+    ingest: IngestService
+    pipeline: Pipeline
+    publisher: PublishService
+    edits: EditService
+    review: ReviewService
+    channels: ChannelService
+    deletions: DeletionService
+    stats: StatsService
+    router: BotRouter
+    processor: UpdateProcessor
+    runner: JobRunner
+    worker: Worker
+    scheduler: Scheduler
+    webhook: BotApiWebhook
+    poller: Poller | None
+    worker_id: str
+    redis: Any = None
+    _closers: list[Callable[[], Awaitable[Any]]] = field(default_factory=list)
+
+    async def start(self) -> None:
+        """Before the first cycle: the ``admins`` table follows WANGER_RAPNEWS_ADMIN_IDS."""
+        async with self.db.tx() as repos:
+            await repos.admins.sync(self.settings.admin_list, self.clock.now())
+        start = getattr(self.wake, "start", None)
+        if start is not None:
+            await start()
+
+    async def close(self) -> None:
+        stop = getattr(self.wake, "stop", None)
+        if stop is not None:
+            await stop()
+        for closer in reversed(self._closers):
+            with contextlib.suppress(Exception):  # closing is best effort
+                await closer()
+
+
+def build(
+    settings: Settings,
+    cfg: AppConfig,
+    *,
+    db: Database | None = None,
+    api: BotApi | None = None,
+    use_telegram: bool = True,
+    clock: Clock | None = None,
+    ai_provider: AIProvider | None = None,
+    redis_client: Any = None,
+    worker_id: str | None = None,
+    separate_processes: bool = False,
+) -> Runtime:
+    """``api``: an injected Bot API (tests); otherwise one is made from the token, if any.
+    ``separate_processes``: roles run in different processes (docker compose app/worker/
+    scheduler) — without Redis the worker then polls for new updates every few seconds."""
+    clock = clock or SystemClock()
+    worker_id = worker_id or new_worker_id()
+    closers: list[Callable[[], Awaitable[Any]]] = []
+    tg = cfg.pipeline.telegram
+
+    if db is None:
+        if settings.database_url is None:
+            raise SetupError("WANGER_RAPNEWS_DATABASE_URL is not set")
+        db = Database.from_url(settings.database_url.get_secret_value())
+        closers.append(db.dispose)
+
+    if api is None and use_telegram and settings.bot_token is not None:
+        http = httpx.AsyncClient(timeout=tg.request_timeout_seconds)
+        closers.append(http.aclose)
+        api = TelegramClient(
+            settings.bot_token,
+            http,
+            base_url=settings.telegram_api_base,
+            rate_limit_max_wait=tg.rate_limit_max_wait_seconds,
+        )
+
+    wake: WakeBus
+    throttle: SendThrottle
+    if redis_client is None and settings.redis_url is not None:
+        redis_client = redis_adapter.connect(settings.redis_url.get_secret_value())
+        closers.append(redis_client.aclose)
+    if redis_client is not None:
+        wake = redis_adapter.RedisWakeBus(redis_client)
+        throttle = redis_adapter.RedisThrottle(redis_client)
+
+        async def redis_check() -> str:
+            return "ok" if await redis_adapter.ping(redis_client) else "error"
+
+        check: Callable[[], Awaitable[str]] | None = redis_check
+    else:
+        wake, throttle, check = LocalWakeBus(), LocalThrottle(), None
+
+    admins = settings.admin_list
+    notifier = Notifier(api, admins, cfg.pipeline.notices.notify)
+    classifier = Classifier(cfg.classification)
+    provider: AIProvider = ai_provider or NoAIProvider()
+    transformer = Transformer(AIService(provider, cfg.pipeline.ai, db, clock), cfg.pipeline.ai)
+    renderer = Renderer(settings.templates_dir, cfg.pipeline.templates)
+
+    ingest = IngestService(cfg, clock)
+    pipeline = Pipeline(db, cfg, clock, classifier, transformer)
+    publisher = PublishService(db, api, cfg, renderer, throttle, notifier, clock)
+    edits = EditService(db, cfg, renderer, publisher, classifier, transformer, notifier, clock)
+    review = ReviewService(db, cfg, notifier, clock, wake, classifier.labels)
+    channels = ChannelService(db, api, cfg, clock, wake)
+    deletions = DeletionService(db, api, cfg, clock)
+    stats = StatsService(
+        db, cfg, clock, telegram_mode=settings.telegram_mode, ai_provider=provider.name,
+        redis_check=check, review=review,
+    )  # fmt: skip
+    router = BotRouter(
+        db=db,
+        api=api,
+        admins=admins,
+        access_denied_cooldown_seconds=cfg.pipeline.notices.access_denied_cooldown_minutes * 60,
+        notifier=notifier,
+        channels=channels,
+        review=review,
+        publisher=publisher,
+        deletions=deletions,
+        stats=stats,
+        clock=clock,
+        wake=wake,
+    )
+    processor = UpdateProcessor(db, ingest, router, notifier, clock, wake)
+
+    async def process(post_id: uuid.UUID, details: dict[str, Any]) -> str:
+        return await pipeline.process(post_id)
+
+    async def publish(post_id: uuid.UUID, details: dict[str, Any]) -> str:
+        version = details.get("version")
+        return await publisher.publish(post_id, int(version) if version is not None else None)
+
+    async def edit(post_id: uuid.UUID, details: dict[str, Any]) -> str:
+        return await edits.apply(
+            post_id, int(details.get("version") or 0), approved=bool(details.get("approved"))
+        )
+
+    handlers: dict[str, JobHandler] = {
+        JobKind.PROCESS.value: process,
+        JobKind.PUBLISH.value: publish,
+        JobKind.EDIT.value: edit,
+    }
+    runner = JobRunner(db, handlers, cfg.pipeline.publish, notifier, clock, worker_id)
+    worker = Worker(
+        db, processor, runner, review, cfg, clock, wake, worker_id,
+        shared_wakeups=not separate_processes or redis_client is not None,
+    )  # fmt: skip
+    scheduler = Scheduler(db, api, settings, cfg, notifier, clock, worker_id)
+    webhook = BotApiWebhook(db, clock, wake)
+    poller = Poller(db, api, tg, clock, wake) if api is not None else None
+    return Runtime(
+        settings=settings,
+        cfg=cfg,
+        db=db,
+        clock=clock,
+        api=api,
+        wake=wake,
+        throttle=throttle,
+        notifier=notifier,
+        classifier=classifier,
+        ai_provider=provider,
+        ingest=ingest,
+        pipeline=pipeline,
+        publisher=publisher,
+        edits=edits,
+        review=review,
+        channels=channels,
+        deletions=deletions,
+        stats=stats,
+        router=router,
+        processor=processor,
+        runner=runner,
+        worker=worker,
+        scheduler=scheduler,
+        webhook=webhook,
+        poller=poller,
+        worker_id=worker_id,
+        redis=redis_client,
+        _closers=closers,
+    )
