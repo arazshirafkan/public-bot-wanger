@@ -1,0 +1,14 @@
+{#- The news part of a destination post (spec §5). Autoescaped: every value is escaped unless
+    the code marked it safe (``body`` is HTML built from the source's entities, already escaped).
+    Variables: correction (bool), headline, body, status_label (AI modes only). -#}
+{%- if correction %}⚠️ <b>اصلاح خبر</b>
+
+{% endif -%}
+{%- if headline %}🎤 <b>{{ headline }}</b>
+
+{% endif -%}
+{{ body }}
+{%- if status_label %}
+
+📌 وضعیت: {{ status_label }}
+{%- endif %}

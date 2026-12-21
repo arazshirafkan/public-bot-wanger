@@ -1,0 +1,11 @@
+{#- Attribution + CTA (spec §5) — never cut, never removed (golden rule). Autoescaped.
+    Variables: source_username, source_title, source_url (None when it cannot be built or the
+    source turned links off), cta_text, destination_username (None: no @destination line). -#}
+📰 منبع: {% if source_username %}@{{ source_username }}{% else %}{{ source_title }}{% endif %}
+{%- if source_url %}
+🔗 پست اصلی: {{ source_url }}
+{%- endif %}
+{{ cta_text }}
+{%- if destination_username %}
+@{{ destination_username }}
+{%- endif %}

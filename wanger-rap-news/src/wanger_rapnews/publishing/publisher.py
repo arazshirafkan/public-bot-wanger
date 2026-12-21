@@ -1,0 +1,451 @@
+"""Publishing (core rule "never post twice"): every message is claim (unique idempotency key,
+committed) → send → record. An unknown outcome (timeout, 5xx) is ``uncertain`` and never sent
+again automatically; the admins are told. Rate limits are respected (pacing per chat, 429 →
+the job waits ``retry_after``). If the media cannot be sent, the text still goes out alone.
+"""
+
+from __future__ import annotations
+
+import logging
+import uuid
+from dataclasses import dataclass, field
+from typing import Any
+
+from wanger_rapnews.bot.notify import Notifier
+from wanger_rapnews.config.models import AppConfig
+from wanger_rapnews.core.telegram_client import (
+    TelegramNotSent,
+    TelegramRateLimited,
+    TelegramUncertain,
+)
+from wanger_rapnews.core.telegram_html import esc
+from wanger_rapnews.enums import PostStatus, SendKind, SendStatus
+from wanger_rapnews.ports import BotApi, Clock, SendThrottle
+from wanger_rapnews.publishing.compose import load_context, plan_input
+from wanger_rapnews.publishing.fit import visible_text
+from wanger_rapnews.publishing.planner import Plan, SendOp, build_plan
+from wanger_rapnews.publishing.render import Attribution, Renderer
+from wanger_rapnews.storage.db import Database
+from wanger_rapnews.storage.repositories import short_id
+from wanger_rapnews.workers.errors import Deferred, RetryLater
+
+log = logging.getLogger("wanger_rapnews.publish")
+
+PAUSED_KEY = "publish.paused"
+
+
+@dataclass(frozen=True, slots=True)
+class SendResult:
+    status: str  # sent | failed | uncertain
+    message_ids: list[int] = field(default_factory=list)
+    error: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class Executed:
+    status: str  # sent | failed | uncertain
+    message_ids: list[int]
+    media_failed: bool = False
+    error: str | None = None
+
+    @classmethod
+    def of(
+        cls, results: list[SendResult], *, media_failed: bool = False, error: str | None = None
+    ) -> Executed:
+        ids = [i for r in results for i in r.message_ids]
+        if any(r.status == "uncertain" for r in results):
+            status = "uncertain"
+        elif results and all(r.status == "sent" for r in results):
+            status = "sent"
+        else:
+            status = "failed"
+        first_error = error or next((r.error for r in results if r.error), None)
+        return cls(status, ids, media_failed, first_error)
+
+
+def message_ids_of(result: Any) -> list[int]:
+    if isinstance(result, dict) and "message_id" in result:
+        return [int(result["message_id"])]
+    if isinstance(result, list):
+        return [int(r["message_id"]) for r in result if isinstance(r, dict) and "message_id" in r]
+    return []
+
+
+def _plain(method: str, payload: dict[str, Any]) -> dict[str, Any]:
+    """The same message without HTML (when Telegram rejects our markup — never lose the text)."""
+    out = dict(payload)
+    out.pop("parse_mode", None)
+    for key in ("text", "caption"):
+        if isinstance(out.get(key), str):
+            out[key] = visible_text(out[key])
+    if method == "sendMediaGroup":
+        items = []
+        for item in out.get("media", []):
+            item = dict(item)
+            item.pop("parse_mode", None)
+            if isinstance(item.get("caption"), str):
+                item["caption"] = visible_text(item["caption"])
+            items.append(item)
+        out["media"] = items
+    return out
+
+
+class PublishService:
+    def __init__(
+        self,
+        db: Database,
+        api: BotApi | None,
+        cfg: AppConfig,
+        renderer: Renderer,
+        throttle: SendThrottle,
+        notifier: Notifier,
+        clock: Clock,
+    ) -> None:
+        self._db = db
+        self._api = api
+        self._cfg = cfg
+        self._renderer = renderer
+        self._throttle = throttle
+        self._notifier = notifier
+        self._clock = clock
+
+    # ---------------------------------------------------------------- posts
+    async def publish(self, post_id: uuid.UUID, version: int | None) -> str:
+        async with self._db.tx() as repos:
+            post = await repos.posts.get(post_id)
+            if post is None:
+                return "missing"
+            # no version check: an edit before publishing sends the post back to "received"
+            # (so an older job skips it); an edit during publishing is applied afterwards
+            if post.processing_status != PostStatus.APPROVED.value:
+                return f"skip:{post.processing_status}"
+            if await repos.settings.get(PAUSED_KEY, False):
+                raise Deferred(self._cfg.pipeline.worker.idle_seconds, "paused")
+            if self._api is None:
+                raise Deferred(60, "no_bot_token")
+            ctx = await load_context(repos, post, self._cfg)
+            if ctx is None:
+                raise Deferred(60, "no_destination")
+            plan = build_plan(
+                plan_input(post, ctx, self._renderer, self._cfg), self._cfg.pipeline.publish
+            )
+            if not plan.ops:
+                post.processing_status = PostStatus.IGNORED_UNSUPPORTED.value
+                post.status_reason = "nothing to publish (no text, media turned off)"
+                post.updated_at = self._clock.now()
+                await repos.logs.add("nothing_to_publish", self._clock.now(), post_id=post.id)
+                return "nothing"
+            chat_id = ctx.destination.chat_id
+            mode_used = post.mode_used
+            version = post.content_version
+            await repos.logs.add(
+                "publish_started",
+                self._clock.now(),
+                post_id=post.id,
+                layout=plan.layout,
+                caption_layout=plan.caption_layout,
+                messages=len(plan.ops),
+                destination=chat_id,
+            )
+        done = await self._execute(
+            plan,
+            key=f"post:{post_id}",
+            kind=SendKind.POST,
+            chat_id=chat_id,
+            post_id=post_id,
+            mode_used=mode_used,
+            version=version,
+        )
+        return await self._finish(post_id, done)
+
+    async def _finish(self, post_id: uuid.UUID, done: Executed) -> str:
+        now = self._clock.now()
+        if done.status == "failed":
+            async with self._db.tx() as repos:  # logged in its own transaction, then retried
+                await repos.logs.add(
+                    "publish_failed", now, level="warning", post_id=post_id, error=done.error
+                )
+            raise RetryLater(done.error or "send failed")
+        async with self._db.tx() as repos:
+            post = await repos.posts.get(post_id)
+            if post is None:
+                return "missing"
+            meta = dict(post.meta or {})
+            if done.media_failed:
+                meta["media_failed"] = done.error
+            meta["published_media"] = sorted(
+                str(m.get("file_unique_id")) for m in post.media or [] if m.get("file_unique_id")
+            )
+            post.meta = meta
+            post.updated_at = now
+            if done.status == "uncertain":
+                post.processing_status = PostStatus.UNCERTAIN.value
+                post.status_reason = "the send outcome is unknown: check the channel"
+                await repos.logs.add("publish_uncertain", now, level="error", post_id=post_id)
+            else:
+                post.processing_status = PostStatus.PUBLISHED.value
+                post.published_at = now
+                await repos.logs.add(
+                    "published",
+                    now,
+                    post_id=post_id,
+                    message_ids=done.message_ids,
+                    media_failed=done.media_failed or None,
+                )
+        if done.status == "uncertain":
+            await self._notifier.send(
+                f"⚠️ معلوم نیست پست <code>{short_id(post_id)}</code> منتشر شد یا نه "
+                "(پاسخ تلگرام نرسید). دوباره فرستاده نمی‌شود؛ لطفاً کانال مقصد را ببینید."
+            )
+            return "uncertain"
+        if done.media_failed:
+            await self._notifier.send(
+                f"⚠️ رسانهٔ پست <code>{short_id(post_id)}</code> فرستاده نشد و فقط متن منتشر "
+                f"شد. خطا: {esc(done.error or '-')}"
+            )
+        return "published"
+
+    # ---------------------------------------------------------------- tests, corrections
+    async def send_test(self, request_key: str) -> str:
+        async with self._db.tx() as repos:
+            if await repos.settings.get(PAUSED_KEY, False):
+                return "paused"
+            if self._api is None:
+                return "no_bot_token"
+            destination = await repos.channels.active_destination()
+            if destination is None:
+                return "no_destination"
+            row = await repos.channels.destination_settings(destination.id)
+            cta = row.cta_text if row else self._cfg.pipeline.defaults.destination.cta_text
+        body = self._renderer.body(
+            body_html=esc("🧪 پیام آزمایشی ربات اخبار رپ فارسی — این یک خبر واقعی نیست.")
+        )
+        footer = self._renderer.footer(
+            Attribution(
+                source_username=None,
+                source_title="کانال منبع (آزمایشی)",
+                source_url=None,
+                cta_text=cta,
+                destination_username=destination.username,
+            )
+        )
+        op = SendOp(
+            method="sendMessage",
+            payload={
+                "chat_id": destination.chat_id,
+                "text": f"{body}\n\n{footer}",
+                "parse_mode": "HTML",
+                "link_preview_options": {"is_disabled": True},
+            },
+            part="text",
+            text_kind="text",
+            shown=f"{body}\n\n{footer}",
+        )
+        done = await self._execute(
+            Plan("text", [op]),
+            key=f"test:{request_key}",
+            kind=SendKind.TEST,
+            chat_id=destination.chat_id,
+            post_id=None,
+            mode_used=None,
+            version=None,
+        )
+        return done.status
+
+    async def send_correction(self, post_id: uuid.UUID, version: int, reason: str) -> str:
+        """A «⚠️ اصلاح خبر» reply with the current text (spec §5, edits)."""
+        async with self._db.tx() as repos:
+            post = await repos.posts.get(post_id)
+            if post is None or self._api is None:
+                return "missing"
+            ctx = await load_context(repos, post, self._cfg)
+            if ctx is None:
+                return "no_destination"
+            sent = [
+                r
+                for r in await repos.published.for_post(post_id, SendKind.POST.value)
+                if r.status == SendStatus.SENT.value and r.destination_message_ids
+            ]
+            plan = build_plan(
+                plan_input(post, ctx, self._renderer, self._cfg, correction=True, text_only=True),
+                self._cfg.pipeline.publish,
+            )
+            reply_to = sent[0].destination_message_ids[0] if sent else None
+            chat_id = ctx.destination.chat_id
+            await repos.logs.add(
+                "correction_started", self._clock.now(), post_id=post_id, reason=reason
+            )
+        ops = list(plan.ops)
+        if ops and reply_to is not None:
+            first = ops[0]
+            payload = {
+                **first.payload,
+                "reply_parameters": {"message_id": reply_to, "allow_sending_without_reply": True},
+            }
+            ops[0] = SendOp(first.method, payload, first.part, first.text_kind, first.shown)
+        done = await self._execute(
+            Plan("text", ops),
+            key=f"correction:{post_id}:v{version}",
+            kind=SendKind.CORRECTION,
+            chat_id=chat_id,
+            post_id=post_id,
+            mode_used=None,
+            version=version,
+        )
+        async with self._db.tx() as repos:
+            await repos.logs.add(f"correction_{done.status}", self._clock.now(), post_id=post_id)
+        return done.status
+
+    # ---------------------------------------------------------------- execution
+    async def _execute(
+        self,
+        plan: Plan,
+        *,
+        key: str,
+        kind: SendKind,
+        chat_id: int,
+        post_id: uuid.UUID | None,
+        mode_used: str | None,
+        version: int | None,
+    ) -> Executed:
+        results: list[SendResult] = []
+        first_id: int | None = None
+        for index, op in enumerate(plan.ops):
+            details = {
+                "part": op.part,
+                "text_kind": op.text_kind,
+                "layout": plan.layout,
+                "index": index,
+                "caption_index": op.caption_index,
+                "version": version,
+            }
+            result = await self.send_op(
+                f"{key}:{index}", op, first_id, kind, chat_id, post_id, mode_used, details
+            )
+            if index == 0 and result.status == "failed" and plan.fallback:
+                # the media cannot be sent: publish the text alone (never lose the text)
+                fallback: list[SendResult] = []
+                for j, fop in enumerate(plan.fallback):
+                    fdetails = {
+                        **details,
+                        "part": "fallback",
+                        "index": j,
+                        "text_kind": "text",
+                        "layout": "text",
+                    }
+                    fallback.append(
+                        await self.send_op(
+                            f"{key}:f{j}", fop, None, kind, chat_id, post_id, mode_used, fdetails
+                        )
+                    )
+                    if fallback[-1].status == "failed":
+                        break
+                return Executed.of(fallback, media_failed=True, error=result.error)
+            results.append(result)
+            if index == 0 and result.message_ids:
+                first_id = result.message_ids[0]
+            if result.status == "failed":
+                break  # the rest is sent when the job is retried
+        return Executed.of(results)
+
+    async def send_op(
+        self,
+        key: str,
+        op: SendOp,
+        first_id: int | None,
+        kind: SendKind,
+        chat_id: int,
+        post_id: uuid.UUID | None,
+        mode_used: str | None,
+        details: dict[str, Any],
+        *,
+        ok_errors: tuple[str, ...] = (),
+    ) -> SendResult:
+        """Claim → send → record one message. ``ok_errors``: answers that mean "already
+        done" (an edit to the same text: "message is not modified")."""
+        payload = dict(op.payload)
+        if op.reply_to_first and first_id is not None:
+            payload["reply_parameters"] = {
+                "message_id": first_id,
+                "allow_sending_without_reply": True,
+            }
+        async with self._db.tx() as repos:
+            row = await repos.published.claim(
+                key=key,
+                post_id=post_id,
+                kind=kind.value,
+                chat_id=chat_id,
+                method=op.method,
+                now=self._clock.now(),
+                max_attempts=self._cfg.pipeline.publish.max_attempts,
+                mode_used=mode_used,
+                details=details,
+            )
+            if row is None:  # sent before, uncertain, held by another run, or out of attempts
+                existing = await repos.published.get(key)
+                if existing is None:
+                    return SendResult("failed", error="claim lost")
+                status = existing.status
+                return SendResult(
+                    "uncertain" if status == SendStatus.CLAIMED.value else status,
+                    list(existing.destination_message_ids or []),
+                    existing.error,
+                )
+        assert self._api is not None
+        await self._throttle.wait(chat_id, self._cfg.pipeline.publish.min_interval_seconds)
+        try:
+            result = await self._call(op.method, payload)
+        except TelegramRateLimited as exc:
+            await self._record(key, SendStatus.FAILED, error=str(exc), refund=True)
+            raise Deferred(exc.retry_after + 1, "rate_limited") from None
+        except TelegramNotSent as exc:
+            if any(marker in (exc.description or "").lower() for marker in ok_errors):
+                await self._record(key, SendStatus.SENT, message_ids=[], text=op.shown)
+                return SendResult("sent")
+            await self._record(key, SendStatus.FAILED, error=exc.description)
+            return SendResult("failed", error=exc.description)
+        except TelegramUncertain as exc:
+            await self._record(key, SendStatus.UNCERTAIN, error=exc.description)
+            return SendResult("uncertain", error=exc.description)
+        ids = message_ids_of(result)
+        await self._record(key, SendStatus.SENT, message_ids=ids, text=op.shown, chat_id=chat_id)
+        return SendResult("sent", ids)
+
+    async def _call(self, method: str, payload: dict[str, Any]) -> Any:
+        assert self._api is not None
+        try:
+            return await self._api.call(method, payload)
+        except TelegramNotSent as exc:
+            if "parse" in (exc.description or "").lower() and (
+                payload.get("parse_mode") or method == "sendMediaGroup"
+            ):
+                log.warning("html_rejected_sending_plain", extra={"method": method})
+                return await self._api.call(method, _plain(method, payload))
+            raise
+
+    async def _record(
+        self,
+        key: str,
+        status: SendStatus,
+        *,
+        message_ids: list[int] | None = None,
+        error: str | None = None,
+        text: str | None = None,
+        refund: bool = False,
+        chat_id: int | None = None,
+    ) -> None:
+        async with self._db.tx() as repos:
+            row = await repos.published.get(key)
+            if row is None:
+                return
+            await repos.published.finish(
+                row,
+                status,
+                self._clock.now(),
+                message_ids=message_ids,
+                error=error,
+                text=text,
+                refund_attempt=refund,
+            )
+            if status is SendStatus.SENT and chat_id is not None and message_ids:
+                await repos.bot_messages.add(chat_id, message_ids, row.id, self._clock.now())
