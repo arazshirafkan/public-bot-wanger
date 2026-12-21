@@ -325,6 +325,7 @@ class BotRouter:
             "no_destination": "هنوز کانال مقصدی تعیین نشده. /setdestination @channel",
             "no_bot_token": "توکن ربات تنظیم نشده است.",
             "uncertain": "⚠️ معلوم نیست پیام آزمایشی رسید یا نه (پاسخ تلگرام نرسید).",
+            "busy": "⏳ تلگرام فعلاً اجازهٔ ارسال نمی‌دهد (محدودیت سرعت). کمی بعد دوباره /test.",
         }
         return Reply(
             messages.get(

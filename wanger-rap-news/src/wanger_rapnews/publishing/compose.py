@@ -106,6 +106,10 @@ def news_html(post: TelegramPost, mode: Mode) -> tuple[str, str | None, str | No
     return entities_to_html(text, post.entities or []), None, None
 
 
+def is_protected(post: TelegramPost) -> bool:
+    return bool((post.meta or {}).get("protected_content"))
+
+
 def plan_input(
     post: TelegramPost,
     ctx: PostContext,
@@ -134,6 +138,9 @@ def plan_input(
             ),
         )
     )
+    # protected content (the source forbids forwarding and saving): its media is not re-sent —
+    # re-uploading by file_id would get around the source's own restriction (DECISIONS D-12)
+    text_only = text_only or is_protected(post)
     return PlanInput(
         chat_id=ctx.destination.chat_id,
         source_chat_id=post.chat_id,

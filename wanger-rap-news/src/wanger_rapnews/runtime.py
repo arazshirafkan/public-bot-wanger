@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import os
 import secrets
@@ -120,10 +121,13 @@ def build(
     redis_client: Any = None,
     worker_id: str | None = None,
     separate_processes: bool = False,
+    throttle: SendThrottle | None = None,
+    sleep: Callable[[float], Awaitable[None]] | None = None,
 ) -> Runtime:
     """``api``: an injected Bot API (tests); otherwise one is made from the token, if any.
     ``separate_processes``: roles run in different processes (docker compose app/worker/
-    scheduler) — without Redis the worker then polls for new updates every few seconds."""
+    scheduler) — without Redis the worker then polls for new updates every few seconds.
+    ``throttle`` / ``sleep``: injected by tests (no real waiting)."""
     clock = clock or SystemClock()
     worker_id = worker_id or new_worker_id()
     closers: list[Callable[[], Awaitable[Any]]] = []
@@ -146,31 +150,34 @@ def build(
         )
 
     wake: WakeBus
-    throttle: SendThrottle
+    pacing: SendThrottle
     if redis_client is None and settings.redis_url is not None:
         redis_client = redis_adapter.connect(settings.redis_url.get_secret_value())
         closers.append(redis_client.aclose)
     if redis_client is not None:
         wake = redis_adapter.RedisWakeBus(redis_client)
-        throttle = redis_adapter.RedisThrottle(redis_client)
+        pacing = redis_adapter.RedisThrottle(redis_client)
 
         async def redis_check() -> str:
             return "ok" if await redis_adapter.ping(redis_client) else "error"
 
         check: Callable[[], Awaitable[str]] | None = redis_check
     else:
-        wake, throttle, check = LocalWakeBus(), LocalThrottle(), None
+        wake, pacing, check = LocalWakeBus(), LocalThrottle(), None
+    if throttle is not None:
+        pacing = throttle
 
     admins = settings.admin_list
     notifier = Notifier(api, admins, cfg.pipeline.notices.notify)
     classifier = Classifier(cfg.classification)
     provider: AIProvider = ai_provider or NoAIProvider()
-    transformer = Transformer(AIService(provider, cfg.pipeline.ai, db, clock), cfg.pipeline.ai)
+    ai = AIService(provider, cfg.pipeline.ai, db, clock, sleep=sleep or asyncio.sleep)
+    transformer = Transformer(ai, cfg.pipeline.ai)
     renderer = Renderer(settings.templates_dir, cfg.pipeline.templates)
 
     ingest = IngestService(cfg, clock)
     pipeline = Pipeline(db, cfg, clock, classifier, transformer)
-    publisher = PublishService(db, api, cfg, renderer, throttle, notifier, clock)
+    publisher = PublishService(db, api, cfg, renderer, pacing, notifier, clock)
     edits = EditService(db, cfg, renderer, publisher, classifier, transformer, notifier, clock)
     review = ReviewService(db, cfg, notifier, clock, wake, classifier.labels)
     channels = ChannelService(db, api, cfg, clock, wake)
@@ -227,7 +234,7 @@ def build(
         clock=clock,
         api=api,
         wake=wake,
-        throttle=throttle,
+        throttle=pacing,
         notifier=notifier,
         classifier=classifier,
         ai_provider=provider,

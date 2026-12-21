@@ -502,6 +502,20 @@ class PublishedRepo:
             row.published_at = now
         await self.s.flush()
 
+    async def reset_failed(self, post_id: uuid.UUID, now: datetime) -> int:
+        """An admin's /retry: definite failures of this post get their attempts back (sent and
+        uncertain sends are never touched — they may be in the channel)."""
+        rows = await self.s.execute(
+            sa.update(PublishedPost)
+            .where(
+                PublishedPost.telegram_post_id == post_id,
+                PublishedPost.status == SendStatus.FAILED.value,
+            )
+            .values(attempts=0, updated_at=now)
+            .returning(PublishedPost.id)
+        )
+        return len(rows.all())
+
     async def set_text(self, row_id: int, text: str | None, now: datetime) -> None:
         await self.s.execute(
             sa.update(PublishedPost)

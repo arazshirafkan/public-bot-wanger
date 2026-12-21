@@ -21,7 +21,7 @@ from wanger_rapnews.core.telegram_client import (
 from wanger_rapnews.core.telegram_html import esc
 from wanger_rapnews.enums import PostStatus, SendKind, SendStatus
 from wanger_rapnews.ports import BotApi, Clock, SendThrottle
-from wanger_rapnews.publishing.compose import load_context, plan_input
+from wanger_rapnews.publishing.compose import is_protected, load_context, plan_input
 from wanger_rapnews.publishing.fit import visible_text
 from wanger_rapnews.publishing.planner import Plan, SendOp, build_plan
 from wanger_rapnews.publishing.render import Attribution, Renderer
@@ -32,6 +32,8 @@ from wanger_rapnews.workers.errors import Deferred, RetryLater
 log = logging.getLogger("wanger_rapnews.publish")
 
 PAUSED_KEY = "publish.paused"
+#: a send another process has claimed and not recorded yet is looked at again after this long
+CLAIM_HELD_RETRY_SECONDS = 30.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -146,6 +148,7 @@ class PublishService:
                 caption_layout=plan.caption_layout,
                 messages=len(plan.ops),
                 destination=chat_id,
+                media_withheld="protected_content" if is_protected(post) else None,
             )
         done = await self._execute(
             plan,
@@ -241,15 +244,18 @@ class PublishService:
             text_kind="text",
             shown=f"{body}\n\n{footer}",
         )
-        done = await self._execute(
-            Plan("text", [op]),
-            key=f"test:{request_key}",
-            kind=SendKind.TEST,
-            chat_id=destination.chat_id,
-            post_id=None,
-            mode_used=None,
-            version=None,
-        )
+        try:
+            done = await self._execute(
+                Plan("text", [op]),
+                key=f"test:{request_key}",
+                kind=SendKind.TEST,
+                chat_id=destination.chat_id,
+                post_id=None,
+                mode_used=None,
+                version=None,
+            )
+        except Deferred:  # a 429 or a claim held elsewhere: the admin simply tries again
+            return "busy"
         return done.status
 
     async def send_correction(self, post_id: uuid.UUID, version: int, reason: str) -> str:
@@ -385,9 +391,12 @@ class PublishService:
                 existing = await repos.published.get(key)
                 if existing is None:
                     return SendResult("failed", error="claim lost")
-                status = existing.status
+                if existing.status == SendStatus.CLAIMED.value:
+                    # another process is sending it right now: look again later (a claim that
+                    # never finishes becomes "uncertain" through the scheduler, never re-sent)
+                    raise Deferred(CLAIM_HELD_RETRY_SECONDS, "claim_held")
                 return SendResult(
-                    "uncertain" if status == SendStatus.CLAIMED.value else status,
+                    existing.status,
                     list(existing.destination_message_ids or []),
                     existing.error,
                 )

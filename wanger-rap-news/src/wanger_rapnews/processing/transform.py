@@ -38,7 +38,7 @@ class Transformer:
         self._cfg = cfg
 
     async def run(
-        self, *, post_id: uuid.UUID, mode: Mode, text: str, classification: Classification
+        self, *, post_id: uuid.UUID | None, mode: Mode, text: str, classification: Classification
     ) -> Transformed:
         if mode is Mode.COPY or not text.strip():
             return Transformed(mode_used=Mode.COPY)

@@ -162,10 +162,11 @@ class ReviewService:
                 return f"فقط پست ناموفق دوباره فرستاده می‌شود (وضعیت <code>{sid}</code>: {status})."
             post.processing_status = PostStatus.APPROVED.value
             post.updated_at = now
+            reset = await repos.published.reset_failed(post.id, now)
             await enqueue_publish(
                 repos, post.id, post.content_version, now, self._cfg.pipeline.publish.max_attempts
             )
-            await repos.logs.add("retry_by_admin", now, post_id=post.id, by=admin_id)
+            await repos.logs.add("retry_by_admin", now, post_id=post.id, by=admin_id, sends=reset)
         await self._wake.notify(WORK_TOPIC)
         return f"🔁 پست <code>{sid}</code> دوباره در صف انتشار است."
 
