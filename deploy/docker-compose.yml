@@ -68,3 +68,38 @@ services:
       timeout: 30s
       start_period: 3m
       retries: 3
+
+  # ------------------------------------------------------------------ Wanger Rap News
+  # Off until the owner opts in, like Wanger Sports: fill /opt/wanger/env/wanger-rap-news.env,
+  # then add wanger-rap-news to COMPOSE_PROFILES in deploy/.env (deploy/README.md).
+  # One process runs every role (app: Telegram reader + /health, worker, scheduler).
+  wanger-rap-news-migrate:
+    profiles: ["wanger-rap-news"]
+    image: wanger-rap-news:local
+    build: ../wanger-rap-news
+    command: ["migrate"]
+    env_file:
+      - path: "${WANGER_ENV_DIR:-/opt/wanger/env}/wanger-rap-news.env"
+        required: false
+    restart: "no"
+
+  wanger-rap-news:
+    <<: *bot
+    profiles: ["wanger-rap-news"]
+    image: wanger-rap-news:local
+    build: ../wanger-rap-news
+    command: ["serve"]
+    env_file:
+      - path: "${WANGER_ENV_DIR:-/opt/wanger/env}/wanger-rap-news.env"
+        required: false
+    ports:
+      - "127.0.0.1:8082:8080"   # /health (and the webhook, behind a TLS proxy, if ever used)
+    depends_on:
+      wanger-rap-news-migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "python", "-m", "wanger_rapnews", "health"]
+      interval: 2m
+      timeout: 30s
+      start_period: 3m
+      retries: 3

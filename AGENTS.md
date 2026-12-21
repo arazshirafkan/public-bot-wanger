@@ -9,6 +9,7 @@ the separate `Wanger-bot` repository.)
 |---|---|---|---|
 | `wanger-news/` | Wanger News | `.github/workflows/wanger-news.yml` | `WANGER_NEWS_` |
 | `wanger-sports/` | Wanger Sports | `.github/workflows/wanger-sports.yml` | `WANGER_SPORTS_` |
+| `wanger-rap-news/` | Wanger Rap News | `.github/workflows/wanger-rap-news.yml` | `WANGER_RAPNEWS_` |
 
 ## Rules for every bot
 

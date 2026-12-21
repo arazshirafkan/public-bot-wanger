@@ -121,3 +121,21 @@ ssh -i مسیر-کلید.key -L 8081:127.0.0.1:8081 ubuntu@PUBLIC_IP
 ```
 
 و در مرورگر `http://localhost:8081` را باز کنید و توکن را وارد کنید.
+
+## Wanger Rap News روی همین سرور (خاموش تا وقتی خودتان روشنش کنید)
+
+مثل Sports پشت **profile** است. یک سرویس `wanger-rap-news` همهٔ نقش‌ها را اجرا می‌کند (خواندن تلگرام، پردازش،
+انتشار، کارهای دوره‌ای) و Redis لازم ندارد. پیشوند متغیرهایش `WANGER_RAPNEWS_` است (بدون `_` بین RAP و NEWS).
+روشن کردن (بعد از merge):
+
+```bash
+sudo bash /opt/wanger/public-bot-wanger/deploy/bootstrap.sh      # فایل رمز تازه را می‌سازد
+sudo nano /opt/wanger/env/wanger-rap-news.env                    # توکن، دیتابیس، شناسهٔ ادمین‌ها
+echo 'COMPOSE_PROFILES=wanger-rap-news' | sudo tee /opt/wanger/public-bot-wanger/deploy/.env
+sudo systemctl restart wanger-bots
+```
+
+اگر Sports هم روشن است، هر دو را با کاما بنویسید: `COMPOSE_PROFILES=wanger-sports,wanger-rap-news`.
+بررسی: `curl http://127.0.0.1:8082/health` روی سرور، یا `/status` در خود ربات. دیتابیس: `wanger-rap-news/PLAN.md`
+(«گزینه‌های Deploy رایگان»): این ربات دیتابیس را هیچ‌وقت بیکار نمی‌گذارد، پس سهمیهٔ ساعتی Neon Free را زود تمام
+می‌کند؛ Supabase Free یا PostgreSQL روی همین سرور مناسب‌تر است.

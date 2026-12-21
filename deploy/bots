@@ -2,3 +2,4 @@
 # and two services in docker-compose.yml: <folder>-migrate and <folder>).
 wanger-news
 wanger-sports
+wanger-rap-news
