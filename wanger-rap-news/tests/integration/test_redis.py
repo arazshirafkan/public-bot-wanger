@@ -43,6 +43,25 @@ async def test_a_wake_up_reaches_another_process(redis_client: Any) -> None:
         await listener.stop()
 
 
+async def test_a_quiet_listener_keeps_listening(
+    redis_client: Any, caplog: pytest.LogCaptureFixture
+) -> None:
+    # regression: the subscriber read with the client's socket timeout, so every quiet period
+    # longer than it raised TimeoutError, the listener paused 5 s and missed wake-ups meanwhile
+    sender = RedisWakeBus(redis_client, prefix=f"t{time.time_ns()}")
+    quiet = connect(REDIS_URL or "", socket_timeout=0.5)
+    listener = RedisWakeBus(quiet, prefix=sender._prefix)
+    await listener.start()
+    try:
+        await asyncio.sleep(1.5)  # quiet for three socket timeouts
+        await sender.notify(WORK_TOPIC)
+        assert await listener.wait(WORK_TOPIC, 2.0)
+    finally:
+        await listener.stop()
+        await quiet.aclose()
+    assert not [r for r in caplog.records if r.getMessage() == "redis_listen_failed"]
+
+
 async def test_send_pacing_is_shared(redis_client: Any) -> None:
     prefix = f"t{time.time_ns()}"
     a, b = RedisThrottle(redis_client, prefix), RedisThrottle(connect(REDIS_URL or ""), prefix)

@@ -14,13 +14,20 @@ from wanger_rapnews.ports import LocalThrottle, LocalWakeBus
 log = logging.getLogger("wanger_rapnews.redis")
 
 PREFIX = "wanger-rapnews"
+#: how long one subscriber read waits; below any socket timeout given to connect()
+LISTEN_READ_SECONDS = 0.25
+#: pause before subscribing again after a Redis error
+LISTEN_RETRY_SECONDS = 5.0
 
 
-def connect(url: str) -> Any:
+def connect(url: str, *, socket_timeout: float = 5.0) -> Any:
     import redis.asyncio as aioredis  # imported here: Redis is optional
 
     return aioredis.from_url(
-        url, socket_timeout=5, socket_connect_timeout=5, health_check_interval=30
+        url,
+        socket_timeout=socket_timeout,
+        socket_connect_timeout=socket_timeout,
+        health_check_interval=30,
     )
 
 
@@ -66,11 +73,17 @@ class RedisWakeBus:
 
     async def _listen(self) -> None:
         while True:
+            pubsub = self._client.pubsub()
             try:
-                pubsub = self._client.pubsub()
                 await pubsub.psubscribe(f"{self._prefix}:wake:*")
-                async for message in pubsub.listen():
-                    if message.get("type") != "pmessage":
+                while True:
+                    # a read with its own short timeout: a quiet channel returns None. (listen()
+                    # read with the client's socket timeout, so every quiet spell longer than it
+                    # raised TimeoutError and the wake-ups of the pause that followed were lost)
+                    message = await pubsub.get_message(
+                        ignore_subscribe_messages=True, timeout=LISTEN_READ_SECONDS
+                    )
+                    if message is None or message.get("type") != "pmessage":
                         continue
                     channel = message.get("channel")
                     if isinstance(channel, bytes):
@@ -80,7 +93,10 @@ class RedisWakeBus:
                 raise
             except Exception as exc:  # Redis down: local timers keep everything running
                 log.warning("redis_listen_failed", extra={"error": type(exc).__name__})
-                await asyncio.sleep(5)
+                await asyncio.sleep(LISTEN_RETRY_SECONDS)
+            finally:
+                with contextlib.suppress(Exception):
+                    await pubsub.aclose()
 
 
 class RedisThrottle:
