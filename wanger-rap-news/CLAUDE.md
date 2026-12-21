@@ -1,0 +1,69 @@
+# Wanger Rap News — working notes for Claude (read before every session)
+
+> **This folder is one bot in `public-bot-wanger`, the repository of Wanger's news-style Python
+> bots.** Read the repository root's `AGENTS.md` for the rules shared by all bots here. The other
+> folders are OTHER bots, each with its own workflow, secrets, database and channels: never touch
+> them. (The Telegram Serverless bots live in the separate `Wanger-bot` repository.)
+
+Read `PLAN.md` (phases, status, TODOs), `ARCHITECTURE.md` (design, Telegram limits, deployment)
+and `docs/DECISIONS.md` (every decision, including where this bot differs from the spec) first.
+
+## How to work (owner's spec §0)
+
+1. **One phase at a time.** Start a phase only when the owner says so. At its end: the report in
+   the spec's 6-part format (in Persian), then **stop and wait**. Current phase: `PHASE` in
+   `src/wanger_rapnews/__init__.py`.
+2. Inspect first, then write. Never delete or rewrite existing code; changes are additive.
+3. **Never fake test results.** Report only what was actually run, with the real numbers.
+4. A spec item that Telegram or a library cannot do: document the limit in `ARCHITECTURE.md` §4,
+   propose a legal way, continue. Never work around Telegram's rules.
+5. Every important decision: a short entry with its reason in `docs/DECISIONS.md`.
+6. Small commits with clear messages.
+
+## قوانین طلایی (مشخصات §۱ — هیچ‌وقت نقض نشوند)
+
+1. شایعه به‌عنوان خبر رسمی منتشر نمی‌شود. ۲. AI هیچ خبر، نقل‌قول، تاریخ، عدد، مبلغ، اسم، علت یا رابطه‌ای
+نمی‌سازد. ۳. نقل‌قول ترجمه‌شده برچسب «ترجمهٔ نقل‌قول اصلی» دارد. ۴. Attribution هیچ‌وقت حذف نمی‌شود. ۵. کانال
+مقصد هیچ‌وقت منبع نیست. ۶. هیچ پستی دو بار منتشر نمی‌شود. ۷. آلبوم شکسته نمی‌شود. ۸. خبر حساس (مرگ، بازداشت،
+اتهام، حقوقی، خشونت، شخصی، پزشکی) بدون بازبینی انسانی منتشر نمی‌شود. ۹. اطلاعات تأییدنشدهٔ افراد به‌عنوان
+حقیقت ذخیره نمی‌شود. ۱۰. عدد استریم یا چارت بدون منبع و زمان منتشر نمی‌شود. ۱۱. اگر مطمئن نیستی: «تأییدنشده».
+
+## Commands (run inside `wanger-rap-news/`)
+
+```bash
+uv venv --python 3.12 .venv && uv pip install --python .venv/bin/python -e ".[dev]"
+.venv/bin/pytest -q          # offline; PostgreSQL / Redis tests need these two variables:
+WANGER_RAPNEWS_TEST_POSTGRES_URL=postgresql://… WANGER_RAPNEWS_TEST_REDIS_URL=redis://… .venv/bin/pytest -q
+.venv/bin/ruff check src tests migrations && .venv/bin/ruff format --check src tests migrations
+.venv/bin/mypy                                  # strict, src/
+python -m wanger_rapnews serve [--roles app,worker,scheduler]
+python -m wanger_rapnews run-once [--no-telegram]   # GitHub Actions fallback: stale roles only
+python -m wanger_rapnews migrate | db-check | health | doctor [--offline] | validate-config
+docker compose up -d --build && curl http://127.0.0.1:8080/health
+```
+
+## Code rules
+
+- Layers: `processing/`, `publishing/fit.py`, `planner.py`, `ingestion/extract.py`, `links.py` and
+  `normalize.py` are pure (no I/O). Services get ports (`ports.py`) injected; `runtime.py` is the only
+  composition root. SQL only in `storage/repositories.py`.
+- `core/` is a copy of Wanger News' core (D-01): fix a bug there AND in the other copies.
+- Every threshold and limit lives in `config/pipeline.yaml` / `classification.yaml` (defaults in
+  `config/models.py`) — no magic numbers. Templates in `templates/`, prompts in `prompts/`.
+- PostgreSQL is the store of record (D-03): queue, locks, idempotency, album buffer, dedup. Redis
+  only wakes processes and paces sends; every Redis error falls back to the local version.
+- **Never post twice:** claim (unique idempotency key, committed) → send → record. Use `RETURNING`,
+  never `rowcount`. Unknown outcome = `uncertain`, never re-sent. A held claim → `Deferred`.
+- Updates are stored in `telegram_updates` before the offset moves / before the webhook's 200.
+- Loop guard order: destination chats (current and former) → the bot's own messages
+  (`bot_messages`) → forwards of either (`ignored_loop`) → only active source channels.
+- Telegram HTML only through `core/telegram_html.py` / `publishing/`; limits counted in UTF-16
+  after entity parsing; attribution and CTA always whole (`publishing/fit.py`).
+- Sensitive topics: a minimum list is built into `processing/classify.py` (YAML can add, never
+  remove). A sensitive post or edit always waits for a human.
+- AI: only through `AIProvider`; Pydantic-validated output; versioned prompt files; every call an
+  `ai_runs` row; the deterministic post-check sends invented facts to review. No AI in COPY.
+  Tests use `FakeAIProvider`; tests never touch the network or a real AI API.
+- The bot token, database URL and webhook secret never reach a log or an exception message.
+- Every admin input is validated (`bot/parsing.py`, `channel_settings.py`); admin check is the
+  middleware chain (`bot/middlewares.py`); replies to admins are in Persian.
