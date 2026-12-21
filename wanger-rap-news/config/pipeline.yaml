@@ -1,0 +1,100 @@
+# Wanger Persian Rap News — every threshold and limit of the pipeline (defaults: config/models.py).
+# Changing a value here needs no code change; `python -m wanger_rapnews validate-config` checks it.
+
+telegram:
+  long_poll_seconds: 25          # getUpdates waits up to this long for a new update
+  request_timeout_seconds: 40    # must be longer than long_poll_seconds
+  allowed_updates: [message, channel_post, edited_channel_post, callback_query]
+  poll_max_pages: 10             # run-once (GitHub Actions fallback): at most 10 × 100 updates
+  rate_limit_max_wait_seconds: 30
+  webhook_path: /telegram/webhook
+  webhook_max_connections: 10
+  webhook_check_minutes: 5       # webhook mode: re-register if getWebhookInfo shows it missing
+
+albums:
+  window_seconds: 2.5            # an album is complete after 2.5 s without a new item (spec: 2–3 s)
+  max_items: 10
+  notify_late_part: true
+
+dedup:
+  window_days: 7
+  near_enabled: true
+  simhash_max_distance: 3        # of 64 bits; strict: a wrong "duplicate" would hide news
+  shingle_size: 2
+  min_tokens: 10                 # shorter texts: exact comparison only
+  max_candidates: 3000
+
+publish:
+  min_interval_seconds: 3.0      # per destination: ≤ 20 messages a minute (Bot FAQ)
+  max_attempts: 5
+  backoff_base_seconds: 5        # exponential backoff with jitter: 5 s, 10 s, 20 s … ≤ 600 s
+  backoff_max_seconds: 600
+  text_limit: 4096               # Bot API, counted after entity parsing (UTF-16)
+  caption_limit: 1024
+  link_preview: auto             # auto: preview the source text's first link; off: never
+  stale_claim_minutes: 15
+
+review:
+  notify_admins: true
+  max_cards_per_cycle: 10
+  preview_chars: 900
+  pending_list_limit: 10
+
+worker:
+  idle_seconds: 30
+  poll_seconds: 2.0              # split processes without Redis only
+  heartbeat_seconds: 60
+  scheduler_seconds: 60          # housekeeping: stale sends, stuck jobs, webhook check, purge
+  fallback_after_minutes: 5      # GitHub Actions takes over after 5 minutes of silence
+  jobs_per_cycle: 20
+  updates_per_cycle: 200
+
+locks:
+  run_ttl_minutes: 10
+  poll_ttl_seconds: 120
+  process_ttl_seconds: 120
+
+retention:
+  updates_days: 14
+  logs_days: 30
+  jobs_days: 30
+  batch_size: 1000
+
+notices:
+  max_per_cycle: 5
+  access_denied_cooldown_minutes: 10
+  notify: owner                  # owner | admins
+  notify_duplicates: false
+
+ai:
+  provider: none                 # Phase 1: no provider; AI modes go to a human (Phase 2: real ones)
+  timeout_seconds: 30
+  max_attempts: 2
+  max_input_chars: 6000
+  max_summary_ratio: 0.8
+  smart_summary_chars: 700       # SMART: longer sources are summarized, shorter ones rewritten
+
+defaults:
+  source:                        # a newly added source channel (changeable with /sourcesettings)
+    mode: null                   # null = the destination's default_mode
+    preserve_media: true
+    add_source_link: true
+    add_destination_link: true
+    require_review: false
+    edit_behavior: update_destination
+    priority: 50
+  destination:                   # the destination channel (changeable with /destination)
+    default_mode: copy
+    default_language: fa
+    auto_publish: true
+    minimum_confidence: 0
+    minimum_importance: 0
+    cta_text: "📢 اخبار رپ فارسی"
+    caption_overflow: separate_text
+    edit_fallback: log
+    mirror_deletes: false
+
+templates:
+  post: post.fa.html.j2                 # 🎤 headline, text, 📌 status
+  attribution: attribution.fa.html.j2   # 📰 source, 🔗 original post, CTA, @destination
+  attribution_max_chars: 400

@@ -56,8 +56,9 @@ while read -r bot; do
   if [ ! -f "$file" ]; then
     install -m 600 "$APP/deploy/env/$bot.env.example" "$file"
   fi
-  prefix=$(echo "$bot" | tr 'a-z-' 'A-Z_')
-  if ! grep -q "^${prefix}_DATABASE_URL=." "$file"; then
+  # any <PREFIX>_DATABASE_URL with a value: a bot's prefix is not always its folder name
+  # (wanger-rap-news uses WANGER_RAPNEWS_, as its spec requires)
+  if ! grep -Eq '^[A-Z0-9_]+_DATABASE_URL=.+' "$file"; then
     echo "   ✎ fill in $file"
     missing=1
   fi

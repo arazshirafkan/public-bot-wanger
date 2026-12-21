@@ -1,0 +1,107 @@
+"""Every AI call goes through here (spec §9): timeout, retries with exponential backoff and
+jitter, Pydantic-validated output, one ``ai_runs`` row per attempt (model, prompt version,
+tokens, cost, latency, error)."""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import random
+import time
+import uuid
+from collections.abc import Awaitable, Callable
+from typing import TypeVar
+
+from pydantic import BaseModel, ValidationError
+
+from wanger_rapnews.ai.provider import AICall, AIFailed, AIProvider, AIUnavailable
+from wanger_rapnews.config.models import AIConfig
+from wanger_rapnews.ports import Clock
+from wanger_rapnews.storage.db import Database
+from wanger_rapnews.storage.models import AIRun
+
+log = logging.getLogger("wanger_rapnews.ai")
+T = TypeVar("T", bound=BaseModel)
+
+
+class AIService:
+    def __init__(
+        self,
+        provider: AIProvider,
+        cfg: AIConfig,
+        db: Database | None,
+        clock: Clock,
+        *,
+        sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
+        jitter: Callable[[], float] = random.random,
+    ) -> None:
+        self.provider = provider
+        self._cfg = cfg
+        self._db = db
+        self._clock = clock
+        self._sleep = sleep
+        self._jitter = jitter
+
+    @property
+    def available(self) -> bool:
+        return self.provider.name != "none"
+
+    async def run(
+        self,
+        operation: str,
+        post_id: uuid.UUID | None,
+        call: Callable[[], Awaitable[AICall[T]]],
+    ) -> T:
+        last_error = "no attempt"
+        for attempt in range(1, self._cfg.max_attempts + 1):
+            started = time.monotonic()
+            try:
+                result = await asyncio.wait_for(call(), timeout=self._cfg.timeout_seconds)
+                output = type(result.output).model_validate(result.output.model_dump())
+            except AIUnavailable as exc:
+                await self._record(operation, post_id, "unavailable", started, error=str(exc))
+                raise
+            except (TimeoutError, AIFailed, ValidationError, ValueError) as exc:
+                last_error = f"{type(exc).__name__}: {exc}"[:500]
+                await self._record(operation, post_id, "error", started, error=last_error)
+                if attempt < self._cfg.max_attempts:
+                    delay = min(30.0, 2.0 ** (attempt - 1)) * (0.5 + self._jitter())
+                    await self._sleep(delay)
+                continue
+            await self._record(operation, post_id, "ok", started, call_result=result)
+            return output
+        raise AIFailed(last_error)
+
+    async def _record(
+        self,
+        operation: str,
+        post_id: uuid.UUID | None,
+        status: str,
+        started: float,
+        *,
+        error: str | None = None,
+        call_result: AICall[T] | None = None,
+    ) -> None:
+        if self._db is None:
+            return
+        latency = int((time.monotonic() - started) * 1000)
+        try:
+            async with self._db.tx() as repos:
+                await repos.ai_runs.add(
+                    AIRun(
+                        telegram_post_id=post_id,
+                        provider=self.provider.name,
+                        model=call_result.model if call_result else "-",
+                        operation=operation,
+                        prompt_version=call_result.prompt_version if call_result else "-",
+                        input_tokens=call_result.input_tokens if call_result else None,
+                        output_tokens=call_result.output_tokens if call_result else None,
+                        cost_usd=call_result.cost_usd if call_result else None,
+                        latency_ms=latency,
+                        status=status,
+                        error=error,
+                        created_at=self._clock.now(),
+                    )
+                )
+        except Exception:  # bookkeeping must never fail the pipeline
+            log.exception("ai_run_not_recorded")

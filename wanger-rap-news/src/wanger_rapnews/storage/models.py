@@ -1,0 +1,282 @@
+"""Phase 1 tables (spec §6). ALL state lives here: the GitHub Actions fallback is stateless, and
+the always-on server and the fallback must see the same queue, locks and posts.
+
+Besides the spec's tables: ``telegram_updates`` and ``locks`` come from the core (every update is
+stored before getUpdates confirms it; lease locks), and ``bot_messages`` makes the loop guard a
+primary-key lookup (docs/DECISIONS.md D-10). Phase 2+ tables: ARCHITECTURE.md §6.
+"""
+
+from __future__ import annotations
+
+import uuid
+from datetime import datetime
+from typing import Any
+
+import sqlalchemy as sa
+from sqlalchemy.orm import Mapped, mapped_column
+
+from wanger_rapnews.core.db_base import Base, BigId, JSONType
+from wanger_rapnews.enums import ChannelRole, PostStatus
+
+_now = sa.text("CURRENT_TIMESTAMP")
+
+
+def _in(column: str, values: list[str]) -> str:
+    return f"{column} IN ({', '.join(repr(v) for v in values)})"
+
+
+ROLE_VALUES = [r.value for r in ChannelRole]
+POST_STATUS_VALUES = [s.value for s in PostStatus]
+
+
+class Admin(Base):
+    __tablename__ = "admins"
+    telegram_id: Mapped[int] = mapped_column(sa.BigInteger, primary_key=True, autoincrement=False)
+    role: Mapped[str] = mapped_column(sa.String(16))  # owner | admin
+    created_at: Mapped[datetime] = mapped_column(server_default=_now)
+    updated_at: Mapped[datetime] = mapped_column(server_default=_now)
+
+
+class Channel(Base):
+    """A source or the destination. ``chat_id`` is UNIQUE, so one chat can never hold both roles
+    (loop prevention, spec §5); a removed channel is deactivated, never deleted."""
+
+    __tablename__ = "channels"
+    __table_args__ = (
+        sa.UniqueConstraint("chat_id"),
+        sa.CheckConstraint(_in("role", ROLE_VALUES), name="role"),
+        sa.Index("ix_channels_role_active", "role", "active"),
+    )
+    id: Mapped[int] = mapped_column(BigId, primary_key=True, autoincrement=True)
+    chat_id: Mapped[int] = mapped_column(sa.BigInteger)
+    role: Mapped[str] = mapped_column(sa.String(16))
+    username: Mapped[str | None] = mapped_column(sa.String(64), index=True)  # lower-case
+    title: Mapped[str | None] = mapped_column(sa.String(255))
+    active: Mapped[bool] = mapped_column(sa.Boolean)
+    added_by: Mapped[int | None] = mapped_column(sa.BigInteger)
+    created_at: Mapped[datetime] = mapped_column(server_default=_now)
+    updated_at: Mapped[datetime] = mapped_column(server_default=_now)
+
+
+class SourceChannelSettings(Base):
+    __tablename__ = "source_channel_settings"
+    channel_id: Mapped[int] = mapped_column(
+        BigId, sa.ForeignKey("channels.id", ondelete="CASCADE"), primary_key=True
+    )
+    mode: Mapped[str | None] = mapped_column(sa.String(16))  # None = the destination's default
+    preserve_media: Mapped[bool] = mapped_column(sa.Boolean)
+    add_source_link: Mapped[bool] = mapped_column(sa.Boolean)
+    add_destination_link: Mapped[bool] = mapped_column(sa.Boolean)
+    require_review: Mapped[bool] = mapped_column(sa.Boolean)
+    edit_behavior: Mapped[str] = mapped_column(sa.String(24))
+    priority: Mapped[int] = mapped_column(sa.Integer)
+    updated_by: Mapped[int | None] = mapped_column(sa.BigInteger)
+    updated_at: Mapped[datetime] = mapped_column(server_default=_now)
+
+
+class DestinationSettings(Base):
+    __tablename__ = "destination_settings"
+    channel_id: Mapped[int] = mapped_column(
+        BigId, sa.ForeignKey("channels.id", ondelete="CASCADE"), primary_key=True
+    )
+    default_mode: Mapped[str] = mapped_column(sa.String(16))
+    default_language: Mapped[str] = mapped_column(sa.String(8))
+    auto_publish: Mapped[bool] = mapped_column(sa.Boolean)
+    minimum_confidence: Mapped[int] = mapped_column(sa.Integer)
+    minimum_importance: Mapped[int] = mapped_column(sa.Integer)
+    cta_text: Mapped[str] = mapped_column(sa.String(200))
+    caption_overflow: Mapped[str] = mapped_column(sa.String(24))
+    edit_fallback: Mapped[str] = mapped_column(sa.String(16))
+    mirror_deletes: Mapped[bool] = mapped_column(sa.Boolean)
+    updated_by: Mapped[int | None] = mapped_column(sa.BigInteger)
+    updated_at: Mapped[datetime] = mapped_column(server_default=_now)
+
+
+class TelegramPost(Base):
+    """One Event: a channel post, or a whole album (spec §6). Idempotency keys (spec §5):
+    ``(chat_id, source_message_id)`` and, for albums, ``(chat_id, media_group_id)``."""
+
+    __tablename__ = "telegram_posts"
+    __table_args__ = (
+        sa.UniqueConstraint("chat_id", "source_message_id"),
+        sa.UniqueConstraint("chat_id", "media_group_id"),
+        sa.CheckConstraint(_in("processing_status", POST_STATUS_VALUES), name="status"),
+        sa.Index("ix_telegram_posts_status_created", "processing_status", "created_at"),
+    )
+    id: Mapped[uuid.UUID] = mapped_column(sa.Uuid, primary_key=True, default=uuid.uuid4)
+    chat_id: Mapped[int] = mapped_column(sa.BigInteger)
+    chat_username: Mapped[str | None] = mapped_column(sa.String(64))
+    source_channel_id: Mapped[int | None] = mapped_column(BigId, sa.ForeignKey("channels.id"))
+    source_message_id: Mapped[int] = mapped_column(sa.BigInteger)
+    media_group_id: Mapped[str | None] = mapped_column(sa.String(64))
+    source_message_url: Mapped[str | None] = mapped_column(sa.String(255))
+    text: Mapped[str | None] = mapped_column(sa.Text)
+    caption: Mapped[str | None] = mapped_column(sa.Text)
+    entities: Mapped[list[dict[str, Any]]] = mapped_column(JSONType)
+    media: Mapped[list[dict[str, Any]]] = mapped_column(JSONType)
+    date: Mapped[datetime] = mapped_column()
+    edit_date: Mapped[datetime | None] = mapped_column()
+    #: not in the Bot API (ARCHITECTURE.md §4); reserved for an MTProto adapter
+    views: Mapped[int | None] = mapped_column(sa.Integer)
+    forwards: Mapped[int | None] = mapped_column(sa.Integer)
+    reply_to: Mapped[int | None] = mapped_column(sa.BigInteger)
+    forward_origin: Mapped[dict[str, Any] | None] = mapped_column(JSONType)
+    author_signature: Mapped[str | None] = mapped_column(sa.String(128))
+    content_hash: Mapped[str | None] = mapped_column(sa.String(80), index=True)
+    simhash: Mapped[int | None] = mapped_column(sa.BigInteger)
+    token_count: Mapped[int] = mapped_column(sa.Integer, server_default="0")
+    normalized_text: Mapped[str] = mapped_column(sa.Text, server_default="")
+    processing_status: Mapped[str] = mapped_column(sa.String(24))
+    status_reason: Mapped[str | None] = mapped_column(sa.Text)
+    mode_used: Mapped[str | None] = mapped_column(sa.String(16))
+    classification: Mapped[dict[str, Any] | None] = mapped_column(JSONType)
+    verification: Mapped[str | None] = mapped_column(sa.String(16))
+    scores: Mapped[dict[str, Any] | None] = mapped_column(JSONType)
+    duplicate_of: Mapped[uuid.UUID | None] = mapped_column(sa.Uuid)
+    duplicate_info: Mapped[dict[str, Any] | None] = mapped_column(JSONType)
+    ai_output: Mapped[dict[str, Any] | None] = mapped_column(JSONType)
+    review: Mapped[dict[str, Any] | None] = mapped_column(JSONType)
+    pending_edit: Mapped[dict[str, Any] | None] = mapped_column(JSONType)
+    #: small flags: album parts that came too late, notices already sent …
+    meta: Mapped[dict[str, Any] | None] = mapped_column(JSONType)
+    #: bumped by every source edit; a pipeline result for an older version is discarded
+    content_version: Mapped[int] = mapped_column(sa.Integer, server_default="1")
+    #: albums: the moment the album counts as complete (no new item for the window)
+    buffer_until: Mapped[datetime | None] = mapped_column()
+    source_deleted_at: Mapped[datetime | None] = mapped_column()
+    processed_at: Mapped[datetime | None] = mapped_column()
+    published_at: Mapped[datetime | None] = mapped_column()
+    created_at: Mapped[datetime] = mapped_column(index=True)
+    updated_at: Mapped[datetime] = mapped_column()
+
+
+class PublishedPost(Base):
+    """A message (or album) the bot sends: claim (unique key, committed) → send → record."""
+
+    __tablename__ = "published_posts"
+    __table_args__ = (
+        sa.UniqueConstraint("idempotency_key"),
+        sa.Index("ix_published_posts_status_claimed", "status", "claimed_at"),
+    )
+    id: Mapped[int] = mapped_column(BigId, primary_key=True, autoincrement=True)
+    idempotency_key: Mapped[str] = mapped_column(sa.String(200))
+    telegram_post_id: Mapped[uuid.UUID | None] = mapped_column(
+        sa.Uuid, sa.ForeignKey("telegram_posts.id"), index=True
+    )
+    kind: Mapped[str] = mapped_column(sa.String(16))
+    destination_chat_id: Mapped[int] = mapped_column(sa.BigInteger)
+    destination_message_ids: Mapped[list[int]] = mapped_column(JSONType)
+    mode_used: Mapped[str | None] = mapped_column(sa.String(16))
+    method: Mapped[str | None] = mapped_column(sa.String(32))
+    status: Mapped[str] = mapped_column(sa.String(16))
+    attempts: Mapped[int] = mapped_column(sa.Integer)
+    error: Mapped[str | None] = mapped_column(sa.Text)
+    text: Mapped[str | None] = mapped_column(sa.Text)
+    reply_to_message_id: Mapped[int | None] = mapped_column(sa.BigInteger)
+    #: what an edit needs: part (main | text | fallback), text_kind (caption | text), the message
+    #: that carries the caption of an album, the post's content_version …
+    details: Mapped[dict[str, Any] | None] = mapped_column(JSONType)
+    claimed_at: Mapped[datetime] = mapped_column()
+    published_at: Mapped[datetime | None] = mapped_column()
+    created_at: Mapped[datetime] = mapped_column()
+    updated_at: Mapped[datetime] = mapped_column()
+
+
+class BotMessage(Base):
+    """Every message the bot itself put into a channel: an update about one is never processed."""
+
+    __tablename__ = "bot_messages"
+    chat_id: Mapped[int] = mapped_column(sa.BigInteger, primary_key=True, autoincrement=False)
+    message_id: Mapped[int] = mapped_column(sa.BigInteger, primary_key=True, autoincrement=False)
+    published_post_id: Mapped[int | None] = mapped_column(
+        BigId, sa.ForeignKey("published_posts.id")
+    )
+    created_at: Mapped[datetime] = mapped_column()
+
+
+class ProcessingJob(Base):
+    """The job queue (core: PostgreSQL, ``FOR UPDATE SKIP LOCKED``). ``dead`` = dead letter."""
+
+    __tablename__ = "processing_jobs"
+    __table_args__ = (
+        sa.UniqueConstraint("job_key"),
+        sa.Index("ix_processing_jobs_status_run_after", "status", "run_after"),
+    )
+    id: Mapped[int] = mapped_column(BigId, primary_key=True, autoincrement=True)
+    job_key: Mapped[str] = mapped_column(sa.String(200))
+    kind: Mapped[str] = mapped_column(sa.String(16))
+    telegram_post_id: Mapped[uuid.UUID | None] = mapped_column(
+        sa.Uuid, sa.ForeignKey("telegram_posts.id"), index=True
+    )
+    status: Mapped[str] = mapped_column(sa.String(16))
+    attempts: Mapped[int] = mapped_column(sa.Integer, server_default="0")
+    max_attempts: Mapped[int] = mapped_column(sa.Integer)
+    run_after: Mapped[datetime] = mapped_column()
+    locked_by: Mapped[str | None] = mapped_column(sa.String(64))
+    locked_at: Mapped[datetime | None] = mapped_column()
+    last_error: Mapped[str | None] = mapped_column(sa.Text)
+    details: Mapped[dict[str, Any] | None] = mapped_column(JSONType)
+    created_at: Mapped[datetime] = mapped_column()
+    updated_at: Mapped[datetime] = mapped_column()
+    finished_at: Mapped[datetime | None] = mapped_column()
+
+
+class AIRun(Base):
+    __tablename__ = "ai_runs"
+    id: Mapped[int] = mapped_column(BigId, primary_key=True, autoincrement=True)
+    telegram_post_id: Mapped[uuid.UUID | None] = mapped_column(
+        sa.Uuid, sa.ForeignKey("telegram_posts.id"), index=True
+    )
+    provider: Mapped[str] = mapped_column(sa.String(32))
+    model: Mapped[str] = mapped_column(sa.String(64))
+    operation: Mapped[str] = mapped_column(sa.String(32))
+    prompt_version: Mapped[str] = mapped_column(sa.String(64))
+    input_tokens: Mapped[int | None] = mapped_column(sa.Integer)
+    output_tokens: Mapped[int | None] = mapped_column(sa.Integer)
+    cost_usd: Mapped[float | None] = mapped_column(sa.Float)
+    latency_ms: Mapped[int | None] = mapped_column(sa.Integer)
+    status: Mapped[str] = mapped_column(sa.String(16))
+    error: Mapped[str | None] = mapped_column(sa.Text)
+    created_at: Mapped[datetime] = mapped_column(index=True)
+
+
+class Setting(Base):
+    __tablename__ = "settings"
+    key: Mapped[str] = mapped_column(sa.String(128), primary_key=True)
+    value: Mapped[Any] = mapped_column(JSONType)
+    updated_at: Mapped[datetime] = mapped_column(server_default=_now)
+
+
+class SystemLog(Base):
+    __tablename__ = "system_logs"
+    id: Mapped[int] = mapped_column(BigId, primary_key=True, autoincrement=True)
+    created_at: Mapped[datetime] = mapped_column(index=True)
+    level: Mapped[str] = mapped_column(sa.String(10))
+    event: Mapped[str] = mapped_column(sa.String(100))
+    telegram_post_id: Mapped[uuid.UUID | None] = mapped_column(sa.Uuid, index=True)
+    context: Mapped[dict[str, Any] | None] = mapped_column(JSONType)
+
+
+class TelegramUpdate(Base):
+    """Core: every received update, stored BEFORE getUpdates confirms it (or before the webhook
+    answers 200), so a crash loses nothing. ``outcome`` says what processing did with it."""
+
+    __tablename__ = "telegram_updates"
+    update_id: Mapped[int] = mapped_column(sa.BigInteger, primary_key=True, autoincrement=False)
+    kind: Mapped[str] = mapped_column(sa.String(24))
+    chat_id: Mapped[int | None] = mapped_column(sa.BigInteger)
+    payload: Mapped[dict[str, Any]] = mapped_column(JSONType)
+    via: Mapped[str] = mapped_column(sa.String(16))  # polling | webhook
+    received_at: Mapped[datetime] = mapped_column()
+    processed_at: Mapped[datetime | None] = mapped_column(index=True)
+    outcome: Mapped[str | None] = mapped_column(sa.String(64))
+
+
+class Lock(Base):
+    """Core: lease locks — a crashed holder's lock simply expires."""
+
+    __tablename__ = "locks"
+    name: Mapped[str] = mapped_column(sa.String(64), primary_key=True)
+    holder: Mapped[str] = mapped_column(sa.String(64))
+    acquired_at: Mapped[datetime] = mapped_column()
+    expires_at: Mapped[datetime] = mapped_column()

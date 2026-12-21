@@ -1,0 +1,157 @@
+name: Wanger Rap News
+
+# Wanger Persian Rap News (wanger-rap-news/).
+# - test: on every push/PR touching wanger-rap-news/ — lint, types, tests with real PostgreSQL
+#   (pgvector) and Redis services, a migrate + run-once smoke (no bot token, so nothing can be
+#   posted), and the Docker image / compose file.
+# - run:  the FALLBACK of the always-on server (deploy/): started by an external timer
+#   (cron-job.org → workflow_dispatch with command=run-once, trigger=cron) or GitHub's hourly
+#   schedule, and on demand. `run-once` does only the work of roles whose server heartbeat is
+#   stale, so it stands by while the server runs. Does nothing until the
+#   WANGER_RAPNEWS_DATABASE_URL secret exists. Channel posts need an always-on reader: this
+#   fallback reads Telegram only every few minutes, and Telegram keeps unread updates 24 hours.
+
+on:
+  push:
+    paths: ["wanger-rap-news/**", ".github/workflows/wanger-rap-news.yml"]
+  pull_request:
+    paths: ["wanger-rap-news/**", ".github/workflows/wanger-rap-news.yml"]
+  schedule:
+    - cron: "41 * * * *"
+  workflow_dispatch:
+    inputs:
+      command:
+        description: What to run
+        type: choice
+        options: [run-once, migrate, doctor]
+        default: run-once
+      trigger:
+        description: Who started it (the external timer sends "cron")
+        type: choice
+        options: [manual, cron]
+        default: manual
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    if: github.event_name == 'push' || github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    concurrency:
+      group: wanger-rap-news-test-${{ github.ref }}
+      cancel-in-progress: true
+    defaults:
+      run:
+        working-directory: wanger-rap-news
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: wanger_rapnews_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s
+          --health-timeout 5s --health-retries 12
+      redis:
+        image: redis:7-alpine
+        ports: ["6379:6379"]
+        options: >-
+          --health-cmd "redis-cli ping" --health-interval 5s
+          --health-timeout 5s --health-retries 12
+    env:
+      WANGER_RAPNEWS_TEST_POSTGRES_URL: postgresql://postgres:postgres@localhost:5432/wanger_rapnews_test
+      WANGER_RAPNEWS_TEST_REDIS_URL: redis://localhost:6379/0
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: wanger-rap-news/pyproject.toml
+      - run: pip install -e ".[dev]"
+      - run: ruff check src tests migrations
+      - run: ruff format --check src tests migrations
+      - run: mypy
+      - name: Tests (fake Telegram, fake AI; real PostgreSQL and Redis)
+        run: pytest -q -rs
+      - run: python -m wanger_rapnews validate-config
+      - name: Smoke — migrate and run twice on PostgreSQL (no bot token, so nothing is sent)
+        env:
+          PGPASSWORD: postgres
+          WANGER_RAPNEWS_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/wanger_rapnews_smoke
+          WANGER_RAPNEWS_ADMIN_IDS: "5557901897"
+        run: |
+          psql -h localhost -U postgres -c "create database wanger_rapnews_smoke"
+          python -m wanger_rapnews migrate
+          python -m wanger_rapnews db-check
+          python -m wanger_rapnews run-once --no-telegram --max-seconds 30
+          python -m wanger_rapnews run-once --no-telegram --max-seconds 30
+          python -m wanger_rapnews migrate downgrade base
+          python -m wanger_rapnews migrate
+      - name: Docker image builds and docker-compose.yml is valid
+        run: |
+          docker build -q -t wanger-rap-news:ci .
+          docker run --rm wanger-rap-news:ci validate-config
+          sed 's/^POSTGRES_PASSWORD=$/POSTGRES_PASSWORD=ci/' .env.example > .env
+          docker compose config -q && rm .env
+
+  run:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    concurrency:
+      group: wanger-rap-news-run
+      cancel-in-progress: false
+    defaults:
+      run:
+        working-directory: wanger-rap-news
+    env:
+      WANGER_RAPNEWS_BOT_TOKEN: ${{ secrets.WANGER_RAPNEWS_BOT_TOKEN }}
+      WANGER_RAPNEWS_DATABASE_URL: ${{ secrets.WANGER_RAPNEWS_DATABASE_URL }}
+      # numeric Telegram ids, the first is the owner (a repository variable overrides it)
+      WANGER_RAPNEWS_ADMIN_IDS: ${{ vars.WANGER_RAPNEWS_ADMIN_IDS || '5557901897' }}
+      WANGER_RAPNEWS_LOG_FORMAT: text
+      COMMAND: ${{ github.event_name == 'schedule' && 'run-once' || inputs.command }}
+      TRIGGER: ${{ github.event_name == 'schedule' && 'cron' || inputs.trigger || 'manual' }}
+    steps:
+      - name: Skip until the database secret exists
+        id: gate
+        run: |
+          if [ -z "$WANGER_RAPNEWS_DATABASE_URL" ]; then
+            echo "WANGER_RAPNEWS_DATABASE_URL is not set: skipping."
+            echo "go=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "go=true" >> "$GITHUB_OUTPUT"
+          fi
+        working-directory: .
+      - if: steps.gate.outputs.go == 'true'
+        uses: actions/checkout@v4
+      - if: steps.gate.outputs.go == 'true'
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: wanger-rap-news/pyproject.toml
+      - if: steps.gate.outputs.go == 'true'
+        run: pip install .
+      - if: steps.gate.outputs.go == 'true'
+        name: Run
+        run: |
+          case "$COMMAND" in
+            "run-once")
+              # a scheduled run with a setup problem (wrong secret, database not migrated)
+              # warns instead of failing: no failure e-mail every few minutes. Manual runs fail.
+              status=0
+              python -m wanger_rapnews run-once --trigger "$TRIGGER" || status=$?
+              if [ "$status" = "1" ] && [ "$TRIGGER" = "cron" ]; then
+                echo "::warning::setup problem (see the lines above); run 'doctor' from Actions"
+                status=0
+              fi
+              exit "$status" ;;
+            "migrate") python -m wanger_rapnews migrate ;;
+            "doctor")  python -m wanger_rapnews doctor ;;
+            *) echo "unknown command: $COMMAND"; exit 1 ;;
+          esac

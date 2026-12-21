@@ -1,0 +1,456 @@
+"""Registering channels (spec §4, §5, §8). One chat has ONE role, forever: a chat that is or was
+the destination can never become a source and the other way round (UNIQUE ``channels.chat_id``
+in the database, checked here first for a clear answer) — so the bot can never feed its own
+posts back to itself."""
+
+from __future__ import annotations
+
+import logging
+from dataclasses import dataclass
+from typing import Any
+
+from wanger_rapnews.bot import texts
+from wanger_rapnews.bot.keyboards import (
+    FALLBACK_FA,
+    OVERFLOW_FA,
+    cycle_destination,
+    cycle_source,
+    destination_keyboard,
+    source_keyboard,
+)
+from wanger_rapnews.channel_settings import DestinationConfig, SettingError, SourceSettings
+from wanger_rapnews.config.models import AppConfig
+from wanger_rapnews.core.chatref import ChatRef
+from wanger_rapnews.core.telegram_client import TelegramError
+from wanger_rapnews.core.telegram_html import esc
+from wanger_rapnews.enums import ChannelRole
+from wanger_rapnews.ports import WORK_TOPIC, BotApi, Clock, WakeBus
+from wanger_rapnews.storage.db import Database
+from wanger_rapnews.storage.models import Channel, DestinationSettings, SourceChannelSettings
+from wanger_rapnews.storage.repositories import Repos
+
+log = logging.getLogger("wanger_rapnews.channels")
+
+
+class ChannelError(Exception):
+    """A Persian explanation for the admin."""
+
+
+@dataclass(frozen=True, slots=True)
+class ChatInfo:
+    chat_id: int
+    type: str
+    title: str | None
+    username: str | None
+
+    @property
+    def label(self) -> str:
+        return f"@{self.username}" if self.username else (self.title or str(self.chat_id))
+
+
+@dataclass(frozen=True, slots=True)
+class BotRights:
+    status: str  # creator | administrator | member | left | kicked | unknown
+    can_post: bool = False
+    can_edit: bool = False
+    can_delete: bool = False
+
+    @property
+    def is_admin(self) -> bool:
+        return self.status in ("administrator", "creator")
+
+
+@dataclass(frozen=True, slots=True)
+class Reply:
+    text: str
+    keyboard: dict[str, Any] | None = None
+
+
+def _label(channel: Channel) -> str:
+    return f"@{channel.username}" if channel.username else (channel.title or str(channel.chat_id))
+
+
+class ChannelService:
+    def __init__(
+        self, db: Database, api: BotApi | None, cfg: AppConfig, clock: Clock, wake: WakeBus
+    ) -> None:
+        self._db = db
+        self._api = api
+        self._cfg = cfg
+        self._clock = clock
+        self._wake = wake
+        self._bot_id: int | None = None
+
+    # ---------------------------------------------------------------- Telegram lookups
+    def _require_api(self) -> BotApi:
+        if self._api is None:
+            raise ChannelError("توکن ربات تنظیم نشده است (WANGER_RAPNEWS_BOT_TOKEN).")
+        return self._api
+
+    async def bot_id(self) -> int:
+        if self._bot_id is None:
+            me = await self._require_api().call("getMe", idempotent=True)
+            self._bot_id = int(me["id"])
+        return self._bot_id
+
+    async def resolve(self, ref: ChatRef) -> ChatInfo:
+        api = self._require_api()
+        try:
+            chat = await api.call("getChat", {"chat_id": ref.api_value}, idempotent=True)
+        except TelegramError as exc:
+            raise ChannelError(
+                f"کانال {esc(str(ref))} پیدا نشد ({esc(exc.description)}). اگر کانال خصوصی "
+                "است، اول ربات را ادمین کانال کنید و شناسهٔ عددی آن (-100…) را بفرستید."
+            ) from None
+        info = ChatInfo(
+            chat_id=int(chat["id"]),
+            type=str(chat.get("type", "")),
+            title=chat.get("title"),
+            username=chat.get("username"),
+        )
+        if info.type != "channel":
+            raise ChannelError(f"{esc(info.label)} کانال نیست (نوع: {esc(info.type)}).")
+        return info
+
+    async def rights(self, chat_id: int) -> BotRights:
+        api = self._require_api()
+        try:
+            member = await api.call(
+                "getChatMember", {"chat_id": chat_id, "user_id": await self.bot_id()},
+                idempotent=True,
+            )  # fmt: skip
+        except TelegramError:
+            return BotRights("unknown")
+        return BotRights(
+            status=str(member.get("status", "unknown")),
+            can_post=bool(member.get("can_post_messages")) or member.get("status") == "creator",
+            can_edit=bool(member.get("can_edit_messages")) or member.get("status") == "creator",
+            can_delete=bool(member.get("can_delete_messages")) or member.get("status") == "creator",
+        )
+
+    # ---------------------------------------------------------------- sources
+    async def add_source(self, ref: ChatRef, admin_id: int) -> Reply:
+        info = await self.resolve(ref)
+        rights = await self.rights(info.chat_id)
+        now = self._clock.now()
+        async with self._db.tx() as repos:
+            existing = await repos.channels.by_chat_id(info.chat_id)
+            if existing is not None and existing.role == ChannelRole.DESTINATION.value:
+                return Reply(
+                    f"⛔️ {esc(info.label)} کانال مقصد است (یا بوده). یک کانال نمی‌تواند هم منبع "
+                    "باشد هم مقصد — پست‌های ربات دوباره به خودش برمی‌گشت (حلقه)."
+                )
+            if existing is not None and existing.active:
+                return Reply(f"ℹ️ {esc(info.label)} از قبل منبع است.")
+            if existing is not None:
+                existing.active = True
+                existing.username = info.username.lower() if info.username else None
+                existing.title = info.title
+                existing.updated_at = now
+                channel = existing
+                action = "دوباره فعال شد"
+            else:
+                added = await repos.channels.add(
+                    chat_id=info.chat_id,
+                    role=ChannelRole.SOURCE,
+                    username=info.username,
+                    title=info.title,
+                    added_by=admin_id,
+                    now=now,
+                )
+                if added is None:  # registered meanwhile in the other role: refuse
+                    return Reply(f"⛔️ {esc(info.label)} همین الان با نقش دیگری ثبت شد.")
+                channel = added
+                action = "به منابع اضافه شد"
+            if await repos.channels.source_settings(channel.id) is None:
+                d = SourceSettings.defaults(self._cfg.pipeline.defaults.source)
+                await repos.channels.add_source_settings(
+                    SourceChannelSettings(
+                        channel_id=channel.id,
+                        **d.row_values(),
+                        updated_by=admin_id,
+                        updated_at=now,
+                    )
+                )
+            await repos.logs.add("source_added", now, chat_id=info.chat_id, by=admin_id)
+        lines = [f"✅ {esc(info.label)} {action}."]
+        if not rights.is_admin:
+            lines.append(
+                "⚠️ ربات هنوز ادمین این کانال نیست؛ تا ادمین نشود هیچ پستی از آن دریافت نمی‌شود. "
+                "بررسی: /testsourcechannel"
+            )
+        lines.append(
+            "تنظیمات: /sourcesettings " + esc(info.label if info.username else str(info.chat_id))
+        )
+        return Reply("\n".join(lines))
+
+    async def _find_source(self, repos: Repos, ref: ChatRef) -> Channel | None:
+        channel = (
+            await repos.channels.by_chat_id(ref.chat_id)
+            if ref.chat_id is not None
+            else await repos.channels.by_username(ref.username or "")
+        )
+        if channel is None or channel.role != ChannelRole.SOURCE.value:
+            return None
+        return channel
+
+    async def remove_source(self, ref: ChatRef, admin_id: int) -> Reply:
+        now = self._clock.now()
+        async with self._db.tx() as repos:
+            channel = await self._find_source(repos, ref)
+            if channel is None:
+                return Reply(f"{esc(str(ref))} در فهرست منابع نیست.")
+            if not channel.active:
+                return Reply(f"ℹ️ {esc(_label(channel))} از قبل غیرفعال است.")
+            channel.active = False
+            channel.updated_at = now
+            await repos.logs.add("source_removed", now, chat_id=channel.chat_id, by=admin_id)
+            return Reply(
+                f"🗑 {esc(_label(channel))} غیرفعال شد؛ پست‌های تازه‌اش پردازش نمی‌شوند. "
+                "(سابقه‌اش حفظ می‌شود؛ با /addsourcechannel دوباره فعال می‌شود.)"
+            )
+
+    async def list_sources(self) -> Reply:
+        async with self._db.tx() as repos:
+            channels = await repos.channels.sources()
+            if not channels:
+                return Reply("هنوز منبعی ثبت نشده. افزودن: /addsourcechannel @channel")
+            lines = ["<b>📡 کانال‌های منبع</b>"]
+            for channel in channels:
+                s = SourceSettings.of(
+                    await repos.channels.source_settings(channel.id),
+                    self._cfg.pipeline.defaults.source,
+                )
+                mode = texts.MODE_FA[s.mode.value] if s.mode else "پیش‌فرض مقصد"
+                state = "✅" if channel.active else "⛔️ غیرفعال"
+                lines.append(
+                    f"{state} {esc(_label(channel))} <code>{channel.chat_id}</code>\n"
+                    f"   حالت: {mode} · بازبینی: {texts.on_off(s.require_review)} · "
+                    f"ویرایش: {texts.EDIT_FA[s.edit_behavior.value]} · اولویت {s.priority}"
+                )
+            return Reply("\n".join(lines))
+
+    async def test_source(self, ref: ChatRef) -> Reply:
+        try:
+            info = await self.resolve(ref)
+        except ChannelError as exc:
+            return Reply(f"🔎 بررسی {esc(str(ref))}\n❌ {exc}")
+        rights = await self.rights(info.chat_id)
+        async with self._db.tx() as repos:
+            channel = await repos.channels.by_chat_id(info.chat_id)
+        if channel is None:
+            role = "ثبت نشده"
+        elif channel.role == ChannelRole.DESTINATION.value:
+            role = "مقصد (نمی‌تواند منبع شود)"
+        else:
+            role = "منبع ✅" if channel.active else "منبع (غیرفعال)"
+        status_fa = {
+            "creator": "سازنده ✅", "administrator": "ادمین ✅", "member": "عضو عادی ❌",
+            "left": "عضو نیست ❌", "kicked": "اخراج‌شده ❌", "unknown": "نامعلوم ❌",
+        }  # fmt: skip
+        lines = [
+            f"🔎 <b>بررسی {esc(info.label)}</b>",
+            f"• شناسه: <code>{info.chat_id}</code>",
+            f"• عنوان: {esc(info.title or '-')}",
+            f"• ثبت در ربات: {role}",
+            f"• وضعیت ربات در کانال: {status_fa.get(rights.status, rights.status)}",
+        ]
+        if rights.is_admin and channel is not None and channel.role == "source" and channel.active:
+            lines.append("✅ آماده: پست‌های تازهٔ این کانال دریافت می‌شوند.")
+        elif not rights.is_admin:
+            lines.append(
+                "❌ ربات باید ادمین این کانال باشد تا پست‌هایش را دریافت کند "
+                "(Bot API فقط به ادمین‌ها پست کانال را می‌دهد). در تنظیمات کانال، ربات را "
+                "به‌عنوان ادمین اضافه کنید (هیچ اجازهٔ خاصی لازم نیست)."
+            )
+        elif channel is None or channel.role != "source":
+            lines.append("ℹ️ ربات دسترسی دارد؛ برای ثبت: /addsourcechannel")
+        return Reply("\n".join(lines))
+
+    # ---------------------------------------------------------------- destination
+    async def set_destination(self, ref: ChatRef, admin_id: int) -> Reply:
+        info = await self.resolve(ref)
+        rights = await self.rights(info.chat_id)
+        now = self._clock.now()
+        async with self._db.tx() as repos:
+            existing = await repos.channels.by_chat_id(info.chat_id)
+            if existing is not None and existing.role == ChannelRole.SOURCE.value:
+                return Reply(
+                    f"⛔️ {esc(info.label)} کانال منبع است (یا بوده). یک کانال نمی‌تواند هم منبع "
+                    "باشد هم مقصد — پست‌های ربات دوباره به خودش برمی‌گشت (حلقه)."
+                )
+            if existing is not None:
+                existing.active = True
+                existing.username = info.username.lower() if info.username else None
+                existing.title = info.title
+                existing.updated_at = now
+                channel = existing
+            else:
+                added = await repos.channels.add(
+                    chat_id=info.chat_id,
+                    role=ChannelRole.DESTINATION,
+                    username=info.username,
+                    title=info.title,
+                    added_by=admin_id,
+                    now=now,
+                )
+                if added is None:
+                    return Reply(f"⛔️ {esc(info.label)} همین الان با نقش دیگری ثبت شد.")
+                channel = added
+            await repos.channels.deactivate_destinations(channel.id, now)
+            if await repos.channels.destination_settings(channel.id) is None:
+                d = DestinationConfig.defaults(self._cfg.pipeline.defaults.destination)
+                await repos.channels.add_destination_settings(
+                    DestinationSettings(
+                        channel_id=channel.id,
+                        **d.row_values(),
+                        updated_by=admin_id,
+                        updated_at=now,
+                    )
+                )
+            await repos.jobs.wake("publish", now)
+            await repos.logs.add("destination_set", now, chat_id=info.chat_id, by=admin_id)
+        await self._wake.notify(WORK_TOPIC)
+        lines = [f"✅ کانال مقصد: {esc(info.label)}"]
+        if not rights.is_admin or not rights.can_post:
+            lines.append(
+                "⚠️ ربات باید ادمین این کانال با اجازهٔ «ارسال پیام» باشد؛ تا آن موقع چیزی منتشر "
+                "نمی‌شود."
+            )
+        elif not rights.can_edit:
+            lines.append("⚠️ اجازهٔ «ویرایش پیام» ندارد: ویرایش‌های منبع در مقصد اعمال نمی‌شوند.")
+        lines.append("تنظیمات: /destination · آزمایش: /test")
+        return Reply("\n".join(lines))
+
+    # ---------------------------------------------------------------- settings
+    def _source_text(self, channel: Channel, s: SourceSettings) -> str:
+        mode = texts.MODE_FA[s.mode.value] if s.mode else "پیش‌فرض مقصد"
+        return "\n".join(
+            [
+                f"<b>⚙️ تنظیمات منبع {esc(_label(channel))}</b>",
+                f"mode (حالت): {mode}",
+                f"preserve_media (رسانه): {texts.on_off(s.preserve_media)}",
+                f"add_source_link (لینک پست اصلی): {texts.on_off(s.add_source_link)}",
+                f"add_destination_link (@مقصد): {texts.on_off(s.add_destination_link)}",
+                f"require_review (بازبینی دستی): {texts.on_off(s.require_review)}",
+                f"edit_behavior (ویرایش‌ها): {texts.EDIT_FA[s.edit_behavior.value]}",
+                f"priority (اولویت): {s.priority}",
+                "",
+                "تغییر با دکمه‌ها یا: <code>/sourcesettings @channel کلید مقدار</code>",
+            ]
+        )
+
+    async def source_settings(
+        self, ref: ChatRef, key: str | None, value: str | None, admin_id: int
+    ) -> Reply:
+        async with self._db.tx() as repos:
+            channel = await self._find_source(repos, ref)
+            if channel is None:
+                return Reply(f"{esc(str(ref))} در فهرست منابع نیست.")
+            return await self._apply_source(repos, channel, key, value, admin_id)
+
+    async def source_button(self, channel_id: int, key: str, admin_id: int) -> Reply | None:
+        async with self._db.tx() as repos:
+            channel = await repos.channels.get(channel_id)
+            if channel is None or channel.role != ChannelRole.SOURCE.value:
+                return None
+            current = SourceSettings.of(
+                await repos.channels.source_settings(channel.id), self._cfg.pipeline.defaults.source
+            )
+            change = cycle_source(current, key)
+            if change is None:
+                return Reply(
+                    self._source_text(channel, current), source_keyboard(channel.id, current)
+                )
+            return await self._apply_source(repos, channel, change[0], change[1], admin_id)
+
+    async def _apply_source(
+        self, repos: Repos, channel: Channel, key: str | None, value: str | None, admin_id: int
+    ) -> Reply:
+        row = await repos.channels.source_settings(channel.id)
+        current = SourceSettings.of(row, self._cfg.pipeline.defaults.source)
+        if key is not None:
+            if value is None:
+                return Reply(
+                    "مقدار را هم بنویسید: <code>/sourcesettings @channel کلید مقدار</code>"
+                )
+            try:
+                current = current.with_value(key, value)
+            except SettingError as exc:
+                return Reply(f"❌ {esc(str(exc))}")
+            now = self._clock.now()
+            if row is None:
+                row = SourceChannelSettings(channel_id=channel.id, **current.row_values())
+                await repos.channels.add_source_settings(row)
+            for name, val in current.row_values().items():
+                setattr(row, name, val)
+            row.updated_by = admin_id
+            row.updated_at = now
+            await repos.logs.add(
+                "source_setting", now, chat_id=channel.chat_id, key=key, value=value, by=admin_id
+            )
+        return Reply(self._source_text(channel, current), source_keyboard(channel.id, current))
+
+    def _destination_text(self, channel: Channel, d: DestinationConfig) -> str:
+        return "\n".join(
+            [
+                f"<b>📢 کانال مقصد: {esc(_label(channel))}</b>",
+                f"default_mode (حالت پیش‌فرض): {texts.MODE_FA[d.default_mode.value]}",
+                f"default_language (زبان): {esc(d.default_language)}",
+                f"auto_publish (انتشار خودکار): {texts.on_off(d.auto_publish)}",
+                f"minimum_confidence: {d.minimum_confidence} · minimum_importance: "
+                f"{d.minimum_importance} (فقط حالت‌های AI)",
+                f"cta_text: {esc(d.cta_text)}",
+                f"caption_overflow (کپشن بلند): {OVERFLOW_FA[d.caption_overflow.value]}",
+                f"edit_fallback (خطای ویرایش): {FALLBACK_FA[d.edit_fallback.value]}",
+                f"mirror_deletes (حذف در مقصد): {texts.on_off(d.mirror_deletes)}",
+                "",
+                "تغییر با دکمه‌ها یا: <code>/destination کلید مقدار</code>",
+            ]
+        )
+
+    async def destination(self, key: str | None, value: str | None, admin_id: int) -> Reply:
+        async with self._db.tx() as repos:
+            channel = await repos.channels.active_destination()
+            if channel is None:
+                return Reply("هنوز کانال مقصدی تعیین نشده. /setdestination @channel")
+            return await self._apply_destination(repos, channel, key, value, admin_id)
+
+    async def destination_button(self, key: str, admin_id: int) -> Reply | None:
+        async with self._db.tx() as repos:
+            channel = await repos.channels.active_destination()
+            if channel is None:
+                return None
+            current = DestinationConfig.of(
+                await repos.channels.destination_settings(channel.id),
+                self._cfg.pipeline.defaults.destination,
+            )
+            change = cycle_destination(current, key)
+            if change is None:
+                return Reply(
+                    self._destination_text(channel, current), destination_keyboard(current)
+                )
+            return await self._apply_destination(repos, channel, change[0], change[1], admin_id)
+
+    async def _apply_destination(
+        self, repos: Repos, channel: Channel, key: str | None, value: str | None, admin_id: int
+    ) -> Reply:
+        row = await repos.channels.destination_settings(channel.id)
+        current = DestinationConfig.of(row, self._cfg.pipeline.defaults.destination)
+        if key is not None:
+            if value is None:
+                return Reply("مقدار را هم بنویسید: <code>/destination کلید مقدار</code>")
+            try:
+                current = current.with_value(key, value)
+            except SettingError as exc:
+                return Reply(f"❌ {esc(str(exc))}")
+            now = self._clock.now()
+            if row is None:
+                row = DestinationSettings(channel_id=channel.id, **current.row_values())
+                await repos.channels.add_destination_settings(row)
+            for name, val in current.row_values().items():
+                setattr(row, name, val)
+            row.updated_by = admin_id
+            row.updated_at = now
+            await repos.logs.add("destination_setting", now, key=key, value=value, by=admin_id)
+        return Reply(self._destination_text(channel, current), destination_keyboard(current))
