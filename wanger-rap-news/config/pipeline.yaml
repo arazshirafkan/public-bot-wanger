@@ -176,9 +176,11 @@ articles:                        # D-18: headline + short summary + limited exce
   description_max_chars: 4000
   content_max_chars: 6000        # AI input only; never stored for paywalled pages
   excerpt_max_chars: 280         # the verbatim quote from the source's own description
+  summary_max_chars: 600         # the AI's short Persian summary (never the whole article)
   excerpt_other_languages: false # no English excerpt in a Persian channel
   link_preview: article          # article: Telegram's preview of the article page | off
   manual_mode: smart             # /publish <url> (null = the destination's default_mode)
+  ai_retry_minutes: 15           # a failed AI step is tried again after this long
 
 relevance:                       # D-19, words in classification.yaml
   ai_min_confidence: 60

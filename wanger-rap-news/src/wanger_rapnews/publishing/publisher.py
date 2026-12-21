@@ -12,6 +12,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from wanger_rapnews.bot.notify import Notifier
+from wanger_rapnews.channel_settings import DestinationConfig
 from wanger_rapnews.config.models import AppConfig
 from wanger_rapnews.core.telegram_client import (
     TelegramNotSent,
@@ -19,9 +20,14 @@ from wanger_rapnews.core.telegram_client import (
     TelegramUncertain,
 )
 from wanger_rapnews.core.telegram_html import esc
-from wanger_rapnews.enums import PostStatus, SendKind, SendStatus
+from wanger_rapnews.enums import ArticleStatus, PostStatus, SendKind, SendStatus
 from wanger_rapnews.ports import BotApi, Clock, SendThrottle
-from wanger_rapnews.publishing.compose import is_protected, load_context, plan_input
+from wanger_rapnews.publishing.compose import (
+    article_plan_input,
+    is_protected,
+    load_context,
+    plan_input,
+)
 from wanger_rapnews.publishing.fit import visible_text
 from wanger_rapnews.publishing.planner import Plan, SendOp, build_plan
 from wanger_rapnews.publishing.render import Attribution, Renderer
@@ -208,6 +214,88 @@ class PublishService:
             )
         return "published"
 
+    # ---------------------------------------------------------------- Phase 2: articles
+    async def publish_article(self, article_id: uuid.UUID) -> str:
+        """A public-source item: one text message (headline, summary, excerpt, status, the
+        attribution with the article's link). The same claim → send → record as a post: the
+        key ``article:<id>`` is sent once, whatever happens (golden rule 6)."""
+        async with self._db.tx() as repos:
+            article = await repos.articles.get(article_id)
+            if article is None:
+                return "missing"
+            if article.status != ArticleStatus.APPROVED.value:
+                return f"skip:{article.status}"
+            if await repos.settings.get(PAUSED_KEY, False):
+                raise Deferred(self._cfg.pipeline.worker.idle_seconds, "paused")
+            if self._api is None:
+                raise Deferred(60, "no_bot_token")
+            destination = await repos.channels.active_destination()
+            if destination is None:
+                raise Deferred(60, "no_destination")
+            settings = DestinationConfig.of(
+                await repos.channels.destination_settings(destination.id),
+                self._cfg.pipeline.defaults.destination,
+            )
+            plan = build_plan(
+                article_plan_input(
+                    article,
+                    destination=destination,
+                    destination_settings=settings,
+                    renderer=self._renderer,
+                    cfg=self._cfg,
+                ),
+                self._cfg.pipeline.publish,
+            )
+            chat_id = destination.chat_id
+            mode_used = article.mode_used
+            await repos.logs.add(
+                "publish_started", self._clock.now(), article_id=article.id,
+                layout=plan.layout, messages=len(plan.ops), destination=chat_id,
+            )  # fmt: skip
+        done = await self._execute(
+            plan,
+            key=f"article:{article_id}",
+            kind=SendKind.ARTICLE,
+            chat_id=chat_id,
+            post_id=None,
+            mode_used=mode_used,
+            version=None,
+            article_id=article_id,
+        )
+        return await self._finish_article(article_id, done)
+
+    async def _finish_article(self, article_id: uuid.UUID, done: Executed) -> str:
+        now = self._clock.now()
+        if done.status == "failed":
+            async with self._db.tx() as repos:
+                await repos.logs.add(
+                    "publish_failed", now, level="warning", article_id=article_id,
+                    error=done.error,
+                )  # fmt: skip
+            raise RetryLater(done.error or "send failed")
+        async with self._db.tx() as repos:
+            article = await repos.articles.get(article_id)
+            if article is None:
+                return "missing"
+            article.updated_at = now
+            if done.status == "uncertain":
+                article.status = ArticleStatus.UNCERTAIN.value
+                article.status_reason = "the send outcome is unknown: check the channel"
+                await repos.logs.add("publish_uncertain", now, level="error", article_id=article_id)
+            else:
+                article.status = ArticleStatus.PUBLISHED.value
+                article.published_at = now
+                await repos.logs.add(
+                    "published", now, article_id=article_id, message_ids=done.message_ids
+                )
+        if done.status == "uncertain":
+            await self._notifier.send(
+                f"⚠️ معلوم نیست خبر <code>{short_id(article_id)}</code> منتشر شد یا نه "
+                "(پاسخ تلگرام نرسید). دوباره فرستاده نمی‌شود؛ لطفاً کانال مقصد را ببینید."
+            )
+            return "uncertain"
+        return "published"
+
     # ---------------------------------------------------------------- tests, corrections
     async def send_test(self, request_key: str) -> str:
         async with self._db.tx() as repos:
@@ -313,6 +401,7 @@ class PublishService:
         post_id: uuid.UUID | None,
         mode_used: str | None,
         version: int | None,
+        article_id: uuid.UUID | None = None,
     ) -> Executed:
         results: list[SendResult] = []
         first_id: int | None = None
@@ -326,8 +415,9 @@ class PublishService:
                 "version": version,
             }
             result = await self.send_op(
-                f"{key}:{index}", op, first_id, kind, chat_id, post_id, mode_used, details
-            )
+                f"{key}:{index}", op, first_id, kind, chat_id, post_id, mode_used, details,
+                article_id=article_id,
+            )  # fmt: skip
             if index == 0 and result.status == "failed" and plan.fallback:
                 # the media cannot be sent: publish the text alone (never lose the text)
                 fallback: list[SendResult] = []
@@ -339,11 +429,11 @@ class PublishService:
                         "text_kind": "text",
                         "layout": "text",
                     }
-                    fallback.append(
-                        await self.send_op(
-                            f"{key}:f{j}", fop, None, kind, chat_id, post_id, mode_used, fdetails
-                        )
-                    )
+                    sent = await self.send_op(
+                        f"{key}:f{j}", fop, None, kind, chat_id, post_id, mode_used, fdetails,
+                        article_id=article_id,
+                    )  # fmt: skip
+                    fallback.append(sent)
                     if fallback[-1].status == "failed":
                         break
                 return Executed.of(fallback, media_failed=True, error=result.error)
@@ -366,6 +456,7 @@ class PublishService:
         details: dict[str, Any],
         *,
         ok_errors: tuple[str, ...] = (),
+        article_id: uuid.UUID | None = None,
     ) -> SendResult:
         """Claim → send → record one message. ``ok_errors``: answers that mean "already
         done" (an edit to the same text: "message is not modified")."""
@@ -386,6 +477,7 @@ class PublishService:
                 max_attempts=self._cfg.pipeline.publish.max_attempts,
                 mode_used=mode_used,
                 details=details,
+                article_id=article_id,
             )
             if row is None:  # sent before, uncertain, held by another run, or out of attempts
                 existing = await repos.published.get(key)

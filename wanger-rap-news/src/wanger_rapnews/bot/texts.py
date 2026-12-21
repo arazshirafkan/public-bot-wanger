@@ -60,6 +60,9 @@ STATUS_FA = {
     "ignored_duplicate": "تکراری",
     "ignored_loop": "حلقه (نادیده)",
     "ignored_unsupported": "پشتیبانی‌نشده",
+    # Phase 2: public-source articles
+    "ignored_irrelevant": "نامرتبط (رپ فارسی نیست)",
+    "ignored_old": "قدیمی یا از قبل در منبع (منتشر نمی‌شود)",
 }
 EDIT_FA = {
     "ignore": "نادیده گرفتن",
@@ -74,6 +77,14 @@ REASON_FA = {
     "below_confidence": "اطمینان کمتر از حد مقصد",
     "below_importance": "اهمیت کمتر از حد مقصد",
     "auto_publish_off": "انتشار خودکار مقصد خاموش است",
+    # Phase 2: public-source articles
+    "ai_blocked": "هوش مصنوعی به دلایل ایمنی پاسخ نداد (با تأیید، کپی منتشر می‌شود)",
+    "ai_budget": "سهمیهٔ روزانهٔ هوش مصنوعی تمام شده است",
+    "not_persian": "متن منبع فارسی نیست (با تأیید، عنوان اصلیِ منبع منتشر می‌شود)",
+    "stream_numbers": "عدد استریم یا چارت دارد؛ منبع و زمانِ عدد را بررسی کنید",
+    "sensitive_ai": "هوش مصنوعی آن را خبر حساس دانست",
+    "sensitive_unchecked": "منبع غیرفارسی است و بررسی حساس‌بودن با هوش مصنوعی انجام نشد",
+    "relevance_unsure": "معلوم نیست دربارهٔ رپ فارسی باشد",
 }
 
 

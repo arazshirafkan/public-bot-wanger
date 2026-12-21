@@ -17,7 +17,7 @@ from typing import Any
 from wanger_rapnews.bot.notify import Notifier
 from wanger_rapnews.config.models import AppConfig
 from wanger_rapnews.core.telegram_client import TelegramError
-from wanger_rapnews.enums import JobStatus, PostStatus, SendStatus
+from wanger_rapnews.enums import ArticleStatus, JobStatus, PostStatus, SendStatus
 from wanger_rapnews.ports import BotApi, Clock
 from wanger_rapnews.settings import Settings
 from wanger_rapnews.storage.db import Database
@@ -91,12 +91,26 @@ class Scheduler:
         now = self._clock.now()
         older = now - timedelta(minutes=self._cfg.pipeline.publish.stale_claim_minutes)
         posts: dict[str, str] = {}
+        articles: list[str] = []
         async with self._db.tx() as repos:
             stale = await repos.published.stale_claims(older)
             for row in stale:
                 await repos.published.finish(
                     row, SendStatus.UNCERTAIN, now, error="claimed but never recorded (crash?)"
                 )
+                if row.article_id is not None:  # Phase 2: a public-source article
+                    article = await repos.articles.get(row.article_id)
+                    if article is not None:
+                        if article.status == ArticleStatus.APPROVED.value:
+                            article.status = ArticleStatus.UNCERTAIN.value
+                            article.status_reason = "a send was interrupted"
+                            article.updated_at = now
+                        await repos.logs.add(
+                            "send_uncertain", now, level="error", article_id=article.id,
+                            key=row.idempotency_key, kind=row.kind,
+                        )  # fmt: skip
+                        articles.append(short_id(article.id))
+                    continue
                 if row.telegram_post_id is None:
                     continue
                 post = await repos.posts.get(row.telegram_post_id)
@@ -115,6 +129,12 @@ class Scheduler:
             what = "ویرایش" if kind == "edit" else "ارسال"
             await self._notifier.send(
                 f"⚠️ {what} پست <code>{sid}</code> نیمه‌کاره ماند و معلوم نیست انجام شد یا نه. "
+                "دوباره فرستاده نمی‌شود (تا تکراری نشود)؛ لطفاً کانال مقصد را بررسی کنید. "
+                f"جزئیات: /post {sid}"
+            )
+        for sid in dict.fromkeys(articles):
+            await self._notifier.send(
+                f"⚠️ ارسال خبر <code>{sid}</code> نیمه‌کاره ماند و معلوم نیست انجام شد یا نه. "
                 "دوباره فرستاده نمی‌شود (تا تکراری نشود)؛ لطفاً کانال مقصد را بررسی کنید. "
                 f"جزئیات: /post {sid}"
             )
@@ -170,6 +190,7 @@ class Scheduler:
                 updates_before=now - timedelta(days=retention.updates_days),
                 logs_before=now - timedelta(days=retention.logs_days),
                 jobs_before=now - timedelta(days=retention.jobs_days),
+                health_before=now - timedelta(days=self._cfg.pipeline.sources.health_days),
             )
             await repos.settings.set(PURGE_KEY, now.isoformat(), now)
         if any(counts.values()):

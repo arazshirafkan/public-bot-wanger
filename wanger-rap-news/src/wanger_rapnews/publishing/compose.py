@@ -16,7 +16,8 @@ from wanger_rapnews.ingestion.extract import MediaItem
 from wanger_rapnews.publishing.entities import entities_to_html
 from wanger_rapnews.publishing.planner import PlanInput
 from wanger_rapnews.publishing.render import Attribution, Renderer, plain_to_html
-from wanger_rapnews.storage.models import Channel, TelegramPost
+from wanger_rapnews.sources.articles import site_of
+from wanger_rapnews.storage.models import Article, Channel, TelegramPost
 from wanger_rapnews.storage.repositories import Repos
 
 _URL = re.compile(r"https?://[^\s<>\"']+", re.IGNORECASE)
@@ -154,4 +155,69 @@ def plan_input(
         show_caption_above_media=bool((post.meta or {}).get("show_caption_above_media")),
         link_preview=link_preview(post, cfg.pipeline.publish.link_preview),
         item_captions=item_captions(post),
+    )
+
+
+# ---------------------------------------------------------------- Phase 2: public sources
+
+
+def article_parts(article: Article) -> tuple[str, str | None, str]:
+    """(headline, summary, status label) in the mode the article is published in. Without an
+    AI text (COPY, or an admin approved it without one) the source's own headline is used."""
+    status = Verification(article.verification or Verification.UNVERIFIED.value).label_fa
+    mode = Mode(article.mode_used or Mode.COPY.value)
+    output = article.ai_output or {}
+    if mode.uses_ai and output.get("text"):
+        headline = str(output.get("headline") or "").strip() or article.title
+        return headline, str(output["text"]), status
+    return article.title, None, status
+
+
+def article_site(article: Article) -> str:
+    return article.site_name or site_of(article.url) or "-"
+
+
+def article_plan_input(
+    article: Article,
+    *,
+    destination: Channel,
+    destination_settings: DestinationConfig,
+    renderer: Renderer,
+    cfg: AppConfig,
+    correction: bool = False,
+) -> PlanInput:
+    """One text message: 🎤 headline, summary, the limited excerpt, 📌 status, then the
+    attribution with the article's link (D-18). Telegram shows the article's own link preview
+    (``articles.link_preview: article``) — the bot never copies its picture or text."""
+    headline, summary, status = article_parts(article)
+    body = renderer.article_body(
+        headline=headline,
+        summary=summary,
+        excerpt=article.excerpt,
+        status_label=status,
+        correction=correction,
+    )
+    footer = renderer.article_footer(
+        site_name=article_site(article),
+        url=article.url,
+        cta_text=destination_settings.cta_text,
+        destination_username=destination.username,
+    )
+    preview: dict[str, Any] = (
+        {"url": article.url}
+        if cfg.pipeline.articles.link_preview == "article"
+        else {"is_disabled": True}
+    )
+    return PlanInput(
+        chat_id=destination.chat_id,
+        source_chat_id=0,
+        media=[],
+        body=body,
+        footer=footer,
+        head=None,
+        preserve_media=False,
+        overflow=destination_settings.caption_overflow,
+        can_truncate=True,
+        show_caption_above_media=False,
+        link_preview=preview,
     )

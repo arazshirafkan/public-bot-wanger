@@ -263,6 +263,15 @@ def _validate(settings: Settings, _args: argparse.Namespace) -> int:
             destination_username="destination_channel",
         )
     )
+    renderer.article_body(  # Phase 2: a public-source item
+        headline="عنوان", summary="خلاصه", excerpt="بخشی از متن منبع", status_label="گزارش"
+    )
+    renderer.article_footer(
+        site_name="Example News",
+        url="https://news.example/article",
+        cta_text=config.pipeline.defaults.destination.cta_text,
+        destination_username="destination_channel",
+    )
     missing = PromptBook.load(settings.prompts_dir).missing()
     topics = len(config.classification.sensitive)
     _out(

@@ -351,6 +351,8 @@ class ArticlesConfig(_Strict):
     content_max_chars: int = Field(6000, ge=0)
     #: the verbatim excerpt from the source's own description, cut at a word boundary
     excerpt_max_chars: int = Field(280, ge=0, le=1000)
+    #: the AI's Persian summary of an article: at most this long (a summary, never the article)
+    summary_max_chars: int = Field(600, ge=100, le=2000)
     #: an excerpt in another language than the destination's (an English quote in a Persian
     #: channel) only when this is on
     excerpt_other_languages: bool = False
@@ -358,6 +360,9 @@ class ArticlesConfig(_Strict):
     link_preview: Literal["article", "off"] = "article"
     #: the mode of an admin's /publish <url> (null = the destination's default_mode)
     manual_mode: Mode | None = Mode.SMART
+    #: an article whose AI call failed is tried again after this long (publish.max_attempts
+    #: times in all, then it is a dead letter in /failed); the per-call retries come first
+    ai_retry_minutes: float = Field(15, gt=0)
 
 
 class RelevanceConfig(_Strict):

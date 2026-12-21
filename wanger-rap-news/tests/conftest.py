@@ -13,7 +13,7 @@ from typing import Any
 import pytest
 import sqlalchemy as sa
 
-from tests.fakes import FakeClock, FakeTelegram, NoThrottle, Updates, no_sleep
+from tests.fakes import FakeClock, FakeTelegram, FakeWeb, NoThrottle, Updates, no_sleep
 from wanger_rapnews.ai.provider import AIProvider
 from wanger_rapnews.config.loader import load_config
 from wanger_rapnews.config.models import AppConfig
@@ -23,7 +23,8 @@ from wanger_rapnews.runtime import Runtime, build
 from wanger_rapnews.settings import Settings
 from wanger_rapnews.storage import models  # noqa: F401 — registers the tables
 from wanger_rapnews.storage.db import Database
-from wanger_rapnews.storage.models import TelegramPost
+from wanger_rapnews.storage.models import Article, TelegramPost
+from wanger_rapnews.workers.worker import WORKER_EXCLUDES
 
 ROOT = Path(__file__).resolve().parents[1]
 OWNER = 5557901897  # the owner's id from the spec (only an id: nothing is ever sent to it)
@@ -101,11 +102,15 @@ async def sqlite_db() -> AsyncIterator[Database]:
 class Harness:
     """The whole bot in memory: FakeTelegram, a fake clock, the real services."""
 
-    def __init__(self, rt: Runtime, tg: FakeTelegram, clock: FakeClock) -> None:
+    def __init__(
+        self, rt: Runtime, tg: FakeTelegram, clock: FakeClock, web: FakeWeb | None = None
+    ) -> None:
         self.rt = rt
         self.tg = tg
         self.clock = clock
         self.u = Updates()
+        #: Phase 2: the public web the collector sees (no network)
+        self.web = web or FakeWeb()
 
     # ---------------------------------------------------------------- driving
     async def deliver(self, *payloads: dict[str, Any]) -> None:
@@ -122,7 +127,10 @@ class Harness:
                 pending = await repos.updates.count_pending()
                 moments = [
                     m
-                    for m in (await repos.posts.next_buffer_due(), await repos.jobs.next_due())
+                    for m in (
+                        await repos.posts.next_buffer_due(),
+                        await repos.jobs.next_due(exclude=WORKER_EXCLUDES),  # collector's jobs
+                    )
                     if m is not None
                 ]
             if pending:
@@ -184,6 +192,26 @@ class Harness:
     def destination(self) -> list[dict[str, Any]]:
         return self.tg.sent(DEST_ID)
 
+    # ---------------------------------------------------------------- Phase 2: public sources
+    async def collect(self) -> dict[str, Any]:
+        """One collector cycle (fetch due sources, process their articles), then the worker
+        publishes what was approved."""
+        result = await self.rt.collector.tick()
+        await self.run()
+        return result
+
+    async def articles(self) -> list[Article]:
+        async with self.rt.db.tx() as repos:
+            rows = await repos.session.scalars(
+                sa.select(Article).order_by(Article.created_at, Article.title)
+            )
+            return list(rows)
+
+    async def article_events(self, article: Article) -> list[str]:
+        async with self.rt.db.tx() as repos:
+            logs = await repos.logs.for_article(article.id)
+        return [entry.event for entry in sorted(logs, key=lambda e: e.id)]
+
 
 def make_harness(
     db: Database,
@@ -196,6 +224,7 @@ def make_harness(
 ) -> Harness:
     tg = FakeTelegram()
     clock = FakeClock()
+    web = FakeWeb()
     rt = build(
         settings or make_settings(),
         cfg,
@@ -208,8 +237,10 @@ def make_harness(
         worker_id="test-worker",
         throttle=NoThrottle(),
         sleep=no_sleep,
+        source_http=web.client(),
+        resolver=web.resolver(),
     )
-    return Harness(rt, tg, clock)
+    return Harness(rt, tg, clock, web)
 
 
 @pytest.fixture
