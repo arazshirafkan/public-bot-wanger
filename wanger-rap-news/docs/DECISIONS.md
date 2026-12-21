@@ -19,6 +19,8 @@
 
 ## D-02 — بدون aiogram؛ کلاینت httpx هسته (تفاوت با مشخصات)
 
+**وضعیت:** پذیرفتهٔ مالک (۱۴۰۵/۰۹/۳۰، با تأیید گزارش فاز ۱).
+
 **مشخصات:** aiogram 3.x. **تصمیم:** کلاینت Bot API هستهٔ ربات‌های Wanger (httpx) و یک زنجیرهٔ middleware
 کوچک خودمان (`bot/middlewares.py`: فقط چت خصوصی ← فقط ادمین).
 
@@ -30,6 +32,8 @@
 جایگزینی با aiogram فقط لایهٔ `bot/` و `ingestion/adapter.py` را عوض می‌کند.
 
 ## D-03 — Redis اختیاری؛ PostgreSQL منبع حقیقت (تفاوت با مشخصات)
+
+**وضعیت:** پذیرفتهٔ مالک (۱۴۰۵/۰۹/۳۰، با تأیید گزارش فاز ۱).
 
 **مشخصات:** Redis برای queue، lock، rate limit، dedup و بافر Media Group. **تصمیم:** همهٔ این‌ها در
 PostgreSQL است: صف کارها (`processing_jobs`)، قفل‌ها (`locks`، lease با زمان انقضا)، idempotency (UNIQUE
