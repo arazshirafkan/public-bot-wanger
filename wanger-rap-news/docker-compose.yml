@@ -1,0 +1,92 @@
+# Development and self-hosting (spec §3): `docker compose up -d --build`, then
+# `curl http://127.0.0.1:8080/health`. Secrets come from .env (copy .env.example).
+# One role per service: app (HTTP /health + webhook, the ONE Telegram reader), worker, scheduler.
+# The shared always-on server runs all three roles in one service instead (../deploy/).
+name: wanger-rap-news
+
+x-bot: &bot
+  build: .
+  image: wanger-rap-news:dev
+  env_file: .env
+  environment: &bot-env
+    WANGER_RAPNEWS_DATABASE_URL: postgresql://wanger:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@postgres:5432/wanger_rapnews
+    WANGER_RAPNEWS_REDIS_URL: redis://redis:6379/0
+  init: true                 # signals reach Python: a stop clears the heartbeat at once
+  stop_grace_period: 30s
+  restart: unless-stopped
+
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    environment:
+      POSTGRES_DB: wanger_rapnews
+      POSTGRES_USER: wanger
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U wanger -d wanger_rapnews"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+    restart: unless-stopped
+
+  redis:  # optional (docs/DECISIONS.md D-03): wake-ups and send pacing between the services
+    image: redis:7-alpine
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+    restart: unless-stopped
+
+  migrate:
+    <<: *bot
+    command: ["migrate"]
+    restart: "no"
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  app:
+    <<: *bot
+    command: ["serve", "--roles", "app"]
+    ports:
+      - "127.0.0.1:8080:8080"   # webhook mode: a reverse proxy with TLS in front of this port
+    depends_on: &after-migrate
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-m", "wanger_rapnews", "health", "--roles", "app"]
+      interval: 1m
+      timeout: 30s
+      start_period: 1m
+      retries: 3
+
+  worker:
+    <<: *bot
+    command: ["serve", "--roles", "worker"]
+    depends_on: *after-migrate
+    healthcheck:
+      test: ["CMD", "python", "-m", "wanger_rapnews", "health", "--roles", "worker"]
+      interval: 1m
+      timeout: 30s
+      start_period: 1m
+      retries: 3
+
+  scheduler:
+    <<: *bot
+    command: ["serve", "--roles", "scheduler"]
+    depends_on: *after-migrate
+    healthcheck:
+      test: ["CMD", "python", "-m", "wanger_rapnews", "health", "--roles", "scheduler"]
+      interval: 1m
+      timeout: 30s
+      start_period: 1m
+      retries: 3
+
+volumes:
+  pgdata:
