@@ -7,7 +7,15 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from wanger_rapnews.enums import CaptionOverflow, Category, EditBehavior, EditFallback, Mode
+from wanger_rapnews.enums import (
+    CaptionOverflow,
+    Category,
+    EditBehavior,
+    EditFallback,
+    Mode,
+    Reliability,
+    SourceScope,
+)
 
 
 class _Strict(BaseModel):
@@ -133,10 +141,12 @@ class NoticesConfig(_Strict):
 
 
 class AIConfig(_Strict):
-    """Phase 1: no real provider (``none``): REWRITE / SUMMARIZE / SMART go to a human.
-    Tests inject ``FakeAIProvider``. Phase 2 adds providers (docs/DECISIONS.md D-07)."""
+    """The AI layer (spec §9). ``none`` (Phase 1 default, D-07): AI modes go to a human.
+    ``gemini`` (Phase 2, D-21): Google Gemini over REST with the bot's own key
+    (``WANGER_RAPNEWS_GEMINI_API_KEY``). Without the key the bot runs as ``none`` and says so in
+    ``/status`` and ``doctor``. Tests inject ``FakeAIProvider``."""
 
-    provider: Literal["none"] = "none"
+    provider: Literal["none", "gemini"] = "none"
     timeout_seconds: float = Field(30, gt=0)
     max_attempts: int = Field(2, ge=1, le=5)
     max_input_chars: int = Field(6000, ge=500)
@@ -144,6 +154,38 @@ class AIConfig(_Strict):
     max_summary_ratio: float = Field(0.8, gt=0, le=1)
     #: SMART: a source longer than this is summarized, a shorter one rewritten
     smart_summary_chars: int = Field(700, ge=100)
+    # ---- Phase 2: the provider (Gemini values follow Wanger News, which runs the same models)
+    model: str = Field("gemini-3.5-flash-lite", min_length=1, max_length=64)
+    #: tried in order when the model answers "overloaded" (HTTP 500 / 503 / 504)
+    fallback_models: list[str] = Field(default_factory=lambda: ["gemini-3.6-flash"])
+    api_base: str = "https://generativelanguage.googleapis.com/v1beta"
+    #: json_schema: the answer's JSON schema is sent as responseJsonSchema (and is always in the
+    #: prompt too); prompt_only: only in the prompt (for a model that refuses the field)
+    schema_mode: Literal["json_schema", "prompt_only"] = "json_schema"
+    thinking_level: str | None = "minimal"
+    temperature: float = Field(0.2, ge=0, le=2)
+    max_output_tokens: int = Field(4096, ge=256)
+    #: free-tier friendly budget: at most this many calls a day (the day of the provider's
+    #: quota, see quota_reset_timezone) and per minute; over budget, articles wait and channel
+    #: posts go to a human (D-21)
+    max_calls_per_day: int = Field(150, ge=0)
+    requests_per_minute: int = Field(8, ge=1, le=600)
+    quota_reset_timezone: str = "America/Los_Angeles"
+    #: an article that met an exhausted budget is looked at again after this long
+    budget_retry_minutes: float = Field(30, gt=0)
+    #: AI check for sensitive topics (golden rule 8) besides the keyword rules: for sources that
+    #: are not in Persian (the keyword lists are mostly Persian), always, or never
+    sensitive_check: Literal["non_persian", "always", "off"] = "non_persian"
+    #: planning only (the free tier costs nothing): USD per million tokens
+    price_input_per_million: float = Field(0.30, ge=0)
+    price_output_per_million: float = Field(2.50, ge=0)
+
+    @field_validator("api_base")
+    @classmethod
+    def _https(cls, value: str) -> str:
+        if not value.startswith("https://"):
+            raise ValueError("ai.api_base must be an https:// URL")
+        return value.rstrip("/")
 
 
 class SourceDefaults(_Strict):
@@ -157,6 +199,8 @@ class SourceDefaults(_Strict):
     require_review: bool = False
     edit_behavior: EditBehavior = EditBehavior.UPDATE_DESTINATION
     priority: int = Field(50, ge=0, le=100)
+    #: Phase 2 (D-20): caps the «📌 وضعیت» line of AI modes; ``official`` allows «رسمی»
+    reliability: Reliability = Reliability.MEDIUM
 
 
 class DestinationDefaults(_Strict):
@@ -183,6 +227,135 @@ class TemplatesConfig(_Strict):
     attribution: str = "attribution.fa.html.j2"
     #: the attribution + CTA block must never be cut: it may use at most this much of a caption
     attribution_max_chars: int = Field(400, ge=50, le=900)
+    #: Phase 2: a public-source item (🎤 headline, summary, excerpt, 📌 status) and its
+    #: attribution (📰 source, 🔗 link to the article, CTA)
+    article: str = "article.fa.html.j2"
+    article_attribution: str = "article_attribution.fa.html.j2"
+
+
+# ------------------------------------------------------------------ Phase 2: public sources
+
+
+class HttpConfig(_Strict):
+    """Outbound HTTP for public sources (copied from Wanger News' core; D-17). Every hop of every
+    request goes through the SSRF guard; the connection goes to the address the guard checked."""
+
+    #: no personal data, no repository link: a plain product name (robots.txt groups match it)
+    user_agent: str = Field("WangerRapNewsBot/0.2 (RSS reader)", min_length=3, max_length=200)
+    robots_user_agent: str = Field("WangerRapNewsBot", min_length=3, max_length=64)
+    timeout_seconds: float = Field(15, gt=0, le=120)
+    connect_timeout_seconds: float = Field(10, gt=0, le=60)
+    max_response_bytes: int = Field(3_000_000, ge=10_000, le=50_000_000)
+    max_redirects: int = Field(5, ge=0, le=10)
+    retries: int = Field(1, ge=0, le=5)
+    backoff_base_seconds: float = Field(1, ge=0)
+    backoff_max_seconds: float = Field(10, ge=0)
+    #: a 429 / 503 asking to wait longer than this is not waited for (the next fetch is later)
+    retry_after_max_seconds: float = Field(30, ge=0)
+    allowed_ports: list[int] = Field(default_factory=lambda: [80, 443])
+    #: robots.txt is fetched again after this long (per source; RFC 9309 allows a day)
+    robots_cache_hours: float = Field(24, gt=0, le=168)
+    #: a robots.txt Crawl-delay longer than this is capped (a page fetch never waits longer)
+    max_crawl_delay_seconds: float = Field(10, ge=0, le=120)
+
+
+class UrlPolicyConfig(_Strict):
+    """Which query parameters are tracking noise (removed for duplicate detection)."""
+
+    tracking_params: list[str] = Field(
+        default_factory=lambda: [
+            "fbclid", "gclid", "dclid", "msclkid", "yclid", "mc_cid", "mc_eid", "igshid",
+            "ref", "ref_src", "spm", "cmpid", "ocid",
+        ]
+    )  # fmt: skip
+    tracking_prefixes: list[str] = Field(
+        default_factory=lambda: ["utm_", "at_", "ns_", "pk_", "mtm_", "hsa_", "oly_"]
+    )
+    strip_host_prefixes: list[str] = Field(default_factory=lambda: ["www.", "m.", "amp."])
+
+
+class WebSourcesConfig(_Strict):
+    """Web sources (a page that lists articles; D-15): only with robots.txt allowing it and the
+    admin's confirmation that the site's terms allow it."""
+
+    max_links_per_fetch: int = Field(10, ge=1, le=50)
+    #: pause between two pages of one site (robots.txt Crawl-delay wins when it is longer)
+    per_host_delay_seconds: float = Field(2, ge=0, le=60)
+    #: how much of an article page's body may be used as AI input (never published, D-18)
+    body_paragraphs: int = Field(8, ge=0, le=50)
+
+
+class SourceRowDefaults(_Strict):
+    """A newly added public source (``/addsource``), changeable with ``/source <id> …``."""
+
+    reliability: Reliability = Reliability.MEDIUM
+    priority: int = Field(50, ge=0, le=100)
+    scope: SourceScope = SourceScope.MIXED
+    #: SMART: a short Persian summary (spec §11); None = the destination's default_mode
+    mode: Mode | None = Mode.SMART
+    require_review: bool = False
+    fetch_interval_minutes: int = Field(30, ge=5, le=1440)
+
+
+class SourcesConfig(_Strict):
+    """Public sources (spec §11, Phase 2): RSS / Atom feeds and web pages (D-15 … D-19)."""
+
+    #: the collector (scheduler role) looks for due sources and articles this often
+    tick_seconds: float = Field(30, gt=0)
+    #: per collector cycle: at most this many sources fetched / articles processed, and the cycle
+    #: stops starting new work after this many seconds (a slow AI never blocks the scheduler)
+    sources_per_tick: int = Field(5, ge=1, le=100)
+    articles_per_tick: int = Field(10, ge=1, le=200)
+    tick_budget_seconds: float = Field(50, gt=0)
+    min_interval_minutes: int = Field(10, ge=1)
+    #: a failing source is tried after interval × 2^failures, at most this long
+    max_backoff_minutes: int = Field(720, ge=10)
+    #: the admins are told once when a source failed this many times in a row
+    notify_after_failures: int = Field(3, ge=1)
+    max_entries_per_fetch: int = Field(50, ge=1, le=500)
+    #: older items are stored as ``ignored_old`` and never published
+    max_age_hours: float = Field(48, gt=0)
+    #: a publication date further in the future than this is clamped to the fetch time
+    max_future_skew_minutes: float = Field(30, ge=0)
+    #: what to do with the items already in a source on its first fetch (D-16): ``baseline``
+    #: marks them seen (nothing old floods the channel), ``recent`` processes those younger
+    #: than max_age_hours
+    first_fetch: Literal["baseline", "recent"] = "baseline"
+    health_days: int = Field(30, ge=1)
+    http: HttpConfig = Field(default_factory=HttpConfig)
+    url_policy: UrlPolicyConfig = Field(default_factory=UrlPolicyConfig)
+    web: WebSourcesConfig = Field(default_factory=WebSourcesConfig)
+    defaults: SourceRowDefaults = Field(default_factory=SourceRowDefaults)
+
+
+class ArticlesConfig(_Strict):
+    """How a public-source item is stored and published (D-18): only a headline, a short
+    summary, a limited excerpt and the link — never the article itself."""
+
+    min_title_chars: int = Field(8, ge=1)
+    title_max_chars: int = Field(300, ge=20, le=1000)
+    description_max_chars: int = Field(4000, ge=100)
+    #: body text kept as AI input only (never published, never for paywalled pages)
+    content_max_chars: int = Field(6000, ge=0)
+    #: the verbatim excerpt from the source's own description, cut at a word boundary
+    excerpt_max_chars: int = Field(280, ge=0, le=1000)
+    #: an excerpt in another language than the destination's (an English quote in a Persian
+    #: channel) only when this is on
+    excerpt_other_languages: bool = False
+    #: article: Telegram shows the article page's own preview; off: no preview
+    link_preview: Literal["article", "off"] = "article"
+    #: the mode of an admin's /publish <url> (null = the destination's default_mode)
+    manual_mode: Mode | None = Mode.SMART
+
+
+class RelevanceConfig(_Strict):
+    """The Persian-rap relevance filter for ``mixed`` sources (D-19). The words are in
+    ``classification.yaml`` (``relevance`` = topic, ``persian_context``, ``artists``)."""
+
+    #: an AI answer "this is Persian rap" counts only with at least this confidence
+    ai_min_confidence: int = Field(60, ge=0, le=100)
+    #: an item the rules cannot decide, when no AI can: left out (default) or sent to a human
+    unsure_without_ai: Literal["ignore", "review"] = "ignore"
 
 
 class PipelineConfig(_Strict):
@@ -198,6 +371,9 @@ class PipelineConfig(_Strict):
     ai: AIConfig = Field(default_factory=AIConfig)
     defaults: DefaultsConfig = Field(default_factory=DefaultsConfig)
     templates: TemplatesConfig = Field(default_factory=TemplatesConfig)
+    sources: SourcesConfig = Field(default_factory=SourcesConfig)
+    articles: ArticlesConfig = Field(default_factory=ArticlesConfig)
+    relevance: RelevanceConfig = Field(default_factory=RelevanceConfig)
 
 
 class SensitiveTopic(_Strict):
@@ -213,9 +389,30 @@ class ClassificationConfig(_Strict):
     rumor: list[str] = Field(default_factory=list)
     hedge: list[str] = Field(default_factory=list)
     categories: dict[Category, list[str]] = Field(default_factory=dict)
+    #: Persian rap / hip-hop words (the topic signal of the relevance filter, D-19)
     relevance: list[str] = Field(default_factory=list)
+    #: Phase 2: a Persian context for text in other languages (Iran, Persian, Farsi …)
+    persian_context: list[str] = Field(default_factory=list)
+    #: Phase 2: stage names (any script); a match counts as topic AND context
+    artists: list[str] = Field(default_factory=list)
+
+
+class Term(_Strict):
+    """One entry of the terminology dictionary (spec §11): the source term and its Persian."""
+
+    term: str = Field(min_length=1, max_length=100)
+    fa: str = Field(min_length=1, max_length=100)
+    note: str | None = Field(None, max_length=300)
+
+
+class TerminologyConfig(_Strict):
+    """``config/terminology.yaml``: the defaults; admins add, change or switch off terms with
+    /addterm and /removeterm (stored in the ``terminology`` table, which wins; D-23)."""
+
+    terms: list[Term] = Field(default_factory=list)
 
 
 class AppConfig(_Strict):
     pipeline: PipelineConfig = Field(default_factory=PipelineConfig)
     classification: ClassificationConfig = Field(default_factory=ClassificationConfig)
+    terminology: TerminologyConfig = Field(default_factory=TerminologyConfig)

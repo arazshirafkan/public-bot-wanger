@@ -7,17 +7,25 @@ from __future__ import annotations
 import uuid
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import sqlalchemy as sa
 from sqlalchemy.dialects import postgresql, sqlite
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from wanger_rapnews.enums import ChannelRole, JobStatus, PostStatus, SendStatus
+from wanger_rapnews.enums import (
+    ArticleStatus,
+    ChannelRole,
+    JobStatus,
+    PostStatus,
+    SendStatus,
+    SourceKind,
+)
 from wanger_rapnews.storage.models import (
     Admin,
     AIRun,
+    Article,
     BotMessage,
     Channel,
     DestinationSettings,
@@ -25,10 +33,15 @@ from wanger_rapnews.storage.models import (
     ProcessingJob,
     PublishedPost,
     Setting,
+    Source,
     SourceChannelSettings,
+    SourceHealth,
+    Summary,
     SystemLog,
     TelegramPost,
     TelegramUpdate,
+    TerminologyTerm,
+    Translation,
 )
 
 #: posts a newer copy is compared with (a failed post never reached the destination)
@@ -39,6 +52,18 @@ SEEN_STATUSES = (
     PostStatus.REJECTED.value,
     PostStatus.UNCERTAIN.value,
     PostStatus.IGNORED_DUPLICATE.value,
+)
+
+
+#: articles a newer one is compared with (Phase 2): the same as posts, plus "irrelevant" is not
+#: a reason to publish a copy of it either
+SEEN_ARTICLE_STATUSES = (
+    ArticleStatus.PENDING_REVIEW.value,
+    ArticleStatus.APPROVED.value,
+    ArticleStatus.PUBLISHED.value,
+    ArticleStatus.REJECTED.value,
+    ArticleStatus.UNCERTAIN.value,
+    ArticleStatus.IGNORED_DUPLICATE.value,
 )
 
 
@@ -421,6 +446,7 @@ class PublishedRepo:
         max_attempts: int,
         mode_used: str | None = None,
         details: dict[str, Any] | None = None,
+        article_id: uuid.UUID | None = None,
     ) -> PublishedPost | None:
         """Atomically take the right to send. None → already sent, uncertain, or held."""
         stmt = (
@@ -428,6 +454,7 @@ class PublishedRepo:
             .values(
                 idempotency_key=key,
                 telegram_post_id=post_id,
+                article_id=article_id,
                 kind=kind,
                 destination_chat_id=chat_id,
                 destination_message_ids=[],
@@ -516,6 +543,23 @@ class PublishedRepo:
         )
         return len(rows.all())
 
+    async def reset_failed_article(self, article_id: uuid.UUID, now: datetime) -> int:
+        """/retry of an article: like ``reset_failed`` (never a sent or uncertain send)."""
+        rows = await self.s.execute(
+            sa.update(PublishedPost)
+            .where(
+                PublishedPost.article_id == article_id,
+                PublishedPost.status == SendStatus.FAILED.value,
+            )
+            .values(attempts=0, updated_at=now)
+            .returning(PublishedPost.id)
+        )
+        return len(rows.all())
+
+    async def for_article(self, article_id: uuid.UUID) -> list[PublishedPost]:
+        stmt = sa.select(PublishedPost).where(PublishedPost.article_id == article_id)
+        return list((await self.s.scalars(stmt.order_by(PublishedPost.id))).all())
+
     async def set_text(self, row_id: int, text: str | None, now: datetime) -> None:
         await self.s.execute(
             sa.update(PublishedPost)
@@ -592,6 +636,7 @@ class JobRepo:
         max_attempts: int,
         run_after: datetime | None = None,
         details: dict[str, Any] | None = None,
+        article_id: uuid.UUID | None = None,
     ) -> bool:
         """False when a job with this key exists (enqueueing twice is harmless)."""
         stmt = (
@@ -600,6 +645,7 @@ class JobRepo:
                 job_key=key,
                 kind=kind,
                 telegram_post_id=post_id,
+                article_id=article_id,
                 status=JobStatus.PENDING.value,
                 attempts=0,
                 max_attempts=max_attempts,
@@ -633,14 +679,35 @@ class JobRepo:
         )
         return result.first() is not None
 
-    async def claim_due(self, now: datetime, worker: str, limit: int) -> list[ProcessingJob]:
-        due = (
-            sa.select(ProcessingJob.id)
-            .where(
+    @staticmethod
+    def _kinds(stmt: Any, kinds: Sequence[str] | None, exclude: Sequence[str]) -> Any:
+        """Only these kinds / not these kinds (the worker leaves ``article`` jobs to the
+        collector, D-22)."""
+        if kinds is not None:
+            stmt = stmt.where(ProcessingJob.kind.in_(list(kinds)))
+        if exclude:
+            stmt = stmt.where(ProcessingJob.kind.not_in(list(exclude)))
+        return stmt
+
+    async def claim_due(
+        self,
+        now: datetime,
+        worker: str,
+        limit: int,
+        *,
+        kinds: Sequence[str] | None = None,
+        exclude: Sequence[str] = (),
+    ) -> list[ProcessingJob]:
+        due = self._kinds(
+            sa.select(ProcessingJob.id).where(
                 ProcessingJob.status.in_([JobStatus.PENDING.value, JobStatus.FAILED.value]),
                 ProcessingJob.run_after <= now,
-            )
-            .order_by(ProcessingJob.run_after, ProcessingJob.id)
+            ),
+            kinds,
+            exclude,
+        )
+        due = (
+            due.order_by(ProcessingJob.run_after, ProcessingJob.id)
             .limit(limit)
             .with_for_update(skip_locked=True)
         )
@@ -732,6 +799,22 @@ class JobRepo:
             )
         )
 
+    async def cancel_for_article(self, article_id: uuid.UUID, kind: str, now: datetime) -> None:
+        await self.s.execute(
+            sa.update(ProcessingJob)
+            .where(
+                ProcessingJob.article_id == article_id,
+                ProcessingJob.kind == kind,
+                ProcessingJob.status.in_([JobStatus.PENDING.value, JobStatus.FAILED.value]),
+            )
+            .values(
+                status=JobStatus.DONE.value,
+                finished_at=now,
+                updated_at=now,
+                details={"cancelled": True},
+            )
+        )
+
     async def wake(self, kind: str, now: datetime) -> None:
         """Waiting jobs of this kind may run at once (a destination was set, /resume)."""
         await self.s.execute(
@@ -759,12 +842,14 @@ class JobRepo:
         )
         return list((await self.s.scalars(stmt)).all())
 
-    async def next_due(self) -> datetime | None:
-        return await self.s.scalar(
-            sa.select(sa.func.min(ProcessingJob.run_after)).where(
-                ProcessingJob.status.in_([JobStatus.PENDING.value, JobStatus.FAILED.value])
-            )
+    async def next_due(
+        self, *, kinds: Sequence[str] | None = None, exclude: Sequence[str] = ()
+    ) -> datetime | None:
+        stmt = sa.select(sa.func.min(ProcessingJob.run_after)).where(
+            ProcessingJob.status.in_([JobStatus.PENDING.value, JobStatus.FAILED.value])
         )
+        result: datetime | None = await self.s.scalar(self._kinds(stmt, kinds, exclude))
+        return result
 
     async def counts(self) -> dict[str, int]:
         stmt = sa.select(ProcessingJob.status, sa.func.count()).group_by(ProcessingJob.status)
@@ -794,6 +879,28 @@ class AIRunRepo:
         self.s.add(run)
         await self.s.flush()
 
+    async def count_calls_since(self, since: datetime, provider: str) -> int:
+        """Calls that reached the provider (the daily budget, D-21): not the ones refused
+        before sending (``unavailable``, ``quota``)."""
+        return int(
+            await self.s.scalar(
+                sa.select(sa.func.count())
+                .select_from(AIRun)
+                .where(
+                    AIRun.created_at >= since,
+                    AIRun.provider == provider,
+                    AIRun.status.in_(["ok", "error"]),
+                )
+            )
+            or 0
+        )
+
+    async def for_article(self, article_id: uuid.UUID, limit: int = 50) -> list[AIRun]:
+        stmt = (
+            sa.select(AIRun).where(AIRun.article_id == article_id).order_by(AIRun.id).limit(limit)
+        )
+        return list((await self.s.scalars(stmt)).all())
+
 
 class LogRepo:
     """``system_logs``: the per-post log (spec acceptance 13) and important events."""
@@ -808,6 +915,7 @@ class LogRepo:
         *,
         level: str = "info",
         post_id: uuid.UUID | None = None,
+        article_id: uuid.UUID | None = None,
         **context: Any,
     ) -> None:
         self.s.add(
@@ -816,10 +924,20 @@ class LogRepo:
                 level=level,
                 event=event[:100],
                 telegram_post_id=post_id,
+                article_id=article_id,
                 context=_jsonable(context) or None,
             )
         )
         await self.s.flush()
+
+    async def for_article(self, article_id: uuid.UUID, limit: int = 50) -> list[SystemLog]:
+        stmt = (
+            sa.select(SystemLog)
+            .where(SystemLog.article_id == article_id)
+            .order_by(SystemLog.id)
+            .limit(limit)
+        )
+        return list((await self.s.scalars(stmt)).all())
 
     async def for_post(self, post_id: uuid.UUID, limit: int = 50) -> list[SystemLog]:
         stmt = (
@@ -917,9 +1035,18 @@ class MaintenanceRepo:
         self.s = session
 
     async def purge(
-        self, *, updates_before: datetime, logs_before: datetime, jobs_before: datetime
+        self,
+        *,
+        updates_before: datetime,
+        logs_before: datetime,
+        jobs_before: datetime,
+        health_before: datetime | None = None,
     ) -> dict[str, int]:
         out = {}
+        if health_before is not None:
+            out["source_health"] = await self._delete(
+                sa.delete(SourceHealth).where(SourceHealth.fetched_at < health_before)
+            )
         out["telegram_updates"] = await self._delete(
             sa.delete(TelegramUpdate).where(
                 TelegramUpdate.processed_at.is_not(None),
@@ -942,6 +1069,351 @@ class MaintenanceRepo:
         return len(rows)
 
 
+# ------------------------------------------------------------------ Phase 2: public sources
+
+
+@dataclass(frozen=True, slots=True)
+class HealthSummary:
+    fetches: int
+    failures: int
+    new_items: int
+    last_status: str | None
+
+
+class SourceRepo:
+    """``sources`` and ``source_health`` (public sources, Phase 2)."""
+
+    def __init__(self, session: AsyncSession) -> None:
+        self.s = session
+
+    async def get(self, source_id: int) -> Source | None:
+        return await self.s.get(Source, source_id)
+
+    async def get_for_update(self, source_id: int) -> Source | None:
+        return await self.s.scalar(
+            sa.select(Source).where(Source.id == source_id).with_for_update()
+        )
+
+    async def by_url_key(self, url_key: str) -> Source | None:
+        return await self.s.scalar(sa.select(Source).where(Source.url_key == url_key))
+
+    async def add(self, values: dict[str, Any]) -> Source | None:
+        """None when this URL is a source already (two admins adding it at once included)."""
+        stmt = (
+            _insert(self.s, Source)
+            .values(**values)
+            .on_conflict_do_nothing(index_elements=["url_key"])
+            .returning(Source.id)
+        )
+        row = (await self.s.execute(stmt)).first()
+        return None if row is None else await self.s.get(Source, row[0])
+
+    async def all(self, *, active_only: bool = False) -> list[Source]:
+        stmt = sa.select(Source)
+        if active_only:
+            stmt = stmt.where(Source.active.is_(True))
+        return list((await self.s.scalars(stmt.order_by(Source.id))).all())
+
+    @staticmethod
+    def _fetchable() -> Any:
+        """Active, and a web source only with the admin's terms confirmation (D-15)."""
+        return sa.and_(
+            Source.active.is_(True),
+            sa.or_(Source.kind == SourceKind.RSS.value, Source.terms_ok.is_(True)),
+        )
+
+    async def due(self, now: datetime, limit: int) -> list[Source]:
+        stmt = (
+            sa.select(Source)
+            .where(
+                self._fetchable(),
+                sa.or_(Source.next_fetch_at.is_(None), Source.next_fetch_at <= now),
+            )
+            .order_by(Source.priority.desc(), Source.next_fetch_at, Source.id)
+            .limit(limit)
+            .with_for_update(skip_locked=True)
+        )
+        return list((await self.s.scalars(stmt)).all())
+
+    async def next_due(self) -> datetime | None:
+        """The next fetch time; a source never fetched is due now (None → nothing to fetch)."""
+        never = await self.s.scalar(
+            sa.select(sa.func.count())
+            .select_from(Source)
+            .where(self._fetchable(), Source.next_fetch_at.is_(None))
+        )
+        if never:
+            return datetime.min.replace(tzinfo=UTC)
+        result: datetime | None = await self.s.scalar(
+            sa.select(sa.func.min(Source.next_fetch_at)).where(self._fetchable())
+        )
+        return result
+
+    async def add_health(self, row: SourceHealth) -> None:
+        self.s.add(row)
+        await self.s.flush()
+
+    async def health(self, since: datetime) -> dict[int, HealthSummary]:
+        stmt = (
+            sa.select(
+                SourceHealth.source_id,
+                sa.func.count(),
+                sa.func.sum(sa.case((SourceHealth.status.in_(["ok", "not_modified"]), 0), else_=1)),
+                sa.func.sum(SourceHealth.new_items),
+            )
+            .where(SourceHealth.fetched_at >= since)
+            .group_by(SourceHealth.source_id)
+        )
+        out: dict[int, HealthSummary] = {}
+        for source_id, fetches, failures, new in (await self.s.execute(stmt)).all():
+            out[int(source_id)] = HealthSummary(
+                int(fetches), int(failures or 0), int(new or 0), None
+            )
+        last = (
+            sa.select(SourceHealth.source_id, SourceHealth.status)
+            .where(SourceHealth.fetched_at >= since)
+            .order_by(SourceHealth.source_id, SourceHealth.id.desc())
+        )
+        seen: set[int] = set()
+        for source_id, status in (await self.s.execute(last)).all():
+            key = int(source_id)
+            if key in seen or key not in out:
+                continue
+            seen.add(key)
+            item = out[key]
+            out[key] = HealthSummary(item.fetches, item.failures, item.new_items, str(status))
+        return out
+
+    async def recent_health(self, source_id: int, limit: int = 5) -> list[SourceHealth]:
+        stmt = (
+            sa.select(SourceHealth)
+            .where(SourceHealth.source_id == source_id)
+            .order_by(SourceHealth.id.desc())
+            .limit(limit)
+        )
+        return list((await self.s.scalars(stmt)).all())
+
+
+class ArticleRepo:
+    """``articles``: public-source items (Phase 2). Same shapes as ``PostRepo``."""
+
+    def __init__(self, session: AsyncSession) -> None:
+        self.s = session
+
+    async def get(self, article_id: uuid.UUID) -> Article | None:
+        return await self.s.get(Article, article_id)
+
+    async def get_for_update(self, article_id: uuid.UUID) -> Article | None:
+        return await self.s.scalar(
+            sa.select(Article).where(Article.id == article_id).with_for_update()
+        )
+
+    async def by_short_id(self, prefix: str, limit: int = 3) -> list[Article]:
+        text = sa.cast(Article.id, sa.String)
+        stmt = sa.select(Article).where(text.like(f"{prefix[:8]}%")).limit(limit)
+        rows = list((await self.s.scalars(stmt)).all())
+        return [r for r in rows if r.id.hex.startswith(prefix)]
+
+    async def by_url_key(self, url_key: str) -> Article | None:
+        return await self.s.scalar(sa.select(Article).where(Article.url_key == url_key))
+
+    async def known_url_keys(self, keys: Iterable[str]) -> set[str]:
+        wanted = list(dict.fromkeys(keys))
+        if not wanted:
+            return set()
+        rows = await self.s.scalars(sa.select(Article.url_key).where(Article.url_key.in_(wanted)))
+        return set(rows.all())
+
+    async def insert(self, values: dict[str, Any]) -> Article | None:
+        """None when the article is stored already (same canonical URL, or the same guid of the
+        same source): a feed repeats its entries on every fetch."""
+        stmt = (
+            _insert(self.s, Article).values(**values).on_conflict_do_nothing().returning(Article.id)
+        )
+        row = (await self.s.execute(stmt)).first()
+        return None if row is None else await self.s.get(Article, row[0])
+
+    async def exact_match(
+        self, content_hash: str, since: datetime, exclude: uuid.UUID
+    ) -> Article | None:
+        return await self.s.scalar(
+            sa.select(Article)
+            .where(
+                Article.content_hash == content_hash,
+                Article.id != exclude,
+                Article.created_at >= since,
+                Article.status.in_(SEEN_ARTICLE_STATUSES),
+            )
+            .order_by(Article.created_at)
+            .limit(1)
+        )
+
+    async def near_candidates(
+        self, since: datetime, exclude: uuid.UUID, limit: int
+    ) -> list[NearCandidate]:
+        stmt = (
+            sa.select(Article.id, Article.simhash, Article.duplicate_of)
+            .where(
+                Article.simhash.is_not(None),
+                Article.id != exclude,
+                Article.created_at >= since,
+                Article.status.in_(SEEN_ARTICLE_STATUSES),
+            )
+            .order_by(Article.created_at.desc())
+            .limit(limit)
+        )
+        return [
+            NearCandidate(id=r[0], simhash=int(r[1]), duplicate_of=r[2])
+            for r in (await self.s.execute(stmt)).all()
+            if r[1] is not None
+        ]
+
+    async def by_status(self, status: ArticleStatus, limit: int) -> list[Article]:
+        stmt = (
+            sa.select(Article)
+            .where(Article.status == status.value)
+            .order_by(Article.created_at)
+            .limit(limit)
+        )
+        return list((await self.s.scalars(stmt)).all())
+
+    async def count_status(self, status: ArticleStatus) -> int:
+        return int(
+            await self.s.scalar(
+                sa.select(sa.func.count())
+                .select_from(Article)
+                .where(Article.status == status.value)
+            )
+            or 0
+        )
+
+    async def needing_cards(self, limit: int) -> list[Article]:
+        """Articles waiting for a human whose review card was not sent yet."""
+        stmt = (
+            sa.select(Article)
+            .where(Article.status == ArticleStatus.PENDING_REVIEW.value)
+            .order_by(Article.created_at)
+            .limit(limit * 5)
+        )
+        out = [a for a in (await self.s.scalars(stmt)).all() if not (a.review or {}).get("cards")]
+        return out[:limit]
+
+    async def status_counts(self, since: datetime | None = None) -> dict[str, int]:
+        stmt = sa.select(Article.status, sa.func.count()).group_by(Article.status)
+        if since is not None:
+            stmt = stmt.where(Article.created_at >= since)
+        return {str(k): int(v) for k, v in (await self.s.execute(stmt)).all()}
+
+    async def counts_by_source(self, since: datetime) -> dict[int, dict[str, int]]:
+        stmt = (
+            sa.select(Article.source_id, Article.status, sa.func.count())
+            .where(Article.created_at >= since, Article.source_id.is_not(None))
+            .group_by(Article.source_id, Article.status)
+        )
+        out: dict[int, dict[str, int]] = {}
+        for source_id, status, count in (await self.s.execute(stmt)).all():
+            if source_id is not None:
+                out.setdefault(int(source_id), {})[str(status)] = int(count)
+        return out
+
+    async def recent_for_source(self, source_id: int, limit: int) -> list[Article]:
+        stmt = (
+            sa.select(Article)
+            .where(Article.source_id == source_id)
+            .order_by(Article.created_at.desc())
+            .limit(limit)
+        )
+        return list((await self.s.scalars(stmt)).all())
+
+    async def last_published(self) -> Article | None:
+        return await self.s.scalar(
+            sa.select(Article)
+            .where(Article.published_at.is_not(None))
+            .order_by(Article.published_at.desc())
+            .limit(1)
+        )
+
+
+class AITextRepo:
+    """``translations`` and ``summaries``: every AI text with its model and prompt (D-24)."""
+
+    def __init__(self, session: AsyncSession) -> None:
+        self.s = session
+
+    async def add_translation(self, row: Translation) -> None:
+        self.s.add(row)
+        await self.s.flush()
+
+    async def add_summary(self, row: Summary) -> None:
+        self.s.add(row)
+        await self.s.flush()
+
+    async def summaries_for_article(self, article_id: uuid.UUID) -> list[Summary]:
+        stmt = sa.select(Summary).where(Summary.article_id == article_id).order_by(Summary.id)
+        return list((await self.s.scalars(stmt)).all())
+
+    async def translations_for_article(self, article_id: uuid.UUID) -> list[Translation]:
+        stmt = (
+            sa.select(Translation)
+            .where(Translation.article_id == article_id)
+            .order_by(Translation.id)
+        )
+        return list((await self.s.scalars(stmt)).all())
+
+
+class TerminologyRepo:
+    """``terminology``: the admins' terms (they win over config/terminology.yaml, D-23)."""
+
+    def __init__(self, session: AsyncSession) -> None:
+        self.s = session
+
+    async def all(self) -> list[TerminologyTerm]:
+        rows = await self.s.scalars(sa.select(TerminologyTerm).order_by(TerminologyTerm.term_key))
+        return list(rows.all())
+
+    async def get(self, term_key: str) -> TerminologyTerm | None:
+        return await self.s.scalar(
+            sa.select(TerminologyTerm).where(TerminologyTerm.term_key == term_key)
+        )
+
+    async def upsert(
+        self,
+        *,
+        term: str,
+        term_key: str,
+        fa: str,
+        note: str | None,
+        active: bool,
+        by: int | None,
+        now: datetime,
+    ) -> None:
+        stmt = (
+            _insert(self.s, TerminologyTerm)
+            .values(
+                term=term,
+                term_key=term_key,
+                fa=fa,
+                note=note,
+                active=active,
+                updated_by=by,
+                created_at=now,
+                updated_at=now,
+            )
+            .on_conflict_do_update(
+                index_elements=["term_key"],
+                set_={
+                    "term": term,
+                    "fa": fa,
+                    "note": note,
+                    "active": active,
+                    "updated_by": by,
+                    "updated_at": now,
+                },
+            )
+        )
+        await self.s.execute(stmt)
+
+
 class Repos:
     """One unit of work: every repository on one session (one transaction)."""
 
@@ -959,6 +1431,10 @@ class Repos:
         self.logs = LogRepo(session)
         self.updates = UpdateRepo(session)
         self.maintenance = MaintenanceRepo(session)
+        self.sources = SourceRepo(session)
+        self.articles = ArticleRepo(session)
+        self.ai_texts = AITextRepo(session)
+        self.terms = TerminologyRepo(session)
 
     async def flush(self) -> None:
         await self.session.flush()

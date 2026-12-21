@@ -76,8 +76,19 @@ categories:
   documentary: ["مستند*", "documentary"]
   biography: ["بیوگرافی*", "زندگینامه*", "biography"]
 
-# Persian rap / hip-hop words (relevance score; Phase 1 logs it, Phase 2 filters public sources)
-relevance: ["رپ", "رپر*", "هیپ هاپ", "هیپ‌هاپ", "بیت", "بیت میکر", "بیتمیکر", "پرودیوسر*",
-            "پروديوسر*", "فلو", "پانچ لاین", "پانچلاین", "فری استایل", "فری‌استایل", "سایفر",
-            "میکستیپ", "دیس*", "rap", "rapper*", "hiphop", "hip hop", "beatmaker*", "producer*",
-            "flow", "punchline*", "freestyle*", "cypher", "mixtape*", "diss*"]
+# Persian rap / hip-hop words: the TOPIC signal of the relevance filter for "mixed" public
+# sources (Phase 2, D-19) and the relevance score logged for every post. Only unambiguous
+# words: «بیت» (also a poem's verse), «فلو», «پرودیوسر» or "producer" alone say nothing.
+relevance: ["رپ", "رپر*", "رپفارسی", "هیپ هاپ", "هیپهاپ", "بیت میکر", "بیتمیکر", "میکستیپ",
+            "میکس تیپ", "دیس ترک", "دیسترک", "دیس بک", "دیسبک", "سایفر", "ترپ",
+            "rap", "rapper*", "rapping", "hip hop", "hiphop", "mixtape*", "diss track*",
+            "beatmaker*", "cypher"]
+
+# Phase 2: a Persian CONTEXT for text in another language (an English article about rap is
+# about Persian rap only with one of these — or an artist below). Persian text is a context.
+persian_context: ["ایران*", "فارسی", "پارسی", "تهران*", "iran*", "persian*", "farsi", "tehran*"]
+
+# Phase 2: stage names of artists the channel follows, in any script (for example "Hichkas",
+# «هیچکس»). A name counts as topic AND context. Empty until the owner fills it: a common
+# word as a name would let unrelated news through.
+artists: []

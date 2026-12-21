@@ -76,8 +76,12 @@ class Settings(BaseSettings):
     log_level: str = "INFO"
     log_format: Literal["json", "text"] = "json"
     telegram_api_base: str = "https://api.telegram.org"
+    #: Phase 2 (D-21): this bot's own Google AI Studio key — never another bot's
+    gemini_api_key: SecretStr | None = None
 
-    @field_validator("bot_token", "database_url", "redis_url", "webhook_secret", mode="before")
+    @field_validator(
+        "bot_token", "database_url", "redis_url", "webhook_secret", "gemini_api_key", mode="before"
+    )
     @classmethod
     def _empty_is_none(cls, value: object) -> object:
         if isinstance(value, str):
@@ -143,7 +147,13 @@ class Settings(BaseSettings):
     def secrets(self) -> list[str]:
         """Secret values, for log redaction."""
         out = []
-        for secret in (self.bot_token, self.database_url, self.redis_url, self.webhook_secret):
+        for secret in (
+            self.bot_token,
+            self.database_url,
+            self.redis_url,
+            self.webhook_secret,
+            self.gemini_api_key,
+        ):
             if secret is not None and secret.get_secret_value():
                 out.append(secret.get_secret_value())
         return out
