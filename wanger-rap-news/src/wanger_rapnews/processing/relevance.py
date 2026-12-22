@@ -1,16 +1,18 @@
-"""The Persian-rap relevance filter for public sources (spec §2, §11; docs/DECISIONS.md D-19).
+"""The relevance filter for public sources (spec §2, §11; docs/DECISIONS.md D-19, D-26): is
+this item about the rap scene of its channel — Persian rap for the Persian channel, Russian rap
+for the Russian one?
 
-Pure and explainable. Three kinds of words (``classification.yaml``):
+Pure and explainable. Three kinds of words:
 
-- **topic** (``relevance``): rap / hip-hop words — «رپ», "rapper", «دیس‌ترک» …
-- **context** (``persian_context``): Iran / Persian words — «ایران», "Persian", "Tehran" …;
-  a text written in Persian is a Persian context by itself
-- **artists**: stage names the channel follows — a name is topic AND context
+- **topic** (``classification.yaml`` ``relevance``, every language): «رپ», "rapper", «рэп» …
+- **context** (``languages.yaml``, per scene): «ایران», "Persian" … for ``fa``; «Россия»,
+  "Moscow" … for ``ru``; a text written in the scene's language is a context by itself
+- **artists** (``languages.yaml``, per scene): a stage name is topic AND context
 
-A ``dedicated`` source (only Persian rap) skips the filter. Otherwise: no topic and no context
-→ left out without asking any AI (cost order, spec §9). Anything else is decided by the AI's
-classification (``is_rap_news`` with enough confidence); without an AI, topic + context is
-enough and the rest follows ``relevance.unsure_without_ai``.
+A ``dedicated`` source (only that scene's rap) skips the filter. Otherwise: no topic and no
+context → left out without asking any AI (cost order, spec §9). Anything else is decided by the
+AI's classification (``is_rap_news`` for that scene, with enough confidence); without an AI,
+topic + context is enough and the rest follows ``relevance.unsure_without_ai``.
 """
 
 from __future__ import annotations
@@ -18,7 +20,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
-from wanger_rapnews.config.models import ClassificationConfig, RelevanceConfig
+from wanger_rapnews.config.models import ClassificationConfig, LanguagesConfig, RelevanceConfig
 from wanger_rapnews.enums import SourceScope
 from wanger_rapnews.processing.classify import KeywordSet
 from wanger_rapnews.processing.normalize import tokens
@@ -31,7 +33,9 @@ class Signals:
     topic: list[str] = field(default_factory=list)
     context: list[str] = field(default_factory=list)
     artists: list[str] = field(default_factory=list)
-    persian_text: bool = False
+    #: the text is written in the scene's language (a Persian text for the Persian channel)
+    scene_text: bool = False
+    scene: str = "fa"
 
     @property
     def has_topic(self) -> bool:
@@ -39,14 +43,15 @@ class Signals:
 
     @property
     def has_context(self) -> bool:
-        return bool(self.context or self.artists or self.persian_text)
+        return bool(self.context or self.artists or self.scene_text)
 
     def as_dict(self) -> dict[str, Any]:
         return {
+            "scene": self.scene,
             "topic": self.topic,
             "context": self.context,
             "artists": self.artists,
-            "persian_text": self.persian_text,
+            "scene_text": self.scene_text,
         }
 
 
@@ -64,23 +69,42 @@ class RuleResult:
 
 
 class RelevanceFilter:
-    def __init__(self, classification: ClassificationConfig, cfg: RelevanceConfig) -> None:
+    def __init__(
+        self,
+        classification: ClassificationConfig,
+        cfg: RelevanceConfig,
+        languages: LanguagesConfig | None = None,
+    ) -> None:
+        self._languages = languages or LanguagesConfig()
         self._topic = KeywordSet.of(classification.relevance)
-        self._context = KeywordSet.of(classification.persian_context)
-        self._artists = KeywordSet.of(classification.artists)
+        self._context = {
+            code: KeywordSet.of(pack.context) for code, pack in self._languages.languages.items()
+        }
+        self._artists = {
+            code: KeywordSet.of(pack.artists) for code, pack in self._languages.languages.items()
+        }
         self._cfg = cfg
 
-    def signals(self, text: str, language: str | None) -> Signals:
+    def signals(self, text: str, language: str | None, scene: str | None = None) -> Signals:
+        code = self._languages.code(scene)
         forms = [tokens(text, zwnj=""), tokens(text, zwnj=" ")]
         return Signals(
             topic=self._topic.found(forms),
-            context=self._context.found(forms),
-            artists=self._artists.found(forms),
-            persian_text=language == "fa",
+            context=self._context[code].found(forms),
+            artists=self._artists[code].found(forms),
+            scene_text=language == code,
+            scene=code,
         )
 
-    def rules(self, text: str, language: str | None, scope: SourceScope | str) -> RuleResult:
-        signals = self.signals(text, language)
+    def rules(
+        self,
+        text: str,
+        language: str | None,
+        scope: SourceScope | str,
+        scene: str | None = None,
+    ) -> RuleResult:
+        """``scene``: the channel's language (D-26; None → the default language)."""
+        signals = self.signals(text, language, scene)
         if SourceScope(scope) is SourceScope.DEDICATED:
             return RuleResult("relevant", "dedicated_source", signals, final=True)
         if not signals.has_topic and not signals.has_context:

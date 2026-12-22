@@ -24,8 +24,8 @@ from wanger_rapnews.ai.provider import (
     TranslateOutput,
     VerifyOutput,
 )
-from wanger_rapnews.core.text import detect_language
 from wanger_rapnews.enums import Category, Verification
+from wanger_rapnews.processing.language import detect_language
 
 M = TypeVar("M", bound=BaseModel)
 
@@ -82,19 +82,24 @@ class FakeAIProvider:
         return self._answer("translate", text, TranslateOutput(text=text, source_language=lang))
 
     async def summarize(
-        self, text: str, *, max_chars: int, glossary: str = ""
+        self, text: str, *, max_chars: int, glossary: str = "", language: str = "fa"
     ) -> AICall[SummaryOutput]:
-        self.kwargs.append(("summarize", {"glossary": glossary, "max_chars": max_chars}))
+        self.kwargs.append(
+            ("summarize", {"glossary": glossary, "max_chars": max_chars, "language": language})
+        )
         first = text.strip().split("\n")[0][: max(1, max_chars)]
         default = SummaryOutput(headline=_first_words(text, 6), summary=first)
         return self._answer("summarize", text, default)
 
-    async def rewrite(self, text: str, *, glossary: str = "") -> AICall[RewriteOutput]:
-        self.kwargs.append(("rewrite", {"glossary": glossary}))
+    async def rewrite(
+        self, text: str, *, glossary: str = "", language: str = "fa"
+    ) -> AICall[RewriteOutput]:
+        self.kwargs.append(("rewrite", {"glossary": glossary, "language": language}))
         default = RewriteOutput(headline=_first_words(text, 6), text=text.strip()[:3500])
         return self._answer("rewrite", text, default)
 
-    async def classify(self, text: str) -> AICall[ClassifyOutput]:
+    async def classify(self, text: str, *, scene: str = "fa") -> AICall[ClassifyOutput]:
+        self.kwargs.append(("classify", {"scene": scene}))
         default = ClassifyOutput(
             categories=[Category.OTHER], is_rap_news=True, importance=60, confidence=70
         )
@@ -103,8 +108,10 @@ class FakeAIProvider:
     async def extract_entities(self, text: str) -> AICall[EntitiesOutput]:
         return self._answer("extract_entities", text, EntitiesOutput())
 
-    async def generate_headline(self, text: str, *, glossary: str = "") -> AICall[HeadlineOutput]:
-        self.kwargs.append(("generate_headline", {"glossary": glossary}))
+    async def generate_headline(
+        self, text: str, *, glossary: str = "", language: str = "fa"
+    ) -> AICall[HeadlineOutput]:
+        self.kwargs.append(("generate_headline", {"glossary": glossary, "language": language}))
         return self._answer(
             "generate_headline", text, HeadlineOutput(headline=_first_words(text, 6))
         )

@@ -10,6 +10,9 @@ made earlier for the relevance filter — not asked twice), ``summary_only`` (a 
 article: always a short summary of at most that many characters, written in Persian straight
 from the source language — never a rewrite of the whole article, D-18), ``article_id`` (on the
 ``ai_runs`` rows). ``calls`` lists every successful call for the audit tables (D-24).
+``language`` (D-26): the destination channel's — the AI writes in it (SMART translates a
+source in another language into it first), the relevance question is about its rap scene, and
+the post-check uses its translated-quote mark and its way of writing numbers.
 """
 
 from __future__ import annotations
@@ -31,7 +34,7 @@ from wanger_rapnews.ai.provider import (
     ClassifyOutput,
 )
 from wanger_rapnews.ai.service import AIService, CallMeta
-from wanger_rapnews.config.models import AIConfig
+from wanger_rapnews.config.models import AIConfig, LanguagesConfig
 from wanger_rapnews.enums import Mode, Verification
 from wanger_rapnews.processing.classify import Classification
 from wanger_rapnews.processing.verification import decide
@@ -62,9 +65,12 @@ AI_BLOCKED = "ai_blocked"
 
 
 class Transformer:
-    def __init__(self, ai: AIService, cfg: AIConfig) -> None:
+    def __init__(
+        self, ai: AIService, cfg: AIConfig, languages: LanguagesConfig | None = None
+    ) -> None:
         self._ai = ai
         self._cfg = cfg
+        self._languages = languages or LanguagesConfig()
 
     async def run(
         self,
@@ -79,6 +85,7 @@ class Transformer:
         cap: Verification = Verification.REPORTED,
         precomputed: ClassifyOutput | None = None,
         summary_only: int | None = None,
+        language: str = "fa",
     ) -> Transformed:
         if mode is Mode.COPY or not text.strip():
             return Transformed(mode_used=Mode.COPY)
@@ -97,10 +104,10 @@ class Transformer:
             if summary_only is not None:
                 chosen, source_for_ai = Mode.SUMMARIZE, source_text
             elif mode is Mode.SMART:
-                if classification.language not in (None, "fa"):
+                if classification.language not in (None, language):
                     translated = await ask(
                         "translate",
-                        lambda: provider.translate(source_text, "fa", glossary=glossary),
+                        lambda: provider.translate(source_text, language, glossary=glossary),
                     )
                     steps.append("translate")
                     source_for_ai = translated.text
@@ -119,13 +126,16 @@ class Transformer:
                     limit = min(limit, summary_only)
                 summary = await ask(
                     "summarize",
-                    lambda: provider.summarize(source_for_ai, max_chars=limit, glossary=glossary),
+                    lambda: provider.summarize(
+                        source_for_ai, max_chars=limit, glossary=glossary, language=language
+                    ),
                 )
                 headline, body = summary.headline, summary.summary
                 too_long = len(body) > limit
             else:
                 rewrite = await ask(
-                    "rewrite", lambda: provider.rewrite(source_for_ai, glossary=glossary)
+                    "rewrite",
+                    lambda: provider.rewrite(source_for_ai, glossary=glossary, language=language),
                 )
                 headline, body = rewrite.headline, rewrite.text
                 too_long = False
@@ -137,7 +147,7 @@ class Transformer:
                     await ask("verify", lambda: provider.verify(source_text, source=source))
                 ).verification
                 scored = precomputed or await ask(
-                    "classify", lambda: provider.classify(source_text)
+                    "classify", lambda: provider.classify(source_text, scene=language)
                 )
                 scores = {"importance": scored.importance, "confidence": scored.confidence}
             except AIBudgetExhausted:
@@ -152,7 +162,13 @@ class Transformer:
             return Transformed(mode_used=mode, review_reasons=[AI_BLOCKED], calls=calls)
         except AIFailed:
             return Transformed(mode_used=mode, review_reasons=[AI_FAILED], calls=calls)
-        check = postcheck(source_text, f"{headline}\n{body}")
+        check = postcheck(
+            source_text,
+            f"{headline}\n{body}",
+            language=language,
+            source_language=classification.language,
+            quote_marks=(self._languages.pack(language).quote_mark,),
+        )
         reasons = [f"postcheck:{p}" for p in check.problems]
         if too_long:
             reasons.append("summary_too_long")

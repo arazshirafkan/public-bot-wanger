@@ -39,7 +39,7 @@ from wanger_rapnews.ai.provider import (
     TranslateOutput,
     VerifyOutput,
 )
-from wanger_rapnews.config.models import AIConfig
+from wanger_rapnews.config.models import AIConfig, LanguagesConfig
 
 SAFETY_CATEGORIES = (
     "HARM_CATEGORY_HARASSMENT",
@@ -49,10 +49,11 @@ SAFETY_CATEGORIES = (
 )
 #: news about arrests and diss tracks must be summarisable; only high-probability harm is blocked
 SAFETY_THRESHOLD = "BLOCK_ONLY_HIGH"
-#: the fixed system instruction; the rules for each operation are in its prompt file
+#: the fixed system instruction; the rules for each operation — and the channel's language and
+#: rap scene (D-26) — are in its prompt file
 SYSTEM = (
-    "You are a careful editor of a Persian news channel about Persian rap. You only restate "
-    "facts that are written in the data you are given, and you answer with one JSON object."
+    "You are a careful editor of a news channel about rap music. You only restate facts that "
+    "are written in the data you are given, and you answer with one JSON object."
 )
 NO_TERMS = "(none)"
 _FENCE = re.compile(r"^```(?:json)?\s*|\s*```$", re.MULTILINE)
@@ -61,6 +62,7 @@ OVERLOADED = (500, 503, 504)
 _DROP = {"title", "default"}
 log = logging.getLogger("wanger_rapnews.ai")
 
+#: languages that are not a destination language (``languages.yaml`` names those)
 LANGUAGE_NAMES = {"fa": "Persian (فارسی)", "en": "English"}
 
 
@@ -104,42 +106,79 @@ class GeminiProvider:
     name = "gemini"
 
     def __init__(
-        self, api_key: SecretStr, http: httpx.AsyncClient, cfg: AIConfig, prompts: PromptBook
+        self,
+        api_key: SecretStr,
+        http: httpx.AsyncClient,
+        cfg: AIConfig,
+        prompts: PromptBook,
+        languages: LanguagesConfig | None = None,
     ) -> None:
         self._key = api_key
         self._http = http
         self._cfg = cfg
         self._prompts = prompts
+        self._languages = languages or LanguagesConfig()
         self._schema_field_ok = cfg.schema_mode == "json_schema"
         self._thinking_ok = bool(cfg.thinking_level)
 
     # ---------------------------------------------------------------- operations
+    def _writes_in(self, language: str) -> dict[str, str]:
+        """The prompt values for an answer written in ``language`` (D-26)."""
+        if language in self._languages.languages:
+            pack = self._languages.languages[language]
+            return {"target_language": pack.ai_name, "quote_mark": pack.quote_mark}
+        default = self._languages.pack(None)
+        name = LANGUAGE_NAMES.get(language, language)
+        return {"target_language": name, "quote_mark": default.quote_mark}
+
     async def translate(
         self, text: str, target_language: str, *, glossary: str = ""
     ) -> AICall[TranslateOutput]:
-        target = LANGUAGE_NAMES.get(target_language, target_language)
         return await self._call(
-            "translate", text, TranslateOutput, target_language=target, glossary=glossary
+            "translate",
+            text,
+            TranslateOutput,
+            glossary=glossary,
+            **self._writes_in(target_language),
         )
 
     async def summarize(
-        self, text: str, *, max_chars: int, glossary: str = ""
+        self, text: str, *, max_chars: int, glossary: str = "", language: str = "fa"
     ) -> AICall[SummaryOutput]:
         return await self._call(
-            "summarize", text, SummaryOutput, max_chars=str(max_chars), glossary=glossary
+            "summarize",
+            text,
+            SummaryOutput,
+            max_chars=str(max_chars),
+            glossary=glossary,
+            **self._writes_in(language),
         )
 
-    async def rewrite(self, text: str, *, glossary: str = "") -> AICall[RewriteOutput]:
-        return await self._call("rewrite", text, RewriteOutput, glossary=glossary)
+    async def rewrite(
+        self, text: str, *, glossary: str = "", language: str = "fa"
+    ) -> AICall[RewriteOutput]:
+        return await self._call(
+            "rewrite", text, RewriteOutput, glossary=glossary, **self._writes_in(language)
+        )
 
-    async def classify(self, text: str) -> AICall[ClassifyOutput]:
-        return await self._call("classify", text, ClassifyOutput)
+    async def classify(self, text: str, *, scene: str = "fa") -> AICall[ClassifyOutput]:
+        return await self._call(
+            "classify", text, ClassifyOutput, scene=self._languages.pack(scene).scene
+        )
 
     async def extract_entities(self, text: str) -> AICall[EntitiesOutput]:
         return await self._call("extract_entities", text, EntitiesOutput)
 
-    async def generate_headline(self, text: str, *, glossary: str = "") -> AICall[HeadlineOutput]:
-        return await self._call("generate_headline", text, HeadlineOutput, glossary=glossary)
+    async def generate_headline(
+        self, text: str, *, glossary: str = "", language: str = "fa"
+    ) -> AICall[HeadlineOutput]:
+        return await self._call(
+            "generate_headline",
+            text,
+            HeadlineOutput,
+            glossary=glossary,
+            **self._writes_in(language),
+        )
 
     async def detect_sensitive_content(self, text: str) -> AICall[SensitiveOutput]:
         return await self._call("detect_sensitive_content", text, SensitiveOutput)

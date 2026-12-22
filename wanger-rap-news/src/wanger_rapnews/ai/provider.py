@@ -107,7 +107,10 @@ class AICall[T: BaseModel]:
 class AIProvider(Protocol):
     """Phase 2 adds keyword arguments with defaults (callers of Phase 1 are unchanged):
     ``glossary`` — the channel's terms found in the text (D-23), rendered for the prompt;
-    ``source`` — what the admins say about the source's reliability (D-20)."""
+    ``source`` — what the admins say about the source's reliability (D-20);
+    ``language`` — the destination channel's language, the one the answer is written in, and
+    ``scene`` — the channel whose rap the relevance question is about (both D-26, ``fa``
+    by default)."""
 
     name: str
 
@@ -116,17 +119,19 @@ class AIProvider(Protocol):
     ) -> AICall[TranslateOutput]: ...
 
     async def summarize(
-        self, text: str, *, max_chars: int, glossary: str = ""
+        self, text: str, *, max_chars: int, glossary: str = "", language: str = "fa"
     ) -> AICall[SummaryOutput]: ...
 
-    async def rewrite(self, text: str, *, glossary: str = "") -> AICall[RewriteOutput]: ...
+    async def rewrite(
+        self, text: str, *, glossary: str = "", language: str = "fa"
+    ) -> AICall[RewriteOutput]: ...
 
-    async def classify(self, text: str) -> AICall[ClassifyOutput]: ...
+    async def classify(self, text: str, *, scene: str = "fa") -> AICall[ClassifyOutput]: ...
 
     async def extract_entities(self, text: str) -> AICall[EntitiesOutput]: ...
 
     async def generate_headline(
-        self, text: str, *, glossary: str = ""
+        self, text: str, *, glossary: str = "", language: str = "fa"
     ) -> AICall[HeadlineOutput]: ...
 
     async def detect_sensitive_content(self, text: str) -> AICall[SensitiveOutput]: ...
@@ -150,20 +155,24 @@ class NoAIProvider:
         raise AIUnavailable(self._WHY)
 
     async def summarize(
-        self, text: str, *, max_chars: int, glossary: str = ""
+        self, text: str, *, max_chars: int, glossary: str = "", language: str = "fa"
     ) -> AICall[SummaryOutput]:
         raise AIUnavailable(self._WHY)
 
-    async def rewrite(self, text: str, *, glossary: str = "") -> AICall[RewriteOutput]:
+    async def rewrite(
+        self, text: str, *, glossary: str = "", language: str = "fa"
+    ) -> AICall[RewriteOutput]:
         raise AIUnavailable(self._WHY)
 
-    async def classify(self, text: str) -> AICall[ClassifyOutput]:
+    async def classify(self, text: str, *, scene: str = "fa") -> AICall[ClassifyOutput]:
         raise AIUnavailable(self._WHY)
 
     async def extract_entities(self, text: str) -> AICall[EntitiesOutput]:
         raise AIUnavailable(self._WHY)
 
-    async def generate_headline(self, text: str, *, glossary: str = "") -> AICall[HeadlineOutput]:
+    async def generate_headline(
+        self, text: str, *, glossary: str = "", language: str = "fa"
+    ) -> AICall[HeadlineOutput]:
         raise AIUnavailable(self._WHY)
 
     async def detect_sensitive_content(self, text: str) -> AICall[SensitiveOutput]:

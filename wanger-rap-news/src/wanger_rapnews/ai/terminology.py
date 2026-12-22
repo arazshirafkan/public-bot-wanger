@@ -23,6 +23,9 @@ from wanger_rapnews.storage.db import Database
 
 MAX_TERM = 100
 MAX_NOTE = 300
+#: the language of the dictionary's forms: its glossary goes only into prompts that write
+#: Persian (D-26 — a Russian summary gets no Persian terms; a dictionary per language is a TODO)
+TERMS_LANGUAGE = "fa"
 #: at most this many terms in one prompt
 MAX_IN_PROMPT = 25
 
@@ -116,6 +119,12 @@ class TerminologyService:
                 continue
             merged[row.term_key] = Entry(row.term, row.fa, row.note, "admin")
         return sorted(merged.values(), key=lambda e: e.key)
+
+    async def glossary_for(self, text: str, language: str | None = TERMS_LANGUAGE) -> str:
+        """The prompt lines for the terms in ``text`` — empty for another output language."""
+        if language != TERMS_LANGUAGE:
+            return ""
+        return (await self.glossary()).for_text(text)
 
     async def glossary(self) -> Glossary:
         return Glossary(await self.entries())
