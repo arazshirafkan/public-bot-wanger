@@ -30,7 +30,13 @@ from wanger_rapnews.ai.provider import (
 )
 from wanger_rapnews.ai.service import AI_ENABLED_KEY, AIService, quota_day_start
 from wanger_rapnews.ai.terminology import Entry, Glossary, TermError, TerminologyService, parse_term
-from wanger_rapnews.config.models import AIConfig, AppConfig, RelevanceConfig, TerminologyConfig
+from wanger_rapnews.config.models import (
+    AIConfig,
+    AppConfig,
+    LanguagesConfig,
+    RelevanceConfig,
+    TerminologyConfig,
+)
 from wanger_rapnews.enums import Mode, Reliability, SourceScope, Verification
 from wanger_rapnews.processing.classify import Classification, Classifier
 from wanger_rapnews.processing.relevance import RelevanceFilter
@@ -88,12 +94,15 @@ async def test_gemini_request_shape_and_answer() -> None:
     assert "<<<DATA-" in prompt  # untrusted text between random markers
     assert "- Album → آلبوم" in prompt and "{glossary}" not in prompt
     assert "300 characters" in prompt
+    # D-26: the channel's language and its translated-quote mark are in the prompt
+    assert "Persian (فارسی)" in prompt and "«ترجمهٔ نقل‌قول اصلی»" in prompt
+    assert "{target_language}" not in prompt and "{quote_mark}" not in prompt
     assert body["generationConfig"]["responseMimeType"] == "application/json"
     assert body["generationConfig"]["responseJsonSchema"]["properties"]["headline"]
     assert {s["threshold"] for s in body["safetySettings"]} == {"BLOCK_ONLY_HIGH"}
     assert call.output == SummaryOutput(headline="تیتر", summary="خلاصه")
     assert call.model == "gemini-3.5-flash-lite"
-    assert call.prompt_version.startswith("summarize.v2+")
+    assert call.prompt_version.startswith("summarize.v3+")
     assert call.input_tokens == 100 and call.output_tokens == 25
     assert call.cost_usd is not None and call.cost_usd > 0
 
@@ -363,7 +372,10 @@ async def test_article_summary_is_short_direct_and_uses_glossary_and_cap(
     )  # fmt: skip
     names = [name for name, _ in fake.calls]
     assert names == ["summarize", "verify"]  # no translation step, classify reused
-    assert fake.kwargs[0] == ("summarize", {"glossary": "- Album → آلبوم", "max_chars": 300})
+    assert fake.kwargs[0] == (
+        "summarize",
+        {"glossary": "- Album → آلبوم", "max_chars": 300, "language": "fa"},
+    )
     assert ("verify", {"source": "medium"}) in fake.kwargs
     assert result.mode_used is Mode.SUMMARIZE
     assert result.verification is Verification.REPORTED  # OFFICIAL capped for a medium source
@@ -417,10 +429,16 @@ def test_phase_1_default_cap_is_unchanged() -> None:
 # ------------------------------------------------------------------ relevance (D-19)
 
 
+def with_artists(cfg: AppConfig, code: str, artists: list[str]) -> LanguagesConfig:
+    packs = dict(cfg.languages.languages)
+    packs[code] = packs[code].model_copy(update={"artists": artists})
+    return cfg.languages.model_copy(update={"languages": packs})
+
+
 @pytest.fixture
 def relevance(cfg: AppConfig) -> RelevanceFilter:
-    classification = cfg.classification.model_copy(update={"artists": ["Hichkas", "هیچکس"]})
-    return RelevanceFilter(classification, RelevanceConfig())
+    languages = with_artists(cfg, "fa", ["Hichkas", "هیچکس"])
+    return RelevanceFilter(cfg.classification, RelevanceConfig(), languages)
 
 
 @pytest.mark.parametrize(

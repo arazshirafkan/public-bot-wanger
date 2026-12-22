@@ -369,7 +369,7 @@ async def test_copy_mode_of_a_foreign_item_needs_a_human(hs: Harness) -> None:
     await h.collect()
     (article,) = await h.articles()
     assert article.status == "pending_review"
-    assert "not_persian" in (article.review or {})["reasons"]
+    assert "foreign_language" in (article.review or {})["reasons"]
     assert article.excerpt is None  # no English quote in a Persian channel by default
 
 
