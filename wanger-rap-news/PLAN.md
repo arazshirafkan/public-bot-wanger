@@ -5,11 +5,11 @@
 | فاز | محدوده (مشخصات §۱۰–۱۱) | وضعیت |
 |---|---|---|
 | ۱ | کانال‌های منبع دستی ← مقصد: COPY کامل، آلبوم، لینک‌ها، Attribution، تکراری، ویرایش، بازبینی، توقف، دستورهای ادمین، `/health`، Docker | ✅ ساخته شد و مالک تأیید کرد (۱۴۰۵/۰۹/۳۰) |
-| ۲ | منابع عمومی (RSS/وب)، فیلتر ارتباط با رپ فارسی، ترجمه، خلاصه، REWRITE/SUMMARIZE/SMART واقعی، فرهنگ اصطلاحات | فقط طراحی (`ARCHITECTURE.md` §۹) |
+| ۲ | منابع عمومی (RSS/وب)، فیلتر ارتباط با رپ هر زبان، ترجمه، خلاصه، REWRITE/SUMMARIZE/SMART واقعی (Gemini)، فرهنگ اصطلاحات؛ به درخواست مالک: هر زبان یک کانال (D-26) | ✅ ساخته شد؛ منتظر تأیید مالک (۱۴۰۵/۱۰/۰۱) |
 | ۳ | استخراج موجودیت‌ها، Story Clustering با pgvector، تکراری معنایی، تأیید چندمنبعی، Claim/Evidence | فقط طراحی |
 | ۴ | خبر فوری، امتیاز اهمیت، ترند، Timeline هنرمند، Release و Diss Intelligence | فقط طراحی |
 | ۵ | بازبینی کامل با سطح هر دسته، سیستم اصلاحیه، گزارش روزانه/هفتگی، آمار، سلامت منابع | فقط طراحی |
-| ۶ | داشبورد وب، چند مقصد و مسیریابی، چندزبانه، اتصال به «بات مادر» | فقط طراحی |
+| ۶ | داشبورد وب، چند مقصد و مسیریابی، زبان‌های بیشتر (فاز ۲: یک کانال برای هر زبان)، اتصال به «بات مادر» | فقط طراحی |
 
 ## فاز ۱ — چه ساخته شد
 
@@ -31,6 +31,47 @@
 - **ادمین:** همهٔ ۱۸ دستور مشخصات + `/post`، `/failed`، `/retry`؛ دکمه‌های inline برای تنظیمات و بازبینی؛ پیام‌ها فارسی.
 - **اجرا:** `serve` (نقش‌های app/worker/scheduler در یک یا چند پروسه)، `run-once` برای GitHub Actions، `health`،
   `doctor`، `migrate`، `db-check`، `validate-config`؛ Dockerfile و `docker-compose.yml`.
+
+## فاز ۲ — چه ساخته شد
+
+- **منابع عمومی** (`sources/`): فید RSS/Atom و صفحهٔ وب (فهرست خبرها + الگوی لینک)، با اعتبار، اولویت، scope،
+  حالت، بازبینی، فاصلهٔ خواندن و زبان؛ اولین خواندن خط پایه است (D-16)؛ سلامت هر منبع در `source_health`، عقب‌نشینی
+  نمایی و یک هشدار بعد از ۳ خطای پیاپی.
+- **امنیت خواندن** (D-17): محافظ SSRF در هر درخواست و هر redirect، اتصال به IP بررسی‌شده، سقف حجم و redirect،
+  robots.txt طبق RFC 9309، تأیید شرایط سایت برای منبع وب (D-15).
+- **مقاله‌ها** (`articles`): canonical URL، تکراری exact/near در هر زبان، فیلتر ارتباط قاعده + AI (D-19)، انتشار
+  فقط تیتر + خلاصهٔ کوتاه + ≤۲۸۰ نویسه از متن منبع + لینک (D-18)، رعایت paywall و `nosnippet`.
+- **AI** (D-21): `GeminiProvider` با خروجی JSON Schema، مدل جایگزین در 503، بودجهٔ روزانه و دقیقه‌ای، کلید خاموش
+  `/settings ai off`؛ REWRITE / SUMMARIZE / SMART واقعی برای پست‌ها و خبرها؛ ترجمه به زبان کانال؛ promptهای v3؛
+  post-check فارسی، انگلیسی و روسی؛ بررسی حساس بودن با AI برای خبر غیرفارسی (D-25)؛ حسابرسی در `summaries` و
+  `translations` (D-24).
+- **فرهنگ اصطلاحات** (D-23): `config/terminology.yaml` + `/addterm` و `/removeterm`؛ فقط اصطلاح‌های داخل متن به
+  prompt می‌روند.
+- **هر زبان یک کانال** (D-26، درخواست مالک): `config/languages.yaml` (فارسی و روسی)، `scene` برای هر منبع، قالب‌ها و
+  برچسب‌های روسی، ویرایش در همان کانالی که پست منتشر شده (رفع باگ فاز ۱).
+- **دستورها** (D-27): `/sources`، `/addsource`، `/source`، `/removesource`، `/fetch`، `/publish`، `/terms`،
+  `/addterm`، `/removeterm`، `/settings`، `/removedestination`؛ `/approve`، `/reject`، `/retry`، `/post`،
+  `/pending` و `/failed` برای خبرها هم؛ آمار منابع عمومی و مصرف AI در `/status` و `/stats`.
+- **دیتابیس:** مهاجرت‌های `0002` (شش جدول تازه و `article_id` در چهار جدول) و `0003` (`scene`)؛ همه افزودنی.
+
+## معیارهای پذیرش فاز ۲ (مشخصات §۱۱)
+
+| # | نیاز فاز ۲ | چطور بررسی شد |
+|---|---|---|
+| 1 | منبع RSS/Web با اعتبار و اولویت قابل تنظیم | `test_addsource_registers_a_feed_and_its_first_read_is_a_baseline`، `test_source_settings_are_validated`، `test_a_web_source_needs_the_terms_and_a_channel_for_its_language`، `test_web_source_baseline_then_new_pages` |
+| 2 | فقط تیتر + خلاصه + excerpt محدود + لینک؛ بدون کپی محتوای پولی | `test_first_fetch_is_a_baseline_then_new_items_are_published_once`، `test_web_page_snippet_rules_and_paywall`، `test_excerpt_rules`، `test_paywalled_page_keeps_metadata_only` |
+| 3 | robots و شرایط سایت | `test_robots_txt_disallow_is_respected`، `test_our_own_robots_group_is_followed`، `test_web_source_needs_the_admins_terms_confirmation`، `test_publish_follows_robots_and_reports_a_broken_link`، تست‌های واحد robots |
+| 4 | URL validation و SSRF (private، loopback، metadata، redirect، حجم) | `test_guard_blocks`، `test_every_redirect_hop_is_checked`، `test_redirect_to_a_name_resolving_privately_is_blocked`، `test_size_limit_on_declared_and_streamed_bodies`، `test_gzip_bomb_stops_at_the_limit`، `test_a_source_on_a_private_address_is_never_requested`، `test_addsource_refuses_internal_and_malformed_links`، `test_precheck` |
+| 5 | نرمال‌سازی و تکراری | `test_canonical_urls_and_keys`، `test_exact_duplicate_on_another_site_is_left_out`، `test_duplicates_are_found_within_one_language_only`، `test_publish_of_a_duplicate_page_tells_the_admins` |
+| 6 | فیلتر ارتباط | `test_mixed_source_relevance_filter`، `test_relevance_rules`، `test_relevance_follows_the_channels_scene`، `test_ambiguous_words_are_not_topics` |
+| 7 | ترجمه و خلاصه؛ REWRITE/SUMMARIZE/SMART واقعی | `test_article_summary_is_short_direct_and_uses_glossary_and_cap`، `test_smart_translates_into_the_channels_language`، `test_gemini_request_shape_and_answer`، `test_gemini_writes_in_the_channels_language` |
+| 8 | AI چیزی نمی‌سازد؛ نقل‌قول ترجمه‌شده برچسب دارد | `test_postcheck_sends_an_invented_number_to_review`، `test_postcheck_translations`، `test_postcheck_reads_russian_numbers_and_months`، `test_postcheck_translated_quotes_need_the_channels_mark` |
+| 9 | خبر حساس و عدد استریم بدون بازبینی منتشر نشود | `test_sensitive_english_item_waits_for_a_human`، `test_ai_says_sensitive_for_a_foreign_item`، `test_stream_numbers_need_a_human`، `test_russian_sensitive_words_are_found` |
+| 10 | فرهنگ اصطلاحات قابل تنظیم | `test_the_admins_terms`، `test_admin_terms_override_and_switch_off`، `test_glossary_finds_only_terms_in_the_text` |
+| 11 | دو بار منتشر نشود؛ ارسال نامعلوم تکرار نشود | `test_first_fetch_is_a_baseline_then_new_items_are_published_once` (بخش آخر)، `test_an_uncertain_send_is_never_repeated`، `test_publish_reads_the_page_and_publishes_it` |
+| 12 | بودجه و خرابی AI | `test_an_exhausted_ai_budget_makes_articles_wait`، `test_a_failing_ai_is_retried_then_a_dead_letter`، `test_daily_budget_stops_calls`، `test_settings_switch_the_sources_and_the_ai` |
+| 13 | هر زبان کانال خودش (درخواست مالک) | `test_a_russian_channel_gets_the_russian_sources_posts_in_russian`، `test_russian_articles_are_read_only_with_a_russian_channel`، `test_setdestination_replaces_only_the_channel_of_the_same_language`، `test_an_edit_goes_to_the_channel_the_post_was_published_in` |
+| 14 | دستورهای ادمین و بازبینی خبرها | `test_articles_in_the_review_commands`، `test_failed_articles_are_listed_and_retried`، `test_publish_*`، `test_a_stranger_cannot_use_the_source_commands` |
 
 ## معیارهای پذیرش فاز ۱
 
@@ -88,7 +129,11 @@
 - **محدودیت‌های تلگرام** (`ARCHITECTURE.md` §۴): ربات باید ادمین منبع باشد؛ تاریخچهٔ قبل از ادمین شدن را نمی‌بیند؛
   حذف، بازدید و forward را نمی‌بیند؛ updateهای خوانده‌نشده بعد از ۲۴ ساعت از بین می‌روند.
 - **تشخیص حساس با کلمه‌ها**: ممکن است خبر حساسی با کلمه‌ای خارج از فهرست بیاید. فهرست قابل افزودن است و
-  `require_review` برای منبع‌های پرریسک هست؛ فاز ۲ `detect_sensitive_content` با AI را اضافه می‌کند.
+  `require_review` برای منبع‌های پرریسک هست؛ فاز ۲ برای خبر سایتِ غیرفارسی `detect_sensitive_content` با AI را
+  اضافه کرد (D-25)؛ پست کانال تلگرام هنوز فقط با فهرست کلمات (فارسی، انگلیسی، روسی) سنجیده می‌شود.
+- **منابع عمومی:** ساختار سایت‌ها عوض می‌شود (منبع وب ممکن است دیگر خبری پیدا نکند؛ سلامت منبع و هشدار هست)؛
+  سایت ممکن است robots.txt یا شرایطش را عوض کند (robots هر ۲۴ ساعت دوباره خوانده می‌شود؛ شرایط را ادمین باید
+  گاهی دوباره ببیند). سطح رایگان Gemini را Google عوض می‌کند (بودجه در `pipeline.yaml`).
 - **حق نشر:** COPY پست کامل منبع را بازنشر می‌کند. فقط کانال‌هایی را منبع کنید که اجازهٔ بازنشر دارید؛ Attribution
   و لینک پست اصلی همیشه هست.
 - **Free tierها** عوض می‌شوند یا سرویس را می‌خوابانند؛ بدون پشتیبان‌گیری، دیتابیس خودمیزبان در خطر است.
@@ -104,9 +149,23 @@
    `COMPOSE_PROFILES` (`deploy/README.md`). اختیاری: یک job در cron-job.org برای پشتیبان.
 4. تست دستی `README.md` با کانال‌های آزمایشی.
 
+**کارهای مالک برای فاز ۲:**
+5. کلید Gemini: در Google AI Studio یک کلید برای **همین ربات** بسازد و آن را به‌عنوان Secret
+   `WANGER_RAPNEWS_GEMINI_API_KEY` در GitHub و در `/opt/wanger/env/wanger-rap-news.env` روی سرور بگذارد. بدون آن
+   ربات کار می‌کند ولی خبرهای سایت‌ها و پست‌های حالت AI منتظر تأیید می‌مانند.
+6. انتخاب منابع عمومی (`/addsource`)؛ برای هر منبع وب، خواندن شرایط سایت و بعد `/source <id> terms on`.
+7. کانال روسی (یا هر زبان دیگر): کانال بسازد، ربات را ادمین کند، `/setdestination @channel ru`، بعد منبع‌های روسی با
+   `/addsourcechannel @x ru` یا `/addsource <لینک> ru`.
+8. اختیاری: نام هنرمندهای هر صحنه را در `config/languages.yaml` (`artists`) اضافه کند تا فیلتر ارتباط دقیق‌تر شود.
+
 **کد:**
 - پشتیبان‌گیری خودکار اگر PostgreSQL روی سرور خودمیزبان شد.
+- پست کانال تلگرامی که زبانش هنوز کانال مقصد ندارد پردازش می‌شود (با AI) و در صف می‌ماند؛ با تعیین کانال، صفش یکجا
+  منتشر می‌شود. بهتر: مثل منبع عمومی تا تعیین کانال صبر کند یا پست‌های کهنه‌تر از `max_age_hours` کنار بروند (D-26).
+- بررسی حساس بودن با AI برای پست غیرفارسیِ کانال تلگرام (مثل D-25)؛ یک درخواست AI به ازای هر پست.
+- تکراریِ بین پست کانال و خبر سایت (یک خبر از دو نوع منبع) با «داستان‌ها»ی فاز ۳.
+- فرهنگ اصطلاحات فقط برای فارسی است؛ اگر کانال روسی هم فرهنگ بخواهد، یک فهرست برای هر زبان (D-23).
 - `/status` درخواست خودش را هم «پردازش‌نشده» می‌شمارد (فقط ظاهری).
 - `views` و `forwards` خالی می‌مانند تا یک Telegram Client (MTProto) اضافه شود (فقط با تصمیم مالک؛ §۴).
 - وقتی هستهٔ مشترک (فاز ۸ Wanger News) ساخته شد، `core/` با آن جایگزین شود (D-01).
-- فاز ۲ به بعد طبق جدول بالا، هر کدام با دستور مالک.
+- فاز ۳ به بعد طبق جدول بالا، هر کدام با دستور مالک.

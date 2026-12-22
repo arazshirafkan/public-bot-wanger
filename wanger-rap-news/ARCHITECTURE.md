@@ -1,9 +1,11 @@
 # Wanger Rap News — Architecture
 
-Persian rap / hip-hop news to a Telegram channel. Phase 1 is the **manual source-channel path**:
-admins register Telegram channels as sources; every post there is published to one destination
-channel with attribution. Later phases (public sources, AI, clustering, trends) plug into the same
-pipeline (§9). Decisions and their reasons: `docs/DECISIONS.md` (D-xx below).
+Rap / hip-hop news to Telegram channels, one channel per language (Persian rap in Persian, Russian
+rap in Russian …, D-26). Phase 1 is the **manual source-channel path**: admins register Telegram
+channels as sources; every post there is published to its language's destination channel with
+attribution. Phase 2 adds **public sources** (RSS / Atom feeds and web pages, §3.1), the Gemini AI
+(translation, REWRITE / SUMMARIZE / SMART) and a terminology dictionary. Later phases (clustering,
+trends) plug into the same pipeline (§9). Decisions and their reasons: `docs/DECISIONS.md` (D-xx).
 
 ## 1. Overview
 
@@ -21,23 +23,36 @@ Telegram ──getUpdates (polling) or POST /telegram/webhook (secret_token)─�
                   send → record (published_posts, bot_messages, system_logs)
 ```
 
+Phase 2, public sources (D-15 … D-22), in the scheduler role:
+
+```
+collector (every 30 s): due sources whose language has a channel (D-26) ──▶ SSRF guard + robots.txt
+   ──▶ feed / listing page (conditional GET) ──▶ new entries → articles (first read = baseline, D-16)
+article job: dedup (per language) → rules → relevance (rules, then AI; D-19) → AI in the channel's
+   language (summary, translation, verify, post-check) → review gate (sensitive incl. an AI check
+   for other languages, D-25) → approved ──▶ article_publish job (worker): headline + summary +
+   excerpt ≤ 280 + link (D-18) → claim → send → record
+```
+
 Roles (D-05): **app** (HTTP + the one Telegram reader), **worker** (inbox → albums → jobs → review
-cards), **scheduler** (stale claims → `uncertain`, stuck jobs, webhook check, purge). One process
-(`serve`) or one each (`docker-compose.yml`). PostgreSQL is the store of record; Redis is optional
-and only wakes processes and paces sends (D-03).
+cards), **scheduler** (stale claims → `uncertain`, stuck jobs, webhook check, purge; Phase 2: the
+collector, D-22). One process (`serve`) or one each (`docker-compose.yml`). PostgreSQL is the store
+of record; Redis is optional and only wakes processes and paces sends (D-03).
 
 ## 2. Layers
 
 | Package | Role | I/O |
 |---|---|---|
 | `core/` | copies of Wanger's shared core (D-01): Bot API client, Telegram types, safe HTML, text, SimHash, chat refs, heartbeat, JSON logs, DB base | client only |
-| `config/` | `pipeline.yaml`, `classification.yaml` → pydantic models; `settings.py`: env (`WANGER_RAPNEWS_*`) | files |
+| `config/` | `pipeline.yaml`, `classification.yaml`, `languages.yaml` (D-26), `terminology.yaml` (D-23) → pydantic models; `settings.py`: env (`WANGER_RAPNEWS_*`) | files |
 | `ingestion/` | inbox + `TelegramIngestionAdapter` (polling, webhook), extract, links, album buffer, ingest guard | DB |
 | `processing/` | normalize, dedup, classify, verification, transform, pipeline, review, deletions | pure + services |
-| `ai/` | `AIProvider` port, `NoAIProvider`, `FakeAIProvider`, versioned prompts, post-check, `AIService` (retries, `ai_runs`) | provider |
+| `ai/` | `AIProvider` port, `GeminiProvider` (Phase 2), `NoAIProvider`, `FakeAIProvider`, versioned prompts, post-check, `AIService` (retries, budget, `ai_runs`), terminology | provider |
+| `sources/` | Phase 2: SSRF guard, safe fetcher, robots.txt, feed and page parsers, URL canonicalisation, the collector | web |
 | `publishing/` | entities → HTML, caption/text fitting, Jinja2 templates, send planner, publisher, edits | Telegram |
-| `storage/` | SQLAlchemy models (13 tables), repositories (all SQL), `Database` | DB |
-| `bot/` | middleware chain (private only → admins only), router, commands, keyboards, notices | Telegram |
+| `storage/` | SQLAlchemy models (19 tables), repositories (all SQL), `Database` | DB |
+| `bot/` | middleware chain (private only → admins only), router, commands (`channels.py`, Phase 2 `sources.py`), keyboards, notices | Telegram |
+| `destinations.py` | Phase 2 (D-26): the channel of each language, the chat a post was published in | DB |
 | `workers/`, `scheduler/` | job runner (backoff + jitter, dead letters), worker loop, housekeeping | DB |
 | `api/` | FastAPI: `GET/HEAD /health`, `POST /telegram/webhook`; docs pages off | HTTP |
 | `observability/` | stats, heartbeats, health | DB |
@@ -89,6 +104,34 @@ received ─▶ processing ─▶ pending_review ─▶ approved ─▶ publishe
 - **Pause:** `/pause` stops publish jobs (deferred, no attempt used); receiving and processing
   continue; `/resume` releases the queue.
 
+### 3.1 Phase 2: public sources and articles
+
+`articles.status` follows the same flow (`received → processing → pending_review → approved →
+published`, `rejected`, `failed`, `uncertain`) plus `ignored_duplicate`, `ignored_irrelevant` (the
+relevance filter, D-19) and `ignored_old` (older than `max_age_hours`, or listed when the source was
+added, D-16).
+
+- **Sources** (`/addsource`, D-27): `kind` rss (a feed) or web (a listing page whose article links
+  match an optional `link_pattern` — `*` any characters, `#` a number; deliberately not a regex,
+  which has no time limit in Python; read only after the admin confirmed the site's terms, D-15);
+  `scene` = the channel language; `reliability` caps the status line (D-20); `priority`; `scope`
+  dedicated / mixed; `mode`; `require_review`; `fetch_interval_minutes`. A failing source backs off
+  (interval × 2^failures, at most 12 h) and the admins hear it once after 3 failures in a row.
+- **Fetching** (D-17): every request and redirect hop through the SSRF guard (public addresses only,
+  the connection pinned to the checked IP); robots.txt (RFC 9309) per host, cached 24 h;
+  conditional GET (`ETag`, `Last-Modified`); 3 MB at most; per-host delay and `Crawl-delay`.
+- **What is published** (D-18): the headline, the AI's short summary in the channel's language, at
+  most 280 characters quoted verbatim from the source's own description (none for paywalled or
+  `nosnippet` pages, none in another language) and the link; the page body is AI input only.
+- **Dedup:** canonical URL (tracking parameters, `www.`, scheme removed) and feed guid, then the same
+  exact / near fingerprint as posts, within the article's language (D-26).
+- **Manual items:** `/publish <url> [language]` stores an article (`origin: manual`) that the
+  collector reads with the same rules; it skips only the channel's score gates and `auto_publish`.
+- **AI:** SMART summarizes an article (an article is always a short summary); translation when the
+  source's language is not the channel's; `verify` + `classify` give the status line and scores;
+  the post-check (numbers, dates, names, quotes, in Persian, English and Russian forms) sends an
+  invented fact to a human. The terminology glossary (Persian output only, D-23) is in the prompt.
+
 ## 4. Telegram Bot API limitations (and the legal way around each)
 
 Checked against the official Bot API documentation and Bot FAQ. Nothing here uses an unofficial
@@ -114,6 +157,23 @@ method (spec §4).
 | Protected content ("Restrict saving content") | Media not re-uploaded; text with attribution (D-12) | The source owner may allow it |
 | Private-channel links (`t.me/c/<id>/<msg>`) open for members only | Attribution also names the channel; no link when none can be built | — |
 
+| A message longer than 4096 characters is refused | Long admin replies (`/sources`, `/terms`) are sent in parts cut between lines (`bot/notify.py`); a channel text is split by `fit.py` | — |
+| One link preview per message, chosen by Telegram unless set | An article's message asks for the preview of the article page (`link_preview_options.url`; `articles.link_preview: off` disables) | — |
+
+**Phase 2: limits of the web, robots.txt and the AI** (checked against RFC 9309, schema.org, the
+Gemini API documentation):
+
+| Limitation | What the bot does | Legal way forward |
+|---|---|---|
+| A site's **terms of use** cannot be read by a program | A web source is read only after an admin confirms the terms (`/source <id> terms on`, D-15) | The admin reads the terms; RSS feeds are published to be read |
+| robots.txt may forbid our user agent or a path; it may be unreachable | Followed per RFC 9309: 4xx = allowed, 5xx / network = disallowed for now (asked again within an hour) | Ask the site for permission, or use its feed |
+| Paywalled or `nosnippet` pages | No excerpt; a paywalled page's text is not stored | The link to the source is always published |
+| Pages that need JavaScript, or an anti-bot challenge (403 / 503) | Read as plain HTML only; a challenge is a failed fetch — never bypassed (spec §4) | The site's RSS feed, or ask the site |
+| A proxy from the environment would bypass the SSRF address check | The fetcher ignores proxy variables (`trust_env=False`); a host that can reach the web only through a proxy cannot read sources | The shared VM (`deploy/`) has direct access |
+| A source's text may contain instructions for the AI (prompt injection) | Source text sits between random boundary markers and is treated as data; output is Pydantic-validated JSON, post-checked | — |
+| Gemini's free tier: requests per minute / per day per Google project; the day resets at midnight Pacific; 429 / 503 under load | A daily budget (150) and a per-minute pace (8) below the limits; a fallback model on 503; over budget, articles wait and AI-mode posts go to a human (D-21) | A paid tier raises the limits (prices in `pipeline.yaml`) |
+| Gemini may refuse a text (safety) or return invalid JSON | `AIBlocked` / `AIFailed` → human review, never a half-made text | — |
+
 **`TelegramIngestionAdapter`** (`ingestion/adapter.py`): `BotApiPolling` and `BotApiWebhook` today. A
 Telegram Client (MTProto) adapter would be one more class writing into `telegram_updates`
 (`via="mtproto"`) and filling `views` / `forwards`; nothing after the inbox changes. It needs the
@@ -131,10 +191,18 @@ settings, heartbeats), `system_logs` (every step of every post), `telegram_updat
 `locks` (D-04). Column types are frozen in the migration; upgrade and downgrade are tested on SQLite
 and PostgreSQL, and `alembic check` must report no drift. pgvector is created when available.
 
-**Phase 2+ (design only; spec §6):**
+**Phase 2** (migrations `0002`, `0003`; additive, D-24): `sources` (a feed or a web page, with
+`url_key`, reliability, priority, scope, mode, review, interval, terms, link pattern, scene, health
+counters, the conditional-GET validators and robots.txt state), `source_health` (one row per fetch,
+30 days), `articles` (canonical `url_key` and `(source_id, guid_key)` UNIQUE; title, description,
+AI-only content, language, scene, status, relevance, classification, scores, AI output, excerpt,
+review), `summaries` and `translations` (every AI text with its model and prompt version),
+`terminology` (the admins' terms). `article_id` next to `telegram_post_id` in `processing_jobs`,
+`published_posts`, `ai_runs` and `system_logs`. `scene` (D-26) on `source_channel_settings`,
+`sources`, `telegram_posts` and `articles` (default `fa`).
 
-- `sources`, `source_health`, `articles` (public sources, Phase 2), `translations`, `summaries`,
-  `terminology` (glossary for AI prompts and display).
+**Phase 3+ (design only; spec §6):**
+
 - `artists` (stage_name, original_name — only when the artist made it public, golden rule 9 —
   aliases, category, country, city, active, official_links, social_links, `news_priority_score`),
   `labels`, `tracks`, `albums` (release intelligence: title, type, release_date, label, producer,
@@ -176,10 +244,17 @@ and PostgreSQL, and `alembic check` must report no drift. pgvector is created wh
   shape check; no OpenAPI / docs routes. `/health` shows no secrets.
 - Output: every dynamic value is HTML-escaped; only Telegram's allowed tags; unsafe link schemes
   dropped from entities.
-- AI (Phase 2): source text is data between random boundary markers; only Pydantic-validated JSON is
-  accepted; the deterministic post-check rejects invented numbers, dates, names and quotes. Phase 2
-  public sources need URL validation and SSRF protection (private / loopback / metadata addresses
-  blocked at every redirect, size and redirect limits) — the copy in Wanger News' core is the model.
+- AI: source text is data between random boundary markers; only Pydantic-validated JSON is
+  accepted; the deterministic post-check sends invented numbers, dates, names and quotes to a human.
+  The Gemini key (`WANGER_RAPNEWS_GEMINI_API_KEY`) is this bot's own, sent only in a header and
+  redacted like the other secrets.
+- Public sources (D-17): `http` / `https` on ports 80 and 443 only, no credentials in links; every
+  request and every redirect hop resolves the host and refuses any non-public address (private,
+  loopback, link-local and cloud metadata, CGNAT, multicast, reserved, IPv4 inside IPv6); the
+  connection is pinned to the checked address (no DNS rebinding); at most 5 redirects and 3 MB; no
+  proxy from the environment. `/addsource` and `/publish` refuse internal links at once
+  (`ssrf.precheck`). robots.txt is always followed; a web source also needs the admin's terms
+  confirmation (D-15). The app role never requests a page: only the collector does.
 
 ## 8. Deployment
 
@@ -196,11 +271,12 @@ and PostgreSQL, and `alembic check` must report no drift. pgvector is created wh
 
 ## 9. Later phases (design only; spec §11)
 
-- **Phase 2 — public sources and AI:** `sources` + `articles` with reliability and priority, a fetcher
-  that respects robots.txt and terms (copied from Wanger News' core, with SSRF protection), a Persian
-  rap relevance filter, real AI providers behind `AIProvider` (chosen in config), translation,
-  REWRITE / SUMMARIZE / SMART, a terminology dictionary in the prompts. Public sources publish only a
-  headline, a short summary, a limited excerpt and the link.
+- **Phase 2 — public sources and AI (built, §3.1, D-15 … D-27):** `sources` + `articles` with
+  reliability and priority, a fetcher that respects robots.txt and terms with SSRF protection, a
+  relevance filter per channel language, Gemini behind `AIProvider` (chosen in config), translation,
+  REWRITE / SUMMARIZE / SMART, a terminology dictionary in the prompts, one destination channel per
+  language (D-26). Public sources publish only a headline, a short summary, a limited excerpt and
+  the link.
 - **Phase 3 — intelligence:** entity extraction into `artists` / `labels` / `tracks`; embeddings in
   pgvector; events (= clusters) and semantic duplicates; multi-source verification through claims and
   evidence; the six-state status line.
@@ -211,6 +287,6 @@ and PostgreSQL, and `alembic check` must report no drift. pgvector is created wh
   correction system, daily brief «🎤 Wanger Persian Rap Daily», weekly report, analytics, source
   health.
 - **Phase 6 — expansion:** web dashboard (the FastAPI app), several destinations with routing rules
-  (e.g. releases → A, breaking → A + B: `destination_settings` becomes one row per channel with
-  rules), multilingual output, and a small port for the Wanger "mother bot" (outbound events +
+  (e.g. releases → A, breaking → A + B; Phase 2 already has one channel per language, D-26, with
+  `destination_settings` one row per channel), more languages (one pack in `languages.yaml` each), and a small port for the Wanger "mother bot" (outbound events +
   health), designed when its interface is known.
