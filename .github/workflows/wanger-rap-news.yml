@@ -111,6 +111,8 @@ jobs:
     env:
       WANGER_RAPNEWS_BOT_TOKEN: ${{ secrets.WANGER_RAPNEWS_BOT_TOKEN }}
       WANGER_RAPNEWS_DATABASE_URL: ${{ secrets.WANGER_RAPNEWS_DATABASE_URL }}
+      # Phase 2: this bot's own Gemini key (optional; without it there is no AI, D-21)
+      WANGER_RAPNEWS_GEMINI_API_KEY: ${{ secrets.WANGER_RAPNEWS_GEMINI_API_KEY }}
       # numeric Telegram ids, the first is the owner (a repository variable overrides it)
       WANGER_RAPNEWS_ADMIN_IDS: ${{ vars.WANGER_RAPNEWS_ADMIN_IDS || '5557901897' }}
       WANGER_RAPNEWS_LOG_FORMAT: text
