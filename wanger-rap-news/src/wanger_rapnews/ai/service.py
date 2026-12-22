@@ -89,6 +89,10 @@ class AIService:
             return "budget"
         return None
 
+    async def calls_today(self) -> int:
+        """Calls since the provider's quota day began (``/settings``, ``/status``)."""
+        return (await self._usage_today())[0]
+
     async def _usage_today(self) -> tuple[int, int]:
         """(calls since the quota day began, calls in the last minute)."""
         if self._db is None:

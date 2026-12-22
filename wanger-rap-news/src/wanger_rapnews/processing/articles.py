@@ -149,6 +149,11 @@ async def enqueue_article_publish(
         await repos.jobs.reset(key, now, max_attempts=attempts)
 
 
+def is_manual(article: Article) -> bool:
+    """An admin's ``/publish``: a new link, or a known one the bot had left out (``meta``)."""
+    return article.origin == ArticleOrigin.MANUAL.value or bool((article.meta or {}).get("manual"))
+
+
 async def enqueue_article(
     repos: Repos, article_id: uuid.UUID, now: datetime, attempts: int, *, again: bool = False
 ) -> bool:
@@ -244,7 +249,7 @@ class ArticlePipeline:
                 ArticleStatus.PROCESSING.value,  # a crash, a wait for the AI budget, a retry
             ):
                 return f"skip:{article.status}"
-            manual = article.origin == ArticleOrigin.MANUAL.value
+            manual = is_manual(article)
             source = await repos.sources.get(article.source_id) if article.source_id else None
             if source is not None and not source.active and not manual:
                 article.status = ArticleStatus.REJECTED.value
@@ -285,7 +290,11 @@ class ArticlePipeline:
             article.classification = classification.as_dict()
             language = article.language or classification.language
             rules = rules_text(article)
-            scope = SourceScope(source.scope) if source is not None else SourceScope.DEDICATED
+            scope = (
+                SourceScope(source.scope)
+                if source is not None and not manual
+                else SourceScope.DEDICATED  # the admin chose it: no relevance filter
+            )
             relevance = self._relevance.rules(rules, language, scope, scene)
             mode = self._mode(source, manual, dest_cfg)
             reliability = article_reliability(article, source, cfg.sources.defaults.reliability)

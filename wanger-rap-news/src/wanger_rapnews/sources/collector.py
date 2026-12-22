@@ -23,19 +23,21 @@ import asyncio
 import logging
 import re
 import time
+import uuid
 from collections import Counter
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from typing import Any
 
+from wanger_rapnews.bot import texts
 from wanger_rapnews.bot.notify import Notifier
 from wanger_rapnews.config.models import AppConfig
 from wanger_rapnews.core.telegram_html import esc
 from wanger_rapnews.destinations import active_scenes
 from wanger_rapnews.enums import ArticleOrigin, ArticleStatus, JobKind, SourceKind
 from wanger_rapnews.ports import WORK_TOPIC, Clock, WakeBus
-from wanger_rapnews.processing.articles import enqueue_article
+from wanger_rapnews.processing.articles import enqueue_article, is_manual
 from wanger_rapnews.scheduler.scheduler import parse_moment
 from wanger_rapnews.sources.articles import (
     Candidate,
@@ -57,11 +59,16 @@ from wanger_rapnews.sources.robots import RobotsChecker, RobotsDecision
 from wanger_rapnews.sources.web import article_links, decode_html, parse_page
 from wanger_rapnews.storage.db import Database
 from wanger_rapnews.storage.models import Source, SourceHealth
+from wanger_rapnews.storage.repositories import short_id
+from wanger_rapnews.workers.errors import RetryLater
 from wanger_rapnews.workers.jobs import JobRunner
 
 log = logging.getLogger("wanger_rapnews.collector")
 
 COLLECTOR_LOCK = "collector"
+#: ``settings`` key of the admins' switch (``/settings sources on|off``); missing = on. Off: no
+#: source is read (no request to any site); stored items are still processed
+SOURCES_ENABLED_KEY = "sources.enabled"
 #: a web source remembers this many article links it has seen (its listing repeats them)
 MAX_SEEN_LINKS = 300
 #: a web source with pages still queued is looked at again after this long at the earliest
@@ -139,6 +146,21 @@ class _Read:
     next_at: datetime | None = None
 
 
+def _fetch_error_fa(exc: FetchError) -> str:
+    """Why an admin's /publish link could not be read, in Persian."""
+    match exc.kind:
+        case "blocked":
+            return "نشانی عمومی نیست یا محافظ SSRF آن را رد کرد."
+        case "http_status":
+            return f"سایت پاسخ HTTP {exc.status} داد؛ لینک را بررسی کنید."
+        case "too_large":
+            return "صفحه بزرگ‌تر از حد مجاز است."
+        case "redirects":
+            return "این لینک بیش از حد مجاز به جای دیگری می‌رود."
+        case _:
+            return "صفحه خوانده نشد (فشرده‌سازی یا رمزگذاری ناشناخته)."
+
+
 class Collector:
     def __init__(
         self,
@@ -194,6 +216,8 @@ class Collector:
     async def fetch_due(self, deadline: float) -> dict[str, int]:
         cfg = self._cfg.pipeline.sources
         async with self._db.tx() as repos:
+            if not await repos.settings.get(SOURCES_ENABLED_KEY, True):
+                return {"off": 1}  # /settings sources off: no request to any site
             # D-26: a source is read only for a language that has a channel — its items would
             # have nowhere to go (it is read again, from where it stopped, once there is one)
             scenes = await active_scenes(repos, self._cfg)
@@ -477,6 +501,114 @@ class Collector:
             source_language=snap.language,
             site_name=snap.name,
         )
+
+    # ---------------------------------------------------------------- an admin's /publish <url>
+    async def read_manual(self, article_id: uuid.UUID) -> str | None:
+        """Read the page of an admin's ``/publish`` link before its article job goes on.
+        None: the job goes on (the page is read, or there was nothing to read); a string: the
+        job's outcome, the item was left out and the admins are told why. The rules of a web
+        source's page apply: the SSRF guard, robots.txt, the page's own snippet and paywall
+        signals (D-17, D-18). A temporary error is retried like any job."""
+        async with self._db.tx() as repos:
+            article = await repos.articles.get(article_id)
+            if article is None or article.origin != ArticleOrigin.MANUAL.value:
+                return None
+            if (article.meta or {}).get("fetch") != "pending":
+                return None
+            url = article.url
+        cfg = self._cfg.pipeline
+        decision = await self._robots.check(url)
+        if not decision.allowed:
+            return await self._manual_left_out(
+                article_id, "robots", "robots.txt این سایت خواندن این صفحه را اجازه نمی‌دهد."
+            )
+        try:
+            result = await self._fetcher.fetch(url, accept=HTML_ACCEPT, retries=0)
+        except FetchError as exc:
+            if exc.retryable:  # a timeout, a 429 or 5xx: the job is retried (backoff)
+                raise RetryLater(f"page_{exc.kind}", delay=exc.retry_after) from None
+            return await self._manual_left_out(article_id, exc.kind, _fetch_error_fa(exc))
+        page = parse_page(
+            decode_html(result.body, result.content_type),
+            result.url,
+            robots_token=cfg.sources.http.robots_user_agent,
+            max_paragraphs=cfg.sources.web.body_paragraphs,
+            x_robots_tag=result.headers.get("x-robots-tag"),
+        )
+        found = from_page(page, origin=ArticleOrigin.MANUAL, policy=self._policy, cfg=cfg.articles)
+        if isinstance(found, str):
+            return await self._manual_left_out(
+                article_id, found, "صفحه عنوان خبر یا نشانی معتبری ندارد."
+            )
+        now = self._clock.now()
+        async with self._db.tx() as repos:
+            article = await repos.articles.get_for_update(article_id)
+            if article is None or (article.meta or {}).get("fetch") != "pending":
+                return None
+            other = None
+            if found.url_key != article.url_key:  # the page's canonical link
+                other = await repos.articles.by_url_key(found.url_key)
+            if other is not None:
+                article.status = ArticleStatus.IGNORED_DUPLICATE.value
+                article.duplicate_of = other.id
+                article.status_reason = "the same article is stored already"
+                article.meta = {**(article.meta or {}), "fetch": "done"}
+                article.processed_at = now
+                article.updated_at = now
+                await repos.logs.add("duplicate", now, article_id=article.id, of=str(other.id))
+            else:
+                values = found.row()
+                for name in ("origin", "guid", "guid_key", "meta"):
+                    values.pop(name)
+                for name, value in values.items():
+                    setattr(article, name, value)
+                article.meta = {**(article.meta or {}), **found.meta, "fetch": "done"}
+                article.fetched_at = now
+                article.updated_at = now
+                await repos.logs.add("manual_page_read", now, article_id=article.id)
+                return None
+        return "manual:duplicate"  # the admins hear it from tell_manual
+
+    async def tell_manual(self, article_id: uuid.UUID, outcome: str) -> None:
+        """An admin's /publish that turned out to be a duplicate: the admins hear it, with the
+        way to publish it all the same. (Every other outcome shows itself: the channel, a
+        review card, or the note of ``_manual_left_out``.)"""
+        if not outcome.startswith(("duplicate", "manual:duplicate")):
+            return
+        async with self._db.tx() as repos:
+            article = await repos.articles.get(article_id)
+            if article is None or not is_manual(article) or article.duplicate_of is None:
+                return
+            other = await repos.articles.get(article.duplicate_of)
+            if other is None:
+                return
+            sid, other_sid = short_id(article.id), short_id(other.id)
+            status = texts.STATUS_FA.get(other.status, other.status)
+        await self._notifier.send(
+            f"🔗 خبرِ لینک /publish تکراری است: همان خبر قبلاً ثبت شده (<code>{other_sid}</code>، "
+            f"وضعیت: {esc(status)}). اگر باز هم باید منتشر شود: /approve {sid}",
+            everyone=True,
+        )
+
+    async def _manual_left_out(self, article_id: uuid.UUID, reason: str, why: str) -> str:
+        """The /publish link is not published: the item is REJECTED with the reason, and the
+        admins hear why (the admin can send /publish again once the link is fixed)."""
+        now = self._clock.now()
+        async with self._db.tx() as repos:
+            article = await repos.articles.get_for_update(article_id)
+            if article is None:
+                return "missing"
+            article.status = ArticleStatus.REJECTED.value
+            article.status_reason = f"manual: {reason}"
+            article.meta = {**(article.meta or {}), "fetch": "failed"}
+            article.processed_at = now
+            article.updated_at = now
+            url = article.url
+            await repos.logs.add("manual_page_failed", now, article_id=article.id, reason=reason)
+        await self._notifier.send(
+            f"⛔️ لینک /publish منتشر نمی‌شود: {esc(url)}\n{esc(why)}", everyone=True
+        )
+        return f"manual:{reason}"
 
     # ---------------------------------------------------------------- storing
     async def _store(self, snap: _Snap, candidates: Sequence[Candidate]) -> tuple[int, int]:

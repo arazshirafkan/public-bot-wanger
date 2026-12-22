@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import ipaddress
+import re
 import socket
 from collections.abc import Iterable
 from dataclasses import dataclass
@@ -143,3 +144,38 @@ class UrlGuard:
             addresses=_ipv4_first(a.split("%", 1)[0] for a in addresses),
             literal=literal,
         )
+
+
+#: a host name after IDNA encoding (``raw_host``): letters, digits, dots, hyphens, underscores
+_HOSTNAME = re.compile(r"[a-z0-9_.-]+")
+
+
+def precheck(url: str, allowed_ports: Iterable[int]) -> str | None:
+    """Why ``url`` can never pass the guard, without asking DNS (None: it may pass): for an
+    admin's ``/addsource`` and ``/publish``, so an internal address is refused at once with a
+    clear answer. ``UrlGuard.check`` still decides at fetch time, every redirect hop included.
+    The reasons: malformed, scheme, credentials, host, port, internal."""
+    try:
+        parsed = httpx.URL(url)
+        port = parsed.port
+        host = parsed.raw_host.decode("ascii").lower().rstrip(".")
+    except (httpx.InvalidURL, UnicodeError, ValueError, TypeError):
+        return "malformed"
+    scheme = parsed.scheme.lower()
+    if scheme not in ("http", "https"):
+        return "scheme"
+    if parsed.userinfo:
+        return "credentials"
+    if not host:
+        return "host"
+    if (port or (443 if scheme == "https" else 80)) not in frozenset(allowed_ports):
+        return "port"
+    try:
+        ipaddress.ip_address(host)
+    except ValueError:
+        if not _HOSTNAME.fullmatch(host):
+            return "malformed"  # a space or another character no host name has
+        if host == "localhost" or host.endswith(_INTERNAL_SUFFIXES) or "." not in host:
+            return "internal"
+        return None
+    return None if is_public_address(host) else "internal"

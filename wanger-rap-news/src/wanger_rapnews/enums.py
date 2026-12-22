@@ -228,7 +228,7 @@ class ArticleStatus(StrEnum):
     FAILED = "failed"
     UNCERTAIN = "uncertain"
     IGNORED_DUPLICATE = "ignored_duplicate"
-    IGNORED_IRRELEVANT = "ignored_irrelevant"  # not Persian rap (the relevance filter)
+    IGNORED_IRRELEVANT = "ignored_irrelevant"  # not the channel's rap (relevance filter, D-26)
     IGNORED_OLD = "ignored_old"  # older than sources.max_age_hours, or in a first fetch (D-16)
 
     @property
