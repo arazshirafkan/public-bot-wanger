@@ -247,36 +247,50 @@ async def _health(settings: Settings, args: argparse.Namespace) -> int:
 
 def _validate(settings: Settings, _args: argparse.Namespace) -> int:
     from wanger_rapnews.ai.prompts import PromptBook
+    from wanger_rapnews.enums import Verification
     from wanger_rapnews.publishing.render import Attribution, Renderer
 
     config = _load(settings)
-    renderer = Renderer(settings.templates_dir, config.pipeline.templates)
-    renderer.body(
-        body_html="متن آزمایشی", headline="عنوان", status_label="تأییدنشده", correction=True
-    )
-    renderer.footer(
-        Attribution(
-            source_username="source_channel",
-            source_title="Source",
-            source_url="https://t.me/source_channel/1",
-            cta_text=config.pipeline.defaults.destination.cta_text,
-            destination_username="destination_channel",
+    renderer = Renderer(settings.templates_dir, config.pipeline.templates, config.languages)
+    for code in config.languages.codes:  # D-26: every channel language's templates
+        pack = config.languages.pack(code)
+        cta = pack.cta_text or config.pipeline.defaults.destination.cta_text
+        renderer.body(
+            body_html=pack.test_message,
+            headline="Headline",
+            status_label=pack.status[Verification.UNVERIFIED],
+            correction=True,
+            language=code,
         )
-    )
-    renderer.article_body(  # Phase 2: a public-source item
-        headline="عنوان", summary="خلاصه", excerpt="بخشی از متن منبع", status_label="گزارش"
-    )
-    renderer.article_footer(
-        site_name="Example News",
-        url="https://news.example/article",
-        cta_text=config.pipeline.defaults.destination.cta_text,
-        destination_username="destination_channel",
-    )
+        renderer.footer(
+            Attribution(
+                source_username="source_channel",
+                source_title=pack.test_source,
+                source_url="https://t.me/source_channel/1",
+                cta_text=cta,
+                destination_username="destination_channel",
+            ),
+            language=code,
+        )
+        renderer.article_body(  # Phase 2: a public-source item
+            headline="Headline",
+            summary="Summary",
+            excerpt="Excerpt",
+            status_label=pack.status[Verification.REPORTED],
+            language=code,
+        )
+        renderer.article_footer(
+            site_name="Example News",
+            url="https://news.example/article",
+            cta_text=cta,
+            destination_username="destination_channel",
+            language=code,
+        )
     missing = PromptBook.load(settings.prompts_dir).missing()
     topics = len(config.classification.sensitive)
     _out(
         f"✔ config OK: {topics} sensitive topics, {len(config.classification.categories)} "
-        f"categories, templates render"
+        f"categories, channel languages {', '.join(config.languages.codes)}, templates render"
     )
     if missing:
         _out(f"⚠ prompts missing (needed from phase 2): {', '.join(missing)}")

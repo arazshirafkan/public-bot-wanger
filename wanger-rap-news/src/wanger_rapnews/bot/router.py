@@ -19,6 +19,7 @@ from wanger_rapnews.bot.middlewares import (
 )
 from wanger_rapnews.bot.notify import Notifier
 from wanger_rapnews.bot.parsing import chat_ref, parse_command, split_args
+from wanger_rapnews.channel_settings import SettingError, parse_language
 from wanger_rapnews.core.chatref import ChatRef
 from wanger_rapnews.core.telegram_client import TelegramError
 from wanger_rapnews.core.telegram_html import esc
@@ -86,6 +87,7 @@ class BotRouter:
             "sourcesettings": self._source_settings,
             "setdestination": self._set_destination,
             "destination": self._destination,
+            "removedestination": self._remove_destination,
             "pending": self._pending,
             "approve": self._approve,
             "reject": self._reject,
@@ -173,8 +175,11 @@ class BotRouter:
             elif len(parts) == 3 and parts[0] == "ss" and parts[1].isdigit():
                 reply = await self._channels.source_button(int(parts[1]), parts[2], event.user_id)
                 answer = "ذخیره شد"
-            elif len(parts) == 2 and parts[0] == "ds":
-                reply = await self._channels.destination_button(parts[1], event.user_id)
+            elif len(parts) == 3 and parts[0] == "ds" and parts[1].isdigit():
+                # Phase 2 (D-26): the button names its channel; Phase 1's "ds:<key>" is invalid
+                reply = await self._channels.destination_button(
+                    int(parts[1]), parts[2], event.user_id
+                )
                 answer = "ذخیره شد"
             else:
                 answer = "این دکمه دیگر معتبر نیست."
@@ -239,9 +244,27 @@ class BotRouter:
         ref = chat_ref(cmd.args)
         return Reply(ref) if isinstance(ref, str) else ref
 
+    def _ref_and_language(self, cmd: Command) -> tuple[ChatRef, str | None] | Reply:
+        """``@channel [language]`` (D-26): the language is optional and must be configured."""
+        parts = split_args(cmd.args, 3)
+        ref = chat_ref(parts[0] if parts else "")
+        if isinstance(ref, str):
+            return Reply(ref)
+        if len(parts) > 2:
+            return Reply("فقط کانال و زبان را بنویسید، مثل <code>@channel ru</code>")
+        if len(parts) == 1:
+            return ref, None
+        try:
+            return ref, parse_language(parts[1], self._channels.languages.codes)
+        except SettingError as exc:
+            return Reply(f"❌ {esc(str(exc))}")
+
     async def _add_source(self, cmd: Command) -> Reply:
-        ref = self._ref(cmd)
-        return ref if isinstance(ref, Reply) else await self._channels.add_source(ref, cmd.user_id)
+        parsed = self._ref_and_language(cmd)
+        if isinstance(parsed, Reply):
+            return parsed
+        ref, language = parsed
+        return await self._channels.add_source(ref, cmd.user_id, language)
 
     async def _remove_source(self, cmd: Command) -> Reply:
         ref = self._ref(cmd)
@@ -266,16 +289,36 @@ class BotRouter:
         return await self._channels.source_settings(ref, key, value, cmd.user_id)
 
     async def _set_destination(self, cmd: Command) -> Reply:
+        parsed = self._ref_and_language(cmd)
+        if isinstance(parsed, Reply):
+            return parsed
+        ref, language = parsed
+        return await self._channels.set_destination(ref, cmd.user_id, language)
+
+    async def _remove_destination(self, cmd: Command) -> Reply:
         ref = self._ref(cmd)
         if isinstance(ref, Reply):
             return ref
-        return await self._channels.set_destination(ref, cmd.user_id)
+        return await self._channels.remove_destination(ref, cmd.user_id)
 
     async def _destination(self, cmd: Command) -> Reply:
-        parts = split_args(cmd.args, 2)
+        """``/destination [ru | @channel] [key value]`` — Phase 1's ``/destination key value``
+        still works while there is one destination (no setting key looks like a language)."""
+        head = cmd.args.split(maxsplit=1)
+        first, rest = (head[0], head[1] if len(head) > 1 else "") if head else ("", "")
+        target: str | ChatRef | None = None
+        args = cmd.args
+        if first.lower() in self._channels.languages.codes:
+            target, args = first.lower(), rest
+        elif first.startswith(("@", "-100", "https://", "t.me/")):
+            ref = chat_ref(first)
+            if isinstance(ref, str):
+                return Reply(ref)
+            target, args = ref, rest
+        parts = split_args(args, 2)
         key = parts[0].lower() if parts else None
         value = parts[1] if len(parts) > 1 else None
-        return await self._channels.destination(key, value, cmd.user_id)
+        return await self._channels.destination(target, key, value, cmd.user_id)
 
     async def _pending(self, cmd: Command) -> Reply:
         return Reply(await self._review.pending_text())
@@ -318,7 +361,29 @@ class BotRouter:
         return Reply(f"▶️ انتشار ادامه پیدا کرد. در صف: {waiting} پست.")
 
     async def _test(self, cmd: Command) -> Reply:
-        outcome = await self._publisher.send_test(f"{cmd.update_id}")
+        """``/test [language]``: a test message in each channel's own language (D-26)."""
+        language: str | None = None
+        if cmd.args.strip():
+            try:
+                language = parse_language(cmd.args.split()[0], self._channels.languages.codes)
+            except SettingError as exc:
+                return Reply(f"❌ {esc(str(exc))}")
+        results = await self._publisher.send_tests(f"{cmd.update_id}", language)
+        if not results:
+            if language is None:
+                return Reply(self._test_text("no_destination"))
+            return Reply(
+                f"برای زبان {esc(self._channels.languages.describe(language))} کانال مقصدی "
+                f"تعیین نشده. <code>/setdestination @channel {esc(language)}</code>"
+            )
+        if len(results) == 1:
+            return Reply(self._test_text(results[0][1]))
+        return Reply(
+            "\n".join(f"{esc(label)}: {self._test_text(outcome)}" for label, outcome in results)
+        )
+
+    @staticmethod
+    def _test_text(outcome: str) -> str:
         messages = {
             "sent": "✅ پیام آزمایشی در کانال مقصد منتشر شد.",
             "paused": "⏸ انتشار متوقف است؛ پیام آزمایشی فرستاده نشد. (/resume)",
@@ -327,12 +392,10 @@ class BotRouter:
             "uncertain": "⚠️ معلوم نیست پیام آزمایشی رسید یا نه (پاسخ تلگرام نرسید).",
             "busy": "⏳ تلگرام فعلاً اجازهٔ ارسال نمی‌دهد (محدودیت سرعت). کمی بعد دوباره /test.",
         }
-        return Reply(
-            messages.get(
-                outcome,
-                "❌ پیام آزمایشی فرستاده نشد. دسترسی ربات در مقصد را "
-                "بررسی کنید (ادمین با اجازهٔ ارسال).",
-            )
+        return messages.get(
+            outcome,
+            "❌ پیام آزمایشی فرستاده نشد. دسترسی ربات در مقصد را "
+            "بررسی کنید (ادمین با اجازهٔ ارسال).",
         )
 
     async def _mark_deleted(self, cmd: Command) -> Reply:

@@ -88,7 +88,7 @@ def choose_provider(
         return NoAIProvider(), f"prompt files missing: {', '.join(missing)}"
     http = httpx.AsyncClient(timeout=ai.timeout_seconds)
     closers.append(http.aclose)
-    return GeminiProvider(settings.gemini_api_key, http, ai, prompts), None
+    return GeminiProvider(settings.gemini_api_key, http, ai, prompts, cfg.languages), None
 
 
 @dataclass
@@ -221,11 +221,12 @@ def build(
     else:
         provider, ai_note = choose_provider(settings, cfg, closers)
     ai = AIService(provider, cfg.pipeline.ai, db, clock, sleep=sleep or asyncio.sleep)
-    transformer = Transformer(ai, cfg.pipeline.ai)
-    renderer = Renderer(settings.templates_dir, cfg.pipeline.templates)
+    transformer = Transformer(ai, cfg.pipeline.ai, cfg.languages)
+    renderer = Renderer(settings.templates_dir, cfg.pipeline.templates, cfg.languages)
+    terms = TerminologyService(db, cfg.terminology, clock)
 
     ingest = IngestService(cfg, clock)
-    pipeline = Pipeline(db, cfg, clock, classifier, transformer)
+    pipeline = Pipeline(db, cfg, clock, classifier, transformer, terms)
     publisher = PublishService(db, api, cfg, renderer, pacing, notifier, clock)
     edits = EditService(db, cfg, renderer, publisher, classifier, transformer, notifier, clock)
     review = ReviewService(db, cfg, notifier, clock, wake, classifier.labels)
@@ -273,8 +274,7 @@ def build(
     robots = RobotsChecker(
         fetcher, http_cfg.robots_user_agent, clock.now, http_cfg.robots_cache_hours
     )
-    terms = TerminologyService(db, cfg.terminology, clock)
-    relevance = RelevanceFilter(cfg.classification, cfg.pipeline.relevance)
+    relevance = RelevanceFilter(cfg.classification, cfg.pipeline.relevance, cfg.languages)
     articles = ArticlePipeline(db, cfg, clock, classifier, transformer, ai, relevance, terms)
     article_review = ArticleReviewService(db, cfg, notifier, clock, wake, classifier.labels)
 
