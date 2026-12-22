@@ -5,7 +5,9 @@ Besides the spec's tables: ``telegram_updates`` and ``locks`` come from the core
 stored before getUpdates confirms it; lease locks), and ``bot_messages`` makes the loop guard a
 primary-key lookup (docs/DECISIONS.md D-10). Phase 2 (migration 0002): ``sources``,
 ``source_health``, ``articles``, ``translations``, ``summaries``, ``terminology`` and an
-``article_id`` next to every ``telegram_post_id``. Later phases: ARCHITECTURE.md §5.
+``article_id`` next to every ``telegram_post_id``; migration 0003 (D-26): a ``scene`` (the
+destination language) on source channels, sources, posts and articles. Later phases:
+ARCHITECTURE.md §5.
 """
 
 from __future__ import annotations
@@ -89,6 +91,8 @@ class SourceChannelSettings(Base):
     updated_at: Mapped[datetime] = mapped_column(server_default=_now)
     #: Phase 2 (D-20): official | high | medium | low — caps the «📌 وضعیت» line
     reliability: Mapped[str] = mapped_column(sa.String(16), server_default="medium")
+    #: Phase 2 (D-26): the language of the destination channel its posts go to
+    scene: Mapped[str] = mapped_column(sa.String(8), server_default="fa")
 
 
 class DestinationSettings(Base):
@@ -158,6 +162,9 @@ class TelegramPost(Base):
     meta: Mapped[dict[str, Any] | None] = mapped_column(JSONType)
     #: bumped by every source edit; a pipeline result for an older version is discarded
     content_version: Mapped[int] = mapped_column(sa.Integer, server_default="1")
+    #: Phase 2 (D-26): the language of the destination channel it is for (set by processing,
+    #: from its source channel; kept for its edits and corrections)
+    scene: Mapped[str] = mapped_column(sa.String(8), server_default="fa")
     #: albums: the moment the album counts as complete (no new item for the window)
     buffer_until: Mapped[datetime | None] = mapped_column()
     source_deleted_at: Mapped[datetime | None] = mapped_column()
@@ -337,6 +344,9 @@ class Source(Base):
     site_url: Mapped[str | None] = mapped_column(sa.String(2048))
     #: the language the source writes in, when known (detected per item otherwise)
     language: Mapped[str | None] = mapped_column(sa.String(8))
+    #: Phase 2 (D-26): the language of the destination channel it feeds (its rap scene) — not
+    #: necessarily the language it writes in (an English site about Persian rap: ``fa``)
+    scene: Mapped[str] = mapped_column(sa.String(8), server_default="fa")
     reliability: Mapped[str] = mapped_column(sa.String(16))
     priority: Mapped[int] = mapped_column(sa.Integer)
     scope: Mapped[str] = mapped_column(sa.String(16))
@@ -416,6 +426,9 @@ class Article(Base):
     #: when this bot published it
     source_date: Mapped[datetime | None] = mapped_column()
     language: Mapped[str | None] = mapped_column(sa.String(8))
+    #: Phase 2 (D-26): the language of the destination channel it is for — fixed when its
+    #: text is written (a summary in Russian is published in the Russian channel only)
+    scene: Mapped[str] = mapped_column(sa.String(8), server_default="fa")
     tags: Mapped[list[str]] = mapped_column(JSONType)
     #: the page says it is not free to read (JSON-LD isAccessibleForFree: false): no body kept
     paywalled: Mapped[bool] = mapped_column(sa.Boolean, server_default=sa.false())

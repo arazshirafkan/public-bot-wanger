@@ -15,6 +15,7 @@ from pydantic import ValidationError
 from wanger_rapnews.config.models import (
     AppConfig,
     ClassificationConfig,
+    LanguagesConfig,
     PipelineConfig,
     TerminologyConfig,
 )
@@ -22,8 +23,8 @@ from wanger_rapnews.config.models import (
 _VAR = re.compile(r"\$\{([A-Z][A-Z0-9_]*)(?::-([^}]*))?\}")
 
 FILES = {"pipeline": "pipeline.yaml", "classification": "classification.yaml"}
-#: optional files (Phase 2): missing → their defaults
-OPTIONAL_FILES = {"terminology": "terminology.yaml"}
+#: optional files (Phase 2): missing → their defaults (languages: Persian only, D-26)
+OPTIONAL_FILES = {"terminology": "terminology.yaml", "languages": "languages.yaml"}
 
 
 class ConfigError(Exception):
@@ -70,6 +71,7 @@ def load_config(config_dir: Path, env: Mapping[str, str] | None = None) -> AppCo
             pipeline=PipelineConfig.model_validate(raw["pipeline"]),
             classification=ClassificationConfig.model_validate(raw["classification"]),
             terminology=TerminologyConfig.model_validate(raw["terminology"]),
+            languages=LanguagesConfig.model_validate(raw["languages"]),
         )
     except ValidationError as exc:
         raise ConfigError(f"invalid configuration in {config_dir}:\n{exc}") from exc

@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import re
 from typing import Literal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -16,6 +17,7 @@ from wanger_rapnews.enums import (
     Mode,
     Reliability,
     SourceScope,
+    Verification,
 )
 
 
@@ -351,7 +353,7 @@ class ArticlesConfig(_Strict):
     content_max_chars: int = Field(6000, ge=0)
     #: the verbatim excerpt from the source's own description, cut at a word boundary
     excerpt_max_chars: int = Field(280, ge=0, le=1000)
-    #: the AI's Persian summary of an article: at most this long (a summary, never the article)
+    #: the AI's summary of an article: at most this long (a summary, never the article)
     summary_max_chars: int = Field(600, ge=100, le=2000)
     #: an excerpt in another language than the destination's (an English quote in a Persian
     #: channel) only when this is on
@@ -363,11 +365,15 @@ class ArticlesConfig(_Strict):
     #: an article whose AI call failed is tried again after this long (publish.max_attempts
     #: times in all, then it is a dead letter in /failed); the per-call retries come first
     ai_retry_minutes: float = Field(15, gt=0)
+    #: D-26: an article whose language has no channel (it was removed) waits this long before
+    #: it is looked at again — nothing is written, and no AI is asked, for a missing channel
+    no_destination_retry_minutes: float = Field(10, gt=0)
 
 
 class RelevanceConfig(_Strict):
-    """The Persian-rap relevance filter for ``mixed`` sources (D-19). The words are in
-    ``classification.yaml`` (``relevance`` = topic, ``persian_context``, ``artists``)."""
+    """The relevance filter for ``mixed`` sources (D-19): is this item about the rap scene of
+    its channel? The topic words are in ``classification.yaml`` (``relevance``), each scene's
+    context words and artists in ``languages.yaml`` (D-26)."""
 
     #: an AI answer "this is Persian rap" counts only with at least this confidence
     ai_min_confidence: int = Field(60, ge=0, le=100)
@@ -406,12 +412,107 @@ class ClassificationConfig(_Strict):
     rumor: list[str] = Field(default_factory=list)
     hedge: list[str] = Field(default_factory=list)
     categories: dict[Category, list[str]] = Field(default_factory=dict)
-    #: Persian rap / hip-hop words (the topic signal of the relevance filter, D-19)
+    #: rap / hip-hop words in every language (the TOPIC signal of the relevance filter,
+    #: D-19); the scene words (context, artists) are in config/languages.yaml (D-26)
     relevance: list[str] = Field(default_factory=list)
-    #: Phase 2: a Persian context for text in other languages (Iran, Persian, Farsi …)
-    persian_context: list[str] = Field(default_factory=list)
-    #: Phase 2: stage names (any script); a match counts as topic AND context
+
+
+# ------------------------------------------------------------------ Phase 2: languages (D-26)
+
+#: a language code (ISO 639-1, or 639-2 when there is none)
+LANGUAGE_CODE = re.compile(r"^[a-z]{2,3}$")
+#: the Persian pack when ``config/languages.yaml`` is missing (Phase 1 behaviour)
+PERSIAN_CONTEXT = ["ایران*", "فارسی", "پارسی", "تهران*", "iran*", "persian*", "farsi", "tehran*"]
+
+
+class LanguagePack(_Strict):
+    """One destination language (docs/DECISIONS.md D-26): the rap scene a destination channel
+    follows AND the language it writes in — ``fa``: Persian rap, in Persian; ``ru``: Russian
+    rap, in Russian. Every source feeds the channel of its scene. The admins' texts stay
+    Persian: only what reaches a channel uses its pack. Its templates are
+    ``<kind>.<code>.html.j2`` (pipeline.yaml ``templates`` for the default language)."""
+
+    #: the language's name in the admins' (Persian) texts
+    name_fa: str = Field(min_length=1, max_length=40)
+    #: what the AI is told to write in, for example "Russian (русский)"
+    ai_name: str = Field(min_length=2, max_length=60)
+    #: the AI's relevance question: which rap this channel is about (in English)
+    scene: str = Field(min_length=10, max_length=400)
+    #: golden rule 3 in this language: the mark right after a translated quote
+    quote_mark: str = Field(min_length=3, max_length=60)
+    #: the «📌» status line in this language: one label for every verification value
+    status: dict[Verification, str]
+    #: the CTA of a new channel of this language; None → defaults.destination.cta_text
+    cta_text: str | None = Field(None, min_length=1, max_length=200)
+    #: /test: the test message, and the name of the made-up source under it
+    test_message: str = Field(min_length=1, max_length=300)
+    test_source: str = Field(min_length=1, max_length=64)
+    #: the scene's CONTEXT words for the relevance filter (D-19): a text about rap is about
+    #: this scene only with one of these or an artist — or when it is written in this language
+    context: list[str] = Field(default_factory=list)
+    #: stage names in any script; a match counts as topic AND context. Empty until the owner
+    #: fills it: a common word as a name would let unrelated news through
     artists: list[str] = Field(default_factory=list)
+
+    @field_validator("status")
+    @classmethod
+    def _every_status(cls, value: dict[Verification, str]) -> dict[Verification, str]:
+        missing = [v.value for v in Verification if v not in value]
+        if missing:
+            raise ValueError(f"status labels missing for: {', '.join(missing)}")
+        for label in value.values():
+            if not label.strip() or len(label) > 40:
+                raise ValueError("a status label must be 1–40 characters")
+        return value
+
+
+def persian_pack() -> LanguagePack:
+    return LanguagePack(
+        name_fa="فارسی",
+        ai_name="Persian (فارسی)",
+        scene=(
+            "PERSIAN rap / hip-hop: Persian-speaking (Iranian, Afghan, Tajik or diaspora) "
+            "artists, their works, events, labels or scene"
+        ),
+        quote_mark="ترجمهٔ نقل‌قول اصلی",
+        status={v: v.label_fa for v in Verification},
+        test_message="🧪 پیام آزمایشی ربات اخبار رپ فارسی — این یک خبر واقعی نیست.",
+        test_source="کانال منبع (آزمایشی)",
+        context=list(PERSIAN_CONTEXT),
+    )
+
+
+class LanguagesConfig(_Strict):
+    """``config/languages.yaml`` (D-26): the languages a destination channel can have. One
+    channel per language is active at a time (``/setdestination @channel ru``)."""
+
+    default: str = "fa"
+    languages: dict[str, LanguagePack] = Field(default_factory=lambda: {"fa": persian_pack()})
+
+    @model_validator(mode="after")
+    def _known_default(self) -> LanguagesConfig:
+        for code in self.languages:
+            if not LANGUAGE_CODE.match(code):
+                raise ValueError(f"languages: {code!r} is not a language code like fa or ru")
+        if self.default not in self.languages:
+            raise ValueError(f"languages.default {self.default!r} has no entry in languages")
+        return self
+
+    @property
+    def codes(self) -> list[str]:
+        return list(self.languages)
+
+    def code(self, value: str | None) -> str:
+        """A configured code: an unknown or missing one is the default language."""
+        return value if value in self.languages else self.default
+
+    def pack(self, value: str | None) -> LanguagePack:
+        return self.languages[self.code(value)]
+
+    def describe(self, value: str | None) -> str:
+        """«روسی (ru)» for the admins."""
+        code = self.code(value)
+        return f"{self.languages[code].name_fa} ({code})"
 
 
 class Term(_Strict):
@@ -433,3 +534,4 @@ class AppConfig(_Strict):
     pipeline: PipelineConfig = Field(default_factory=PipelineConfig)
     classification: ClassificationConfig = Field(default_factory=ClassificationConfig)
     terminology: TerminologyConfig = Field(default_factory=TerminologyConfig)
+    languages: LanguagesConfig = Field(default_factory=LanguagesConfig)

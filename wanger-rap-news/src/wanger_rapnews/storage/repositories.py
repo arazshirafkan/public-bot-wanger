@@ -226,6 +226,25 @@ class ChannelRepo:
             stmt = stmt.where(Channel.id != except_id)
         await self.s.execute(stmt.values(active=False, updated_at=now))
 
+    async def active_destinations(self) -> list[tuple[Channel, DestinationSettings | None]]:
+        """Phase 2 (D-26): every active destination with its settings, newest first — one per
+        language (``destinations.py`` maps them to languages)."""
+        stmt = (
+            sa.select(Channel, DestinationSettings)
+            .outerjoin(DestinationSettings, DestinationSettings.channel_id == Channel.id)
+            .where(Channel.role == ChannelRole.DESTINATION.value, Channel.active.is_(True))
+            .order_by(Channel.id.desc())
+        )
+        return [(channel, row) for channel, row in (await self.s.execute(stmt)).all()]
+
+    async def deactivate(self, channel_ids: Sequence[int], now: datetime) -> None:
+        if channel_ids:
+            await self.s.execute(
+                sa.update(Channel)
+                .where(Channel.id.in_(list(channel_ids)))
+                .values(active=False, updated_at=now)
+            )
+
     async def source_settings(self, channel_id: int) -> SourceChannelSettings | None:
         return await self.s.get(SourceChannelSettings, channel_id)
 
@@ -316,9 +335,11 @@ class PostRepo:
         )
 
     async def exact_match(
-        self, content_hash: str, since: datetime, exclude: uuid.UUID
+        self, content_hash: str, since: datetime, exclude: uuid.UUID, scene: str | None = None
     ) -> TelegramPost | None:
-        return await self.s.scalar(
+        """``scene`` (Phase 2, D-26): only posts for the same destination language — the same
+        video in a Persian and a Russian source is news for both channels."""
+        stmt = (
             sa.select(TelegramPost)
             .where(
                 TelegramPost.content_hash == content_hash,
@@ -329,9 +350,12 @@ class PostRepo:
             .order_by(TelegramPost.created_at)
             .limit(1)
         )
+        if scene is not None:
+            stmt = stmt.where(TelegramPost.scene == scene)
+        return await self.s.scalar(stmt)
 
     async def near_candidates(
-        self, since: datetime, exclude: uuid.UUID, limit: int
+        self, since: datetime, exclude: uuid.UUID, limit: int, scene: str | None = None
     ) -> list[NearCandidate]:
         stmt = (
             sa.select(TelegramPost.id, TelegramPost.simhash, TelegramPost.duplicate_of)
@@ -344,6 +368,8 @@ class PostRepo:
             .order_by(TelegramPost.created_at.desc())
             .limit(limit)
         )
+        if scene is not None:
+            stmt = stmt.where(TelegramPost.scene == scene)
         return [
             NearCandidate(id=r[0], simhash=int(r[1]), duplicate_of=r[2])
             for r in (await self.s.execute(stmt)).all()
@@ -1115,18 +1141,25 @@ class SourceRepo:
         return list((await self.s.scalars(stmt.order_by(Source.id))).all())
 
     @staticmethod
-    def _fetchable() -> Any:
-        """Active, and a web source only with the admin's terms confirmation (D-15)."""
-        return sa.and_(
+    def _fetchable(scenes: Sequence[str] | None = None) -> Any:
+        """Active, and a web source only with the admin's terms confirmation (D-15). ``scenes``
+        (D-26): only sources whose language has an active destination channel — nothing is
+        read (or sent to an AI) for a channel that does not exist."""
+        condition = sa.and_(
             Source.active.is_(True),
             sa.or_(Source.kind == SourceKind.RSS.value, Source.terms_ok.is_(True)),
         )
+        if scenes is not None:
+            condition = sa.and_(condition, Source.scene.in_(list(scenes)))
+        return condition
 
-    async def due(self, now: datetime, limit: int) -> list[Source]:
+    async def due(
+        self, now: datetime, limit: int, scenes: Sequence[str] | None = None
+    ) -> list[Source]:
         stmt = (
             sa.select(Source)
             .where(
-                self._fetchable(),
+                self._fetchable(scenes),
                 sa.or_(Source.next_fetch_at.is_(None), Source.next_fetch_at <= now),
             )
             .order_by(Source.priority.desc(), Source.next_fetch_at, Source.id)
@@ -1135,17 +1168,17 @@ class SourceRepo:
         )
         return list((await self.s.scalars(stmt)).all())
 
-    async def next_due(self) -> datetime | None:
+    async def next_due(self, scenes: Sequence[str] | None = None) -> datetime | None:
         """The next fetch time; a source never fetched is due now (None → nothing to fetch)."""
         never = await self.s.scalar(
             sa.select(sa.func.count())
             .select_from(Source)
-            .where(self._fetchable(), Source.next_fetch_at.is_(None))
+            .where(self._fetchable(scenes), Source.next_fetch_at.is_(None))
         )
         if never:
             return datetime.min.replace(tzinfo=UTC)
         result: datetime | None = await self.s.scalar(
-            sa.select(sa.func.min(Source.next_fetch_at)).where(self._fetchable())
+            sa.select(sa.func.min(Source.next_fetch_at)).where(self._fetchable(scenes))
         )
         return result
 
@@ -1234,9 +1267,10 @@ class ArticleRepo:
         return None if row is None else await self.s.get(Article, row[0])
 
     async def exact_match(
-        self, content_hash: str, since: datetime, exclude: uuid.UUID
+        self, content_hash: str, since: datetime, exclude: uuid.UUID, scene: str | None = None
     ) -> Article | None:
-        return await self.s.scalar(
+        """``scene`` (D-26): only articles for the same destination language."""
+        stmt = (
             sa.select(Article)
             .where(
                 Article.content_hash == content_hash,
@@ -1247,9 +1281,12 @@ class ArticleRepo:
             .order_by(Article.created_at)
             .limit(1)
         )
+        if scene is not None:
+            stmt = stmt.where(Article.scene == scene)
+        return await self.s.scalar(stmt)
 
     async def near_candidates(
-        self, since: datetime, exclude: uuid.UUID, limit: int
+        self, since: datetime, exclude: uuid.UUID, limit: int, scene: str | None = None
     ) -> list[NearCandidate]:
         stmt = (
             sa.select(Article.id, Article.simhash, Article.duplicate_of)
@@ -1262,6 +1299,8 @@ class ArticleRepo:
             .order_by(Article.created_at.desc())
             .limit(limit)
         )
+        if scene is not None:
+            stmt = stmt.where(Article.scene == scene)
         return [
             NearCandidate(id=r[0], simhash=int(r[1]), duplicate_of=r[2])
             for r in (await self.s.execute(stmt)).all()

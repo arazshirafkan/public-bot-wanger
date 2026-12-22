@@ -15,8 +15,9 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from wanger_rapnews.config.models import ArticlesConfig, SourcesConfig, UrlPolicyConfig
-from wanger_rapnews.core.text import clean_text, detect_language, html_to_text, truncate
+from wanger_rapnews.core.text import clean_text, html_to_text, truncate
 from wanger_rapnews.enums import ArticleOrigin
+from wanger_rapnews.processing.language import detect_language
 from wanger_rapnews.sources.feeds import FeedEntry, ParsedFeed
 from wanger_rapnews.sources.urls import UrlPolicy, normalize_url, url_key
 from wanger_rapnews.sources.web import PageMeta

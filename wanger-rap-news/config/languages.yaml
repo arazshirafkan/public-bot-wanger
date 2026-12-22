@@ -1,0 +1,61 @@
+# Destination languages (Phase 2, docs/DECISIONS.md D-26). A destination channel has ONE
+# language: the rap scene it follows AND the language it writes in. «fa» = Persian rap, in
+# Persian; «ru» = Russian rap, in Russian. One channel per language is active at a time:
+#   /setdestination @channel ru
+# Every source (a Telegram channel, a feed or a web page) has a scene and feeds the channel of
+# that language only (/sourcesettings @channel scene ru, /source <id> scene ru).
+#
+# Adding a language: one more entry here and its four templates in templates/
+# (post.<code>.html.j2, attribution.<code>.html.j2, article.<code>.html.j2,
+# article_attribution.<code>.html.j2); `python -m wanger_rapnews validate-config` checks both.
+# The admins' messages stay Persian; only what reaches a channel uses its language.
+
+default: fa
+
+languages:
+  fa:
+    name_fa: فارسی
+    ai_name: Persian (فارسی)
+    scene: >-
+      PERSIAN rap / hip-hop: Persian-speaking (Iranian, Afghan, Tajik or diaspora) artists,
+      their works, events, labels or scene
+    quote_mark: ترجمهٔ نقل‌قول اصلی
+    status:
+      official: رسمی
+      confirmed: تأییدشده
+      reported: گزارش
+      rumor: شایعه
+      unverified: تأییدنشده
+    # cta_text: the CTA of the channel (defaults.destination.cta_text in pipeline.yaml)
+    test_message: 🧪 پیام آزمایشی ربات اخبار رپ فارسی — این یک خبر واقعی نیست.
+    test_source: کانال منبع (آزمایشی)
+    # the scene's CONTEXT for text in another language: an English article about rap is about
+    # Persian rap only with one of these — or an artist below. Persian text is a context.
+    context: ["ایران*", "فارسی", "پارسی", "تهران*", "iran*", "persian*", "farsi", "tehran*"]
+    # stage names of artists the channel follows, in any script (for example "Hichkas",
+    # «هیچکس»). A name counts as topic AND context. Empty until the owner fills it: a common
+    # word as a name would let unrelated news through.
+    artists: []
+
+  ru:
+    name_fa: روسی
+    ai_name: Russian (русский)
+    scene: >-
+      RUSSIAN rap / hip-hop: Russian-language rap from Russia and the Russian-speaking scene —
+      its artists, their works, events, battles, labels or scene
+    quote_mark: перевод оригинальной цитаты
+    status:
+      official: Официально
+      confirmed: Подтверждено
+      reported: Сообщается
+      rumor: Слух
+      unverified: Не подтверждено
+    cta_text: 📢 Новости русского рэпа
+    test_message: 🧪 Тестовое сообщение бота новостей русского рэпа — это не настоящая новость.
+    test_source: Канал-источник (тест)
+    # Russian text is a context by itself; text in another language needs one of these
+    context: ["росси*", "русск*", "рф", "москв*", "московск*", "петербург*", "питер",
+              "питерск*", "russia*", "moscow*", "petersburg*"]
+    # stage names (any script, for example "Oxxxymiron", «Оксимирон»): empty until the owner
+    # fills it, for the same reason as above
+    artists: []

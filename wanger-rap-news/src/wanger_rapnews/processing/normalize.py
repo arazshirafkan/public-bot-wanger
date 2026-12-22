@@ -1,6 +1,7 @@
 """Persian normalization for comparison (spec §7). Pure; never used for display.
 
-- ي / ى / ئ → ی, ك → ک (and ة ۀ → ه, أ إ ٱ آ → ا, ؤ → و) so the same word always compares equal
+- ي / ى / ئ → ی, ك → ک (and ة ۀ → ه, أ إ ٱ آ → ا, ؤ → و) so the same word always compares equal;
+  Russian ё → е (Phase 2)
 - Persian, Arabic-Indic and ASCII digits → ASCII digits
 - ZWNJ: two forms are produced, joined (``می‌رود`` → ``میرود``) and split (``می رود``), because
   writers use both; keyword matching tries both, hashing uses the joined form
@@ -28,6 +29,8 @@ _LETTERS = str.maketrans(
         "\u0671": "\u0627",  # ٱ → ا
         "\u0622": "\u0627",  # آ → ا
         "\u0624": "\u0648",  # ؤ → و
+        "\u0451": "\u0435",  # ё → е (Phase 2, D-26: Russian writers use both)
+        "\u0401": "\u0415",  # Ё → Е
     }
 )
 _DIGITS = str.maketrans(

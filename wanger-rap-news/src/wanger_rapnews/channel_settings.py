@@ -1,16 +1,22 @@
 """Per-channel settings (spec §6): ``source_channel_settings`` / ``destination_settings`` rows
 over the config defaults, and the keys admins may change (``/sourcesettings``, ``/destination``)
-with strict parsing — every admin input is validated (spec §8)."""
+with strict parsing — every admin input is validated (spec §8).
+
+Phase 2: a source channel's ``reliability`` (D-20) and ``scene`` — the language of the
+destination channel its posts go to (D-26); a destination's ``default_language`` is its
+language. Language values are checked against ``config/languages.yaml``.
+"""
 
 from __future__ import annotations
 
-from collections.abc import Callable
+import re
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, fields, replace
 from enum import Enum
 from typing import Any
 
 from wanger_rapnews.config.models import DestinationDefaults, SourceDefaults
-from wanger_rapnews.enums import CaptionOverflow, EditBehavior, EditFallback, Mode
+from wanger_rapnews.enums import CaptionOverflow, EditBehavior, EditFallback, Mode, Reliability
 from wanger_rapnews.storage.models import DestinationSettings, SourceChannelSettings
 
 
@@ -70,11 +76,27 @@ def _cta(raw: str) -> str:
     return value
 
 
-def _language(raw: str) -> str:
+#: the default when a caller passes no list (Phase 1 had Persian only)
+#: without a configured list: Phase 1's two languages. The bot always passes the codes of
+#: ``languages.yaml`` (D-26), where a language without its pack (templates, labels) is refused
+DEFAULT_LANGUAGES: tuple[str, ...] = ("fa", "en")
+_CODE = re.compile(r"^[a-z]{2,3}$")
+
+
+def parse_language(raw: str, languages: Sequence[str] = DEFAULT_LANGUAGES) -> str:
+    """A configured destination language (D-26): ``fa``, ``ru`` …"""
     value = raw.strip().lower()
-    if value not in ("fa", "en"):
-        raise SettingError("زبان‌های مجاز: fa, en")
+    if not _CODE.match(value) or value not in languages:
+        raise SettingError(f"زبان‌های مجاز: {', '.join(languages)}")
     return value
+
+
+def _language(raw: str) -> str:
+    return parse_language(raw)
+
+
+#: keys whose value is a language: checked against the configured languages (D-26)
+LANGUAGE_KEYS = frozenset({"scene", "default_language"})
 
 
 @dataclass(frozen=True, slots=True)
@@ -86,9 +108,13 @@ class SourceSettings:
     require_review: bool
     edit_behavior: EditBehavior
     priority: int
+    #: Phase 2 (D-20): caps the «📌» status line of AI modes
+    reliability: Reliability = Reliability.MEDIUM
+    #: Phase 2 (D-26): the language of the destination channel its posts go to
+    scene: str = "fa"
 
     @classmethod
-    def defaults(cls, d: SourceDefaults) -> SourceSettings:
+    def defaults(cls, d: SourceDefaults, scene: str = "fa") -> SourceSettings:
         return cls(
             mode=d.mode,
             preserve_media=d.preserve_media,
@@ -97,12 +123,18 @@ class SourceSettings:
             require_review=d.require_review,
             edit_behavior=d.edit_behavior,
             priority=d.priority,
+            reliability=d.reliability,
+            scene=scene,
         )
 
     @classmethod
     def of(cls, row: SourceChannelSettings | None, d: SourceDefaults) -> SourceSettings:
         if row is None:
             return cls.defaults(d)
+        try:
+            reliability = Reliability(row.reliability)
+        except ValueError:
+            reliability = d.reliability
         return cls(
             mode=Mode(row.mode) if row.mode else None,
             preserve_media=row.preserve_media,
@@ -111,15 +143,22 @@ class SourceSettings:
             require_review=row.require_review,
             edit_behavior=EditBehavior(row.edit_behavior),
             priority=row.priority,
+            reliability=reliability,
+            scene=row.scene or "fa",
         )
 
     def row_values(self) -> dict[str, Any]:
         return _row_values(self)
 
-    def with_value(self, key: str, raw: str) -> SourceSettings:
+    def with_value(
+        self, key: str, raw: str, *, languages: Sequence[str] = DEFAULT_LANGUAGES
+    ) -> SourceSettings:
         if key not in SOURCE_KEYS:
             raise SettingError(f"کلیدهای مجاز: {', '.join(SOURCE_KEYS)}")
-        return replace(self, **{key: SOURCE_KEYS[key](raw)})
+        value: Any = (
+            parse_language(raw, languages) if key in LANGUAGE_KEYS else SOURCE_KEYS[key](raw)
+        )
+        return replace(self, **{key: value})
 
 
 SOURCE_KEYS: dict[str, Callable[[str], Any]] = {
@@ -130,6 +169,8 @@ SOURCE_KEYS: dict[str, Callable[[str], Any]] = {
     "require_review": parse_bool,
     "edit_behavior": _enum(EditBehavior),
     "priority": _int(0, 100),
+    "reliability": _enum(Reliability),
+    "scene": _language,
 }
 
 
@@ -178,10 +219,17 @@ class DestinationConfig:
     def row_values(self) -> dict[str, Any]:
         return _row_values(self)
 
-    def with_value(self, key: str, raw: str) -> DestinationConfig:
+    def with_value(
+        self, key: str, raw: str, *, languages: Sequence[str] = DEFAULT_LANGUAGES
+    ) -> DestinationConfig:
+        if key == "language":  # Phase 2 (D-26): the clearer name of default_language
+            key = "default_language"
         if key not in DESTINATION_KEYS:
             raise SettingError(f"کلیدهای مجاز: {', '.join(DESTINATION_KEYS)}")
-        return replace(self, **{key: DESTINATION_KEYS[key](raw)})
+        value: Any = (
+            parse_language(raw, languages) if key in LANGUAGE_KEYS else DESTINATION_KEYS[key](raw)
+        )
+        return replace(self, **{key: value})
 
 
 DESTINATION_KEYS: dict[str, Callable[[str], Any]] = {

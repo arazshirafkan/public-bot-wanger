@@ -2,6 +2,8 @@
 # diacritics, ZWNJ, case — processing/normalize.py), so write words in their usual form.
 # A keyword is a word ("رپ"), a word prefix ("دستگیر*": دستگیری، دستگیرشده …) or a phrase
 # ("ضرب و شتم"). Every match is stored with the post, so each decision can be explained.
+# Persian, English and (Phase 2, D-26: the Russian channel) Russian words share one list;
+# Russian is matched with ё = е.
 #
 # sensitive: a match ALWAYS sends the post to a human (golden rule 8). A minimum list is also
 # built into the code (processing/classify.py) so a topic can never be switched off from here.
@@ -12,83 +14,101 @@ sensitive:
     # "فوت" is a whole word: "فوت*" would also match "فوتبال" (football)
     keywords: ["درگذشت*", "فوت", "فوت کرد*", "فوت شد*", "فوتش", "مرگ*", "جان باخت*",
                "جان سپرد*", "کشته*", "قتل*", "خودکشی*",
-               "died", "death*", "dead", "passed away", "killed", "murder*", "suicide*"]
+               "died", "death*", "dead", "passed away", "killed", "murder*", "suicide*",
+               "умер", "умерла", "умерли", "скончал*", "погиб*", "смерт*", "убит*", "убил*",
+               "убийств*", "убийц*", "самоубийств*", "суицид*"]
   legal:
     label_fa: بازداشت و مسائل حقوقی
     keywords: ["بازداشت*", "دستگیر*", "زندان*", "حبس*", "محکوم*", "حکم", "دادگاه*", "دادسرا*",
                "احضار*", "وثیقه*", "آزاد شد", "ممنوع‌الخروج", "ممنوع‌الکار", "ممنوع‌التصویر",
                "پلیس*", "اعدام*", "شلاق*", "دیپورت*", "شکایت*", "مواد مخدر",
                "arrest*", "detain*", "jail*", "prison*", "court", "lawsuit*", "sued",
-               "charged", "sentenc*", "bail", "deport*"]
+               "charged", "sentenc*", "bail", "deport*",
+               "арест*", "задержан*", "задержал*", "тюрьм*", "тюремн*", "колони*", "сизо",
+               "суд", "суда", "суду", "судом", "суде", "суды", "судебн*", "приговор*", "осужд*",
+               "уголовн*", "полици*", "обыск*", "розыск*", "штраф*", "депортир*", "экстрадиц*",
+               "иноагент*", "иностранн* агент*", "запрет*", "наркотик*"]
   accusation:
     label_fa: اتهام و خشونت
     keywords: ["اتهام*", "متهم*", "تجاوز*", "آزار*", "ضرب و شتم", "خشونت*", "چاقو*",
                "تیراندازی*", "تهدید*", "اخاذی*", "کلاهبرداری*", "accused", "accusation*",
                "allegation*", "assault*", "abuse*", "harass*", "violence", "violent",
-               "stabbed", "threat*", "extort*", "fraud*"]
+               "stabbed", "threat*", "extort*", "fraud*",
+               "обвиня*", "обвинени*", "насили*", "избиени*", "избил*", "нападени*", "напал*",
+               "угроз*", "мошенни*", "вымогательств*", "домогательств*"]
   medical:
     label_fa: ادعای پزشکی و حادثه
     keywords: ["بیمارستان*", "بستری*", "جراحی*", "سرطان*", "سکته*", "کما", "اوردوز*",
                "مسمومیت*", "تصادف", "تصادف کرد*", "مصدوم*", "آسیب دید*", "hospital*", "surgery",
-               "cancer", "overdose*", "coma", "stroke", "accident", "injured", "injury"]
+               "cancer", "overdose*", "coma", "stroke", "accident", "injured", "injury",
+               "больниц*", "госпитализ*", "реанимаци*", "рак", "онколог*", "инсульт*",
+               "инфаркт*", "передозировк*", "кома", "коме", "авари*", "дтп", "травм*"]
   personal:
     label_fa: مسائل شخصی
     keywords: ["طلاق*", "خیانت*", "بارداری*", "اعتیاد*", "حریم خصوصی", "نام واقعی",
-               "اسم واقعی", "هویت واقعی", "divorce*", "pregnan*", "addict*", "real name"]
+               "اسم واقعی", "هویت واقعی", "divorce*", "pregnan*", "addict*", "real name",
+               "развод*", "беременн*", "зависимост*", "настоящее имя", "настоящая фамилия"]
 
 # rumour words: the «📌 وضعیت» line becomes «شایعه» (AI modes only)
 rumor: ["شایعه*", "شایعات", "غیررسمی", "غیر رسمی", "تایید نشده", "تأییدنشده", "منابع آگاه",
-        "یک منبع آگاه", "rumor*", "rumour*", "unconfirmed", "allegedly"]
+        "یک منبع آگاه", "rumor*", "rumour*", "unconfirmed", "allegedly",
+        "слухи", "слухам", "слухов", "неподтвержд*", "якобы", "инсайд*"]
 
 # hedging words: «گزارش» at most (AI modes only)
 hedge: ["گفته می‌شود", "گفته میشود", "ظاهرا", "احتمالا", "خبر می‌رسد", "به نقل از", "طبق گزارش",
-        "reportedly", "according to", "sources say", "is said to"]
+        "reportedly", "according to", "sources say", "is said to",
+        "сообщается", "по данным", "по информации", "по словам", "предположительно",
+        "вероятно", "возможно"]
 
 # categories: statistics in Phase 1, routing and templates from Phase 2 (spec §11)
 categories:
   new_release: ["آهنگ جدید", "ترک جدید", "منتشر شد", "منتشر کرد", "ریلیز*", "new single",
-                "new track", "out now", "released"]
-  album: ["آلبوم*", "album*"]
-  ep: ["ای پی", "ep"]
-  single: ["تک آهنگ", "تک‌آهنگ", "single"]
-  music_video: ["موزیک ویدیو", "موزیک ویدئو", "ویدیو کلیپ", "music video", "official video", "mv"]
-  collaboration: ["فیت", "همکاری*", "feat", "featuring", "ft", "collab*"]
-  concert: ["کنسرت*", "اجرای زنده", "concert*"]
-  festival: ["فستیوال*", "جشنواره*", "festival*"]
-  tour: ["تور", "tour"]
-  interview: ["مصاحبه*", "گفتگو", "گفت و گو", "پادکست*", "interview*", "podcast*"]
-  diss: ["دیس*", "دیس ترک", "diss*"]
-  diss_response: ["دیس بک", "دیسبک", "جواب دیس", "diss back", "response track"]
-  beef: ["بیف", "کل کل", "کل‌کل", "beef"]
-  label: ["لیبل*", "label*"]
-  contract: ["قرارداد*", "contract*", "signed"]
-  arrest: ["بازداشت*", "دستگیر*", "arrest*", "detain*"]
-  release_from_custody: ["آزاد شد", "آزادی از زندان", "released from"]
-  death: ["درگذشت*", "فوت", "فوت کرد*", "فوت شد*", "died", "passed away"]
-  injury: ["مصدوم*", "آسیب دید*", "injured", "injury"]
-  controversy: ["جنجال*", "حاشیه*", "controvers*"]
+                "new track", "out now", "released", "новый трек", "новый сингл", "релиз*",
+                "выпустил*", "вышел", "вышла", "вышло", "премьер*"]
+  album: ["آلبوم*", "album*", "альбом*"]
+  ep: ["ای پی", "ep", "мини альбом*"]
+  single: ["تک آهنگ", "تک‌آهنگ", "single", "сингл*"]
+  music_video: ["موزیک ویدیو", "موزیک ویدئو", "ویدیو کلیپ", "music video", "official video", "mv",
+                "клип*", "видеоклип*"]
+  collaboration: ["فیت", "همکاری*", "feat", "featuring", "ft", "collab*", "фит", "совместн*",
+                  "коллаб*"]
+  concert: ["کنسرت*", "اجرای زنده", "concert*", "концерт*"]
+  festival: ["فستیوال*", "جشنواره*", "festival*", "фестивал*", "фест"]
+  tour: ["تور", "tour", "турне", "туре", "тура"]
+  interview: ["مصاحبه*", "گفتگو", "گفت و گو", "پادکست*", "interview*", "podcast*", "интервью",
+              "подкаст*"]
+  diss: ["دیس*", "دیس ترک", "diss*", "дисс", "диссы", "дисса", "диссом", "дисс трек*"]
+  diss_response: ["دیس بک", "دیسبک", "جواب دیس", "diss back", "response track", "ответ на дисс*",
+                  "ответный трек"]
+  beef: ["بیف", "کل کل", "کل‌کل", "beef", "биф", "бифа", "бифе"]
+  label: ["لیبل*", "label*", "лейбл*"]
+  contract: ["قرارداد*", "contract*", "signed", "контракт*", "подписал*"]
+  arrest: ["بازداشت*", "دستگیر*", "arrest*", "detain*", "арест*", "задержан*", "задержал*"]
+  release_from_custody: ["آزاد شد", "آزادی از زندان", "released from", "освобожд*",
+                         "вышел на свободу", "вышла на свободу"]
+  death: ["درگذشت*", "فوت", "فوت کرد*", "فوت شد*", "died", "passed away", "умер", "умерла",
+          "скончал*", "погиб*"]
+  injury: ["مصدوم*", "آسیب دید*", "injured", "injury", "травм*", "пострадал*"]
+  controversy: ["جنجال*", "حاشیه*", "controvers*", "скандал*"]
   social_media: ["اینستاگرام*", "اینستا", "استوری", "تیک تاک", "تیکتاک", "توییت*", "لایو",
-                 "instagram", "tiktok", "tweet*"]
+                 "instagram", "tiktok", "tweet*", "инстаграм*", "сторис", "тикток*", "твит*"]
   streaming: ["اسپاتیفای", "یوتیوب", "ساندکلاود", "اپل موزیک", "استریم*", "spotify", "youtube",
-              "soundcloud", "apple music", "stream*"]
-  chart: ["چارت*", "بیلبورد", "رکورد*", "chart*", "billboard"]
-  award: ["جایزه*", "award*", "grammy"]
-  documentary: ["مستند*", "documentary"]
-  biography: ["بیوگرافی*", "زندگینامه*", "biography"]
+              "soundcloud", "apple music", "stream*", "стрим*", "прослушиван*", "яндекс музык*",
+              "vk музык*"]
+  chart: ["چارت*", "بیلبورد", "رکورد*", "chart*", "billboard", "чарт*", "хит парад*"]
+  award: ["جایزه*", "award*", "grammy", "премия", "премии", "премию", "наград*"]
+  documentary: ["مستند*", "documentary", "документальн*"]
+  biography: ["بیوگرافی*", "زندگینامه*", "biography", "биографи*"]
 
-# Persian rap / hip-hop words: the TOPIC signal of the relevance filter for "mixed" public
-# sources (Phase 2, D-19) and the relevance score logged for every post. Only unambiguous
-# words: «بیت» (also a poem's verse), «فلو», «پرودیوسر» or "producer" alone say nothing.
+# rap / hip-hop words (Persian, English, Russian): the TOPIC signal of the relevance filter
+# for "mixed" public sources (Phase 2, D-19) and the relevance score logged for every post. Only unambiguous
+# words: «بیت» (also a poem's verse), «فلو», «پرودیوسر» or "producer" alone say nothing, nor do
+# «баттл» (dance and game battles too) or «фристайл» (freestyle skiing) — «рэп-баттл» is «рэп».
 relevance: ["رپ", "رپر*", "رپفارسی", "هیپ هاپ", "هیپهاپ", "بیت میکر", "بیتمیکر", "میکستیپ",
             "میکس تیپ", "دیس ترک", "دیسترک", "دیس بک", "دیسبک", "سایفر", "ترپ",
             "rap", "rapper*", "rapping", "hip hop", "hiphop", "mixtape*", "diss track*",
-            "beatmaker*", "cypher"]
+            "beatmaker*", "cypher",
+            "рэп*", "хип хоп*", "хипхоп*", "микстейп*", "битмейкер*", "дисс трек*", "трэп*"]
 
-# Phase 2: a Persian CONTEXT for text in another language (an English article about rap is
-# about Persian rap only with one of these — or an artist below). Persian text is a context.
-persian_context: ["ایران*", "فارسی", "پارسی", "تهران*", "iran*", "persian*", "farsi", "tehran*"]
-
-# Phase 2: stage names of artists the channel follows, in any script (for example "Hichkas",
-# «هیچکس»). A name counts as topic AND context. Empty until the owner fills it: a common
-# word as a name would let unrelated news through.
-artists: []
+# The scene words of each destination language (context, artists) are in languages.yaml
+# (Phase 2, D-26).
