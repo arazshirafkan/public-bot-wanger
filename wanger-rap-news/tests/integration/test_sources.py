@@ -605,7 +605,7 @@ def listing(*paths: str) -> str:
 
 
 async def add_web_source(h: Harness, **values: Any) -> int:
-    settings = {"terms_ok": True, "link_pattern": r"/news/\w+", **values}
+    settings = {"terms_ok": True, "link_pattern": "/news/", **values}
     return await add_source(h, LISTING, kind="web", name="Site Example", **settings)
 
 

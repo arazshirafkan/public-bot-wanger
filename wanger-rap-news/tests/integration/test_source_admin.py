@@ -230,9 +230,10 @@ async def test_a_web_source_needs_the_terms_and_a_channel_for_its_language(ha: H
     assert said(refused, "شرایط سایت", f"/source {source.id} terms on")
     replies = await h.command(OWNER, f"/source {source.id} terms on")
     assert said(replies, "terms (شرایط سایت تأیید شده): روشن")
-    replies = await h.command(OWNER, rf"/source {source.id} pattern /news/\d+")
-    assert said(replies, r"pattern (الگوی لینک خبرها): /news/\d+")
-    assert said(await h.command(OWNER, f"/source {source.id} pattern ([a-z"), "regex")
+    replies = await h.command(OWNER, f"/source {source.id} pattern /news/#")
+    assert said(replies, "pattern (الگوی لینک خبرها): /news/#")
+    assert said(await h.command(OWNER, f"/source {source.id} pattern ***"), "نه فقط *")
+    assert said(await h.command(OWNER, f"/source {source.id} pattern /news/#5"), "بعد از #")
     no_channel = await h.command(OWNER, f"/fetch {source.id}")
     assert said(no_channel, "کانال مقصدی برای زبان روسی")
     h.web.add(LISTING, "<html><body></body></html>")
@@ -244,7 +245,7 @@ async def test_a_web_source_needs_the_terms_and_a_channel_for_its_language(ha: H
     await h.collect()
     assert h.web.hits(LISTING) == 1
     (source,) = await sources(h)
-    assert (source.link_pattern, source.terms_ok, source.scene) == (r"/news/\d+", True, "fa")
+    assert (source.link_pattern, source.terms_ok, source.scene) == ("/news/#", True, "fa")
 
 
 async def test_fetch_makes_a_source_due_now(ha: Harness) -> None:

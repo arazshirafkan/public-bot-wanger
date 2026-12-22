@@ -21,7 +21,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import re
 import time
 import uuid
 from collections import Counter
@@ -56,7 +55,7 @@ from wanger_rapnews.sources.fetcher import (
     SafeFetcher,
 )
 from wanger_rapnews.sources.robots import RobotsChecker, RobotsDecision
-from wanger_rapnews.sources.web import article_links, decode_html, parse_page
+from wanger_rapnews.sources.web import LinkPattern, article_links, decode_html, parse_page
 from wanger_rapnews.storage.db import Database
 from wanger_rapnews.storage.models import Source, SourceHealth
 from wanger_rapnews.storage.repositories import short_id
@@ -448,7 +447,7 @@ class Collector:
             max_paragraphs=0,
             x_robots_tag=listing.headers.get("x-robots-tag"),
         )
-        pattern = re.compile(snap.link_pattern) if snap.link_pattern else None
+        pattern = LinkPattern(snap.link_pattern) if snap.link_pattern else None
         return article_links(page, listing.url, pattern, cfg.web.max_links_per_fetch * 5)
 
     async def _new_links(

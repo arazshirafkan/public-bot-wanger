@@ -48,6 +48,50 @@ _FILE_EXT = re.compile(
 _MAX_JSONLD_CHARS = 200_000
 _MAX_LINKS = 500
 _MAX_TEXT = 20_000
+_HASHES = re.compile(r"#+")
+
+
+class LinkPattern:
+    """A web source's ``link_pattern`` (D-27): ``*`` is any run of characters, ``#`` a run of
+    digits, everything else literal and case-insensitive; it may match anywhere in the link
+    (``/news/#`` matches ``…/news/123/title`` but not ``…/news/page/2``).
+
+    Not a regular expression: Python's ``re`` has no time limit, and one nested quantifier
+    meeting one crafted link on a site's page could stall every role of the process. Here
+    every piece between two ``*`` is literals and possessive digit runs, found left to right
+    with no backtracking, so a match costs at most (link length × pattern length)."""
+
+    __slots__ = ("_pieces",)
+
+    def __init__(self, pattern: str) -> None:
+        pieces = []
+        for piece in _HASHES.sub("#", pattern).split("*"):
+            if piece:
+                regex = "".join(r"\d++" if ch == "#" else re.escape(ch) for ch in piece)
+                pieces.append(re.compile(regex, re.IGNORECASE))
+        self._pieces = tuple(pieces)
+
+    def matches(self, link: str) -> bool:
+        # The leftmost match of a piece also ends first (its digit runs are possessive), so
+        # taking each piece's leftmost match after the previous one is never wrong.
+        position = 0
+        for piece in self._pieces:
+            found = piece.search(link, position)
+            if found is None:
+                return False
+            position = found.end()
+        return True
+
+
+def link_pattern_problem(pattern: str) -> str | None:
+    """Why an admin's ``link_pattern`` cannot be used (a short English code), or None."""
+    if not pattern.replace("*", ""):
+        return "empty"
+    if any(ch.isspace() for ch in pattern):
+        return "space"
+    if re.search(r"#\d", pattern):
+        return "digit_after_hash"  # a run of digits is followed by a non-digit: never matches
+    return None
 
 
 @dataclass(frozen=True, slots=True)
@@ -351,7 +395,7 @@ def _host(url: str) -> str | None:
 
 
 def article_links(
-    meta: PageMeta, listing_url: str, pattern: re.Pattern[str] | None, limit: int
+    meta: PageMeta, listing_url: str, pattern: LinkPattern | None, limit: int
 ) -> list[str]:
     """Links on a listing page that may be articles: same site, http(s), not a file, not the
     listing itself, and matching the source's ``link_pattern`` when it has one."""
@@ -370,7 +414,7 @@ def article_links(
             continue
         if _FILE_EXT.search(parts.path):
             continue
-        if pattern is not None and not pattern.search(clean):
+        if pattern is not None and not pattern.matches(clean):
             continue
         if clean not in out:
             out.append(clean)

@@ -44,6 +44,7 @@ from wanger_rapnews.processing.articles import enqueue_article
 from wanger_rapnews.sources.articles import canonical, policy_of, site_of
 from wanger_rapnews.sources.collector import SOURCES_ENABLED_KEY
 from wanger_rapnews.sources.ssrf import precheck
+from wanger_rapnews.sources.web import link_pattern_problem
 from wanger_rapnews.storage.db import Database
 from wanger_rapnews.storage.models import Article, Source
 from wanger_rapnews.storage.repositories import Repos, short_id
@@ -83,6 +84,15 @@ _WRITING_LANGUAGE = re.compile(r"^[a-z]{2,3}$")
 _CLEARS = frozenset({"auto", "none", "off", "-", "خودکار", "هیچ"})
 MAX_NAME = 100
 MAX_PATTERN = 300
+PATTERN_HELP = (
+    "الگو بخشی از لینک خبرهای سایت است: * یعنی هر چیزی و # یعنی یک عدد، مثل /news/# — "
+    "برای برداشتن: off"
+)
+PATTERN_FA = {
+    "empty": "الگو باید بخشی از لینک را داشته باشد، نه فقط *.",
+    "space": "الگو فاصله ندارد (لینک‌ها فاصله ندارند).",
+    "digit_after_hash": "بعد از # رقم ننویسید: # خودش همهٔ رقم‌های پشت سر هم را می‌گیرد.",
+}
 MAX_URL = 2048
 
 
@@ -422,10 +432,9 @@ class SourceAdmin:
                     return None
                 if len(value) > MAX_PATTERN:
                     raise SettingError(f"الگو حداکثر {MAX_PATTERN} نویسه")
-                try:
-                    re.compile(value)
-                except re.error:
-                    raise SettingError("الگوی regex معتبر نیست") from None
+                problem = link_pattern_problem(value)
+                if problem is not None:
+                    raise SettingError(f"{PATTERN_FA[problem]} {PATTERN_HELP}")
                 return value
             case _:  # review, terms, active
                 return parse_bool(raw)

@@ -3,13 +3,19 @@
 
 from __future__ import annotations
 
-import re
+import time
 from datetime import UTC, datetime
 
 import pytest
 
 from wanger_rapnews.sources.feeds import FeedParseError, parse_feed
-from wanger_rapnews.sources.web import article_links, decode_html, parse_page
+from wanger_rapnews.sources.web import (
+    LinkPattern,
+    article_links,
+    decode_html,
+    link_pattern_problem,
+    parse_page,
+)
 
 RSS = """<?xml version="1.0" encoding="utf-8"?>
 <rss version="2.0"><channel>
@@ -167,9 +173,50 @@ def test_listing_links() -> None:
     meta = parse_page(PAGE, "https://rap.example/news/", robots_token="X", max_paragraphs=8)
     links = article_links(meta, "https://rap.example/news/", None, 10)
     assert links == ["https://rap.example/news/43", "https://rap.example/news/42"]
-    only_43 = article_links(meta, "https://rap.example/news/", re.compile(r"/news/43$"), 10)
+    only_43 = article_links(meta, "https://rap.example/news/", LinkPattern("/NEWS/43"), 10)
     assert only_43 == ["https://rap.example/news/43"]
     assert len(article_links(meta, "https://rap.example/news/", None, 1)) == 1
+
+
+@pytest.mark.parametrize(
+    ("pattern", "link", "matches"),
+    [
+        ("/news/", "https://rap.example/news/42-title", True),
+        ("/news/", "https://rap.example/blog/42", False),
+        ("/news/#", "https://rap.example/news/123/title", True),
+        ("/news/#", "https://rap.example/news/page/2", False),
+        ("/news/#/", "https://rap.example/news/123", False),
+        ("/20#/*/rap-", "https://rap.example/2026/12/rap-news", True),
+        ("/20#/*/rap-", "https://rap.example/rap-2026/12/", False),
+        ("*news*", "https://rap.example/a/news", True),
+        ("a#b", "https://x.example/a12b", True),
+        ("a#b", "https://x.example/ab", False),  # a digit run has at least one digit
+        ("/Новости/", "https://рэп.example/новости/1", True),  # case-insensitive, any script
+        ("a.b", "https://x.example/aXb", False),  # "." is a plain dot, not "any character"
+        ("(a+)+$", "https://x.example/(a+)+$", True),  # brackets too: never a regex
+    ],
+)
+def test_link_pattern(pattern: str, link: str, matches: bool) -> None:
+    assert link_pattern_problem(pattern) is None
+    assert LinkPattern(pattern).matches(link) is matches
+
+
+def test_link_pattern_takes_no_time_on_a_crafted_link() -> None:
+    # Patterns that would backtrack for ever as regular expressions, against long links that
+    # almost match: here each piece is found once, left to right.
+    started = time.perf_counter()
+    for pattern in ("*a*a*a*a*a*a*a*a*a*a*b", "#a#a#a#a#a#a#a#b", "a" * 300):
+        link = "https://x.example/" + "1a" * 1000
+        assert LinkPattern(pattern).matches(link) is False
+    assert time.perf_counter() - started < 1
+
+
+@pytest.mark.parametrize(
+    ("pattern", "problem"),
+    [("***", "empty"), ("/news/ x", "space"), ("/news/#5", "digit_after_hash")],
+)
+def test_link_pattern_problems(pattern: str, problem: str) -> None:
+    assert link_pattern_problem(pattern) == problem
 
 
 def test_broken_markup_and_json_are_survived() -> None:
