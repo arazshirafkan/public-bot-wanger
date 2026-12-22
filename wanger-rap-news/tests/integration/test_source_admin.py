@@ -544,6 +544,23 @@ async def test_status_and_stats_count_public_sources(ha: Harness) -> None:
     assert count == 1
 
 
+async def test_status_says_why_there_is_no_ai(db: Database, cfg: AppConfig) -> None:
+    h = make_harness(db, cfg)  # no key: no AI
+    await h.rt.start()
+    status = await h.command(OWNER, "/status")
+    assert said(status, "هوش مصنوعی: ندارد (WANGER_RAPNEWS_GEMINI_API_KEY is not set)")
+    shown = await h.command(OWNER, "/settings")
+    assert said(shown, "ارائه‌دهنده: ندارد", "بازنویسی و خلاصه اجرا نمی‌شوند")
+    await h.rt.close()
+
+
+async def test_status_shows_the_ai_switch(ha: Harness) -> None:
+    h = ha
+    assert said(await h.command(OWNER, "/status"), "هوش مصنوعی: fake · امروز ۰ از ۱۵۰")
+    await h.command(OWNER, "/settings ai off")
+    assert said(await h.command(OWNER, "/status"), "هوش مصنوعی: fake · ⏸ خاموش")
+
+
 async def test_help_lists_the_phase_2_commands(ha: Harness) -> None:
     replies = await ha.command(OWNER, "/help")
     for command in (

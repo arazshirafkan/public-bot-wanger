@@ -10,6 +10,7 @@ from datetime import timedelta
 from typing import Any
 
 from wanger_rapnews import PHASE, __version__
+from wanger_rapnews.ai.service import AI_ENABLED_KEY
 from wanger_rapnews.bot import texts
 from wanger_rapnews.config.models import AppConfig
 from wanger_rapnews.core.heartbeat import Heartbeat, age, alive
@@ -72,6 +73,7 @@ class StatsService:
         redis_check: Callable[[], Awaitable[str]] | None = None,
         review: ReviewService | None = None,
         ai_calls_today: Callable[[], Awaitable[int]] | None = None,
+        ai_note: str | None = None,
     ) -> None:
         self._db = db
         self._cfg = cfg
@@ -80,8 +82,10 @@ class StatsService:
         self._ai = ai_provider
         self._redis_check = redis_check
         self._review = review
-        #: Phase 2: the AI calls of the provider's quota day (the daily budget, D-21)
+        #: Phase 2: the AI calls of the provider's quota day (the daily budget, D-21), and why
+        #: there is no AI (a missing key …)
         self._ai_calls_today = ai_calls_today
+        self._ai_note = ai_note
 
     async def status_text(self) -> str:
         now = self._clock.now()
@@ -98,12 +102,17 @@ class StatsService:
             public = await repos.sources.all(active_only=True)
             article_counts = await repos.articles.status_counts()
             sources_on = bool(await repos.settings.get(SOURCES_ENABLED_KEY, True))
+            ai_on = bool(await repos.settings.get(AI_ENABLED_KEY, True))
         lines = ["<b>🎤 وضعیت ربات اخبار رپ</b>"]
         lines.append("انتشار: ⏸ متوقف (پردازش ادامه دارد)" if paused else "انتشار: ▶️ فعال")
         lines.extend(destination_lines(destinations, self._cfg))
         lines.append(f"منابع فعال: {to_persian_digits(str(len(sources)))}")
         lines.append(f"دریافت به‌روزرسانی: {'وب‌هوک' if self._mode == 'webhook' else 'polling'}")
         ai_line = f"هوش مصنوعی: {'ندارد' if self._ai == 'none' else esc(self._ai)}"
+        if self._ai == "none" and self._ai_note:
+            ai_line += f" ({esc(self._ai_note)})"
+        elif not ai_on:
+            ai_line += " · ⏸ خاموش (/settings ai on)"
         if self._ai != "none" and self._ai_calls_today is not None:
             used = await self._ai_calls_today()
             budget = self._cfg.pipeline.ai.max_calls_per_day

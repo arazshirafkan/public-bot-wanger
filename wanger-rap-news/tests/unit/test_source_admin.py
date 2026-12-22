@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 
 from wanger_rapnews.bot.notify import REPLY_PART_LIMIT, split_reply
@@ -13,6 +15,7 @@ from wanger_rapnews.enums import SourceKind
 from wanger_rapnews.sources.ssrf import precheck
 
 PORTS = (80, 443)
+ROOT = Path(__file__).resolve().parents[2]
 
 
 @pytest.mark.parametrize(
@@ -91,3 +94,18 @@ def test_link_commands_keep_long_arguments() -> None:
     assert len(args) == LONG_ARGS_CHARS
     _, args = parse_command("/sources " + "a" * 900) or ("", "")
     assert len(args) == MAX_ARGS_CHARS  # Phase 1's limit for every other command
+
+
+def test_ai_problem_says_why_there_is_no_ai(tmp_path: Path) -> None:
+    from tests.conftest import make_settings
+    from wanger_rapnews.config.loader import load_config
+    from wanger_rapnews.runtime import ai_problem
+
+    cfg = load_config(ROOT / "config")
+    assert ai_problem(make_settings(), cfg) == "WANGER_RAPNEWS_GEMINI_API_KEY is not set"
+    assert ai_problem(make_settings(gemini_api_key="test-key"), cfg) is None
+    no_prompts = make_settings(gemini_api_key="test-key", prompts_dir=tmp_path)
+    assert (ai_problem(no_prompts, cfg) or "").startswith("prompt files missing: ")
+    ai = cfg.pipeline.ai.model_copy(update={"provider": "none"})
+    off = cfg.model_copy(update={"pipeline": cfg.pipeline.model_copy(update={"ai": ai})})
+    assert ai_problem(make_settings(gemini_api_key="test-key"), off) == "ai.provider is none"

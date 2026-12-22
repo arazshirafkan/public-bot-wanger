@@ -306,6 +306,7 @@ async def _doctor(settings: Settings, args: argparse.Namespace) -> int:
     except (ConfigError, ValidationError, Exception) as exc:  # report, do not crash
         _out(f"✖ config: {exc}")
         problems.append("config")
+    problems.extend(_doctor_ai(settings))
     if settings.database_url is not None:
         problem = await _revision_problem(settings)
         _out(f"✖ {problem}" if problem else "✔ database is at the latest migration")
@@ -327,6 +328,29 @@ async def _doctor(settings: Settings, args: argparse.Namespace) -> int:
         problems.extend(await _doctor_telegram(settings))
     _out("all good" if not problems else f"{len(problems)} problem(s)")
     return EXIT_OK if not problems else EXIT_SETUP
+
+
+def _doctor_ai(settings: Settings) -> list[str]:
+    """Phase 2 (D-21): can the AI be used? No AI is not a setup problem (the bot works
+    without it); a missing prompt file is."""
+    from wanger_rapnews.runtime import ai_problem
+
+    try:
+        config = _load(settings)
+    except Exception:  # already reported by the config check
+        return []
+    note = ai_problem(settings, config)
+    if note is None:
+        _out(f"✔ AI: gemini ({config.pipeline.ai.model})")
+        return []
+    if note.startswith("prompt files missing"):
+        _out(f"✖ AI: {note}")
+        return ["prompts"]
+    _out(
+        f"⚠ AI: {note} — no AI: articles and REWRITE / SUMMARIZE / SMART posts wait for a "
+        "human (COPY posts are published)"
+    )
+    return []
 
 
 async def _doctor_telegram(settings: Settings) -> list[str]:

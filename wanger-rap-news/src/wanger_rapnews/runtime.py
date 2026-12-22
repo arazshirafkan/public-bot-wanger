@@ -72,21 +72,29 @@ def new_worker_id() -> str:
     return f"{socket.gethostname()}:{os.getpid()}:{secrets.token_hex(3)}"
 
 
+def ai_problem(settings: Settings, cfg: AppConfig) -> str | None:
+    """Why there is no AI (None: Gemini can be used). Gemini needs ``ai.provider: gemini``,
+    this bot's own key and every prompt file (D-21); ``/status`` and ``doctor`` show the
+    reason."""
+    if cfg.pipeline.ai.provider != "gemini":
+        return "ai.provider is none"
+    if settings.gemini_api_key is None:
+        return "WANGER_RAPNEWS_GEMINI_API_KEY is not set"
+    missing = PromptBook.load(settings.prompts_dir).missing()
+    if missing:
+        return f"prompt files missing: {', '.join(missing)}"
+    return None
+
+
 def choose_provider(
     settings: Settings, cfg: AppConfig, closers: list[Callable[[], Awaitable[Any]]]
 ) -> tuple[AIProvider, str | None]:
-    """(the provider, why it is not the configured one). Gemini needs ``ai.provider: gemini``,
-    this bot's own key and every prompt file; otherwise there is no AI (D-21) and ``/status``
-    and ``doctor`` say why."""
+    """(the provider, why it is not the configured one, see ``ai_problem``)."""
     ai = cfg.pipeline.ai
-    if ai.provider != "gemini":
-        return NoAIProvider(), "ai.provider is none"
-    if settings.gemini_api_key is None:
-        return NoAIProvider(), "WANGER_RAPNEWS_GEMINI_API_KEY is not set"
+    problem = ai_problem(settings, cfg)
+    if problem is not None or settings.gemini_api_key is None:
+        return NoAIProvider(), problem
     prompts = PromptBook.load(settings.prompts_dir)
-    missing = prompts.missing()
-    if missing:
-        return NoAIProvider(), f"prompt files missing: {', '.join(missing)}"
     http = httpx.AsyncClient(timeout=ai.timeout_seconds)
     closers.append(http.aclose)
     return GeminiProvider(settings.gemini_api_key, http, ai, prompts, cfg.languages), None
@@ -235,7 +243,7 @@ def build(
     deletions = DeletionService(db, api, cfg, clock)
     stats = StatsService(
         db, cfg, clock, telegram_mode=settings.telegram_mode, ai_provider=provider.name,
-        redis_check=check, review=review, ai_calls_today=ai.calls_today,
+        redis_check=check, review=review, ai_calls_today=ai.calls_today, ai_note=ai_note,
     )  # fmt: skip
     # Phase 2: the admins' review of articles and their commands for public sources
     article_review = ArticleReviewService(db, cfg, notifier, clock, wake, classifier.labels)
