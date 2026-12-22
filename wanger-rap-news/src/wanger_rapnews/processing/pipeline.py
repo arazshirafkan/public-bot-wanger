@@ -22,7 +22,7 @@ from wanger_rapnews.ports import Clock
 from wanger_rapnews.processing.classify import Classification, Classifier
 from wanger_rapnews.processing.dedup import find_duplicate, fingerprint
 from wanger_rapnews.processing.transform import Transformed, Transformer
-from wanger_rapnews.processing.verification import cap_for
+from wanger_rapnews.processing.verification import STREAM_NUMBERS, cap_for, has_stream_numbers
 from wanger_rapnews.publishing.edits import post_text
 from wanger_rapnews.storage.db import Database
 from wanger_rapnews.storage.repositories import Repos
@@ -46,6 +46,10 @@ def review_reasons(
     if source.require_review:
         reasons.append("require_review")
     reasons.extend(transformed.review_reasons)
+    if transformed.text and has_stream_numbers(
+        classification, f"{transformed.headline or ''}\n{transformed.text}"
+    ):
+        reasons.append(STREAM_NUMBERS)  # golden rule 10; COPY keeps the source's own words
     scores = transformed.scores or {}
     if "confidence" in scores and scores["confidence"] < destination.minimum_confidence:
         reasons.append("below_confidence")

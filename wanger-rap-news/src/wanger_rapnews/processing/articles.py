@@ -18,7 +18,6 @@ Only a headline, a short summary, a limited verbatim excerpt and the link are ev
 from __future__ import annotations
 
 import logging
-import re
 import uuid
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -56,7 +55,12 @@ from wanger_rapnews.processing.transform import (
     Transformed,
     Transformer,
 )
-from wanger_rapnews.processing.verification import cap_for, decide
+from wanger_rapnews.processing.verification import (
+    STREAM_NUMBERS,
+    cap_for,
+    decide,
+    has_stream_numbers,
+)
 from wanger_rapnews.sources.articles import excerpt
 from wanger_rapnews.storage.db import Database
 from wanger_rapnews.storage.models import Article, Source, Summary, Translation
@@ -65,17 +69,13 @@ from wanger_rapnews.workers.errors import Deferred, RetryLater
 
 log = logging.getLogger("wanger_rapnews.articles")
 
-#: review reasons of articles (Persian labels in bot/texts.py). FOREIGN_LANGUAGE: without an AI
-#: text the source's own headline would be published, and it is not in the channel's language
+#: review reasons of articles (Persian labels in bot/texts.py; STREAM_NUMBERS, golden rule 10,
+#: is in processing/verification.py). FOREIGN_LANGUAGE: without an AI text the source's own
+#: headline would be published, and it is not in the channel's language
 FOREIGN_LANGUAGE = "foreign_language"
-STREAM_NUMBERS = "stream_numbers"
 SENSITIVE_AI = "sensitive_ai"
 SENSITIVE_UNCHECKED = "sensitive_unchecked"
 RELEVANCE_UNSURE = "relevance_unsure"
-
-#: golden rule 10: a stream count or chart position needs its source and time — a human checks
-_NUMBER_CATEGORIES = frozenset({"streaming", "chart"})
-_DIGIT = re.compile(r"[0-9۰-۹٠-٩]")
 
 
 def article_text(article: Article) -> str:
@@ -101,10 +101,6 @@ def article_reliability(
         return Reliability(str(raw)) if raw else default
     except ValueError:
         return default
-
-
-def has_stream_numbers(classification: Classification, text: str) -> bool:
-    return bool(_NUMBER_CATEGORIES & set(classification.categories)) and bool(_DIGIT.search(text))
 
 
 def article_review_reasons(

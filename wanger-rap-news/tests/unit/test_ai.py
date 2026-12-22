@@ -140,3 +140,34 @@ async def test_smart_mode_end_to_end_with_the_fake_provider(
     assert {r.operation for r in runs} >= {"rewrite", "verify", "classify"}
     assert all(r.prompt_version and r.telegram_post_id == post.id for r in runs)
     await h.rt.close()
+
+
+async def test_stream_numbers_in_an_ai_post_wait_for_a_human(
+    sqlite_db: Database, cfg: AppConfig
+) -> None:
+    # golden rule 10: a stream count or chart position needs its source and time. An AI text
+    # goes to a human, like an article; COPY keeps the source's own words and its link.
+    h = make_harness(sqlite_db, cfg, ai=FakeAIProvider())
+    await h.rt.start()
+    await h.setup_channels()
+    await h.command(OWNER, "/sourcesettings @rap_source mode smart")
+    await h.deliver(
+        h.u.post(h.source(), 5, text="آهنگ تازهٔ این رپر در اسپاتیفای ۲ میلیون بار استریم شد")
+    )
+    await h.run()
+    post = await h.post(SOURCE_ID, 5)
+    assert post.processing_status == "pending_review", post.status_reason
+    assert "stream_numbers" in (post.review or {}).get("reasons", [])
+    assert h.destination() == []
+    cards = [m["text"] for m in h.tg.sent(OWNER)]
+    assert any("عدد استریم یا چارت دارد" in card for card in cards)
+
+    await h.command(OWNER, "/sourcesettings @rap_source mode copy")
+    await h.deliver(
+        h.u.post(
+            h.source(), 6, text="موزیک ویدیوی یک خوانندهٔ دیگر در یوتیوب به ۵۰۰ هزار بازدید رسید"
+        )
+    )
+    await h.run()
+    assert (await h.post(SOURCE_ID, 6)).processing_status == "published"
+    await h.rt.close()

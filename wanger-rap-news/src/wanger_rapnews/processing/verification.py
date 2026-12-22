@@ -7,12 +7,29 @@
 - Phase 2 (D-20): the cap is the source's reliability — only an ``official`` source can show
   «رسمی», a ``low`` one at most «تأییدنشده»; «تأییدشده» still needs Phase 3
 - no verdict / unsure → «تأییدنشده»
+
+Golden rule 10 lives here too: a stream count or a chart position in an AI text needs its source
+and time, so ``has_stream_numbers`` sends it to a human (channel posts and articles alike).
 """
 
 from __future__ import annotations
 
+import re
+
 from wanger_rapnews.enums import Reliability, Verification
 from wanger_rapnews.processing.classify import Classification
+
+#: the review reason of golden rule 10 (Persian label in bot/texts.py)
+STREAM_NUMBERS = "stream_numbers"
+_NUMBER_CATEGORIES = frozenset({"streaming", "chart"})
+_DIGIT = re.compile(r"[0-9۰-۹٠-٩]")
+
+
+def has_stream_numbers(classification: Classification, text: str) -> bool:
+    """The source is about streams or charts and the AI text has a number: a human checks
+    that the number is the source's and says when it was counted (golden rule 10)."""
+    return bool(_NUMBER_CATEGORIES & set(classification.categories)) and bool(_DIGIT.search(text))
+
 
 #: strongest first: a verdict is lowered to the cap, never raised
 _ORDER = (

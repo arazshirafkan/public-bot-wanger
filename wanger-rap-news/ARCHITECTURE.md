@@ -90,7 +90,8 @@ received ─▶ processing ─▶ pending_review ─▶ approved ─▶ publishe
   (Phase 1: no provider → review, D-07). The «📌 وضعیت» line only in AI modes, capped at «گزارش» in
   Phase 1 (D-08).
 - **Review gate:** sensitive topic, `require_review`, AI unavailable / failed / post-check problem,
-  score below the destination's minimum, or `auto_publish` off. Cards show exactly what would be
+  a stream count or chart position in an AI text (golden rule 10, D-28), score below the
+  destination's minimum, or `auto_publish` off. Cards show exactly what would be
   published; ✅ / ❌ buttons, `/pending`, `/approve`, `/reject`.
 - **Publishing:** `publishing/planner.py` (D-06). Attribution and CTA always whole; captions over
   1024 → `separate_text` (default) or `truncate` (the link to the original stays); texts over 4096 →
