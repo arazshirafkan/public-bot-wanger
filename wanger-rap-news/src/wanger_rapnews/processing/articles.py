@@ -1,5 +1,6 @@
-"""The article job (Phase 2, spec §11; docs/DECISIONS.md D-18 … D-20, D-25): one public-source
-item → a short Persian summary for the channel, or a human.
+"""The article job (Phase 2, spec §11; docs/DECISIONS.md D-18 … D-20, D-25, D-26): one
+public-source item → a short summary for the channel of its language (its ``scene``: Persian
+for the Persian channel, Russian for the Russian one), or a human.
 
 Cost order (spec §9): exact dedup → near dedup → the relevance rules → the rule classifier →
 AI. The AI is asked only what the rules cannot decide: the relevance of an unsure item (its
@@ -35,6 +36,7 @@ from wanger_rapnews.ai.service import AIService
 from wanger_rapnews.ai.terminology import TerminologyService
 from wanger_rapnews.channel_settings import DestinationConfig
 from wanger_rapnews.config.models import AppConfig
+from wanger_rapnews.destinations import destination_for
 from wanger_rapnews.enums import (
     ArticleOrigin,
     ArticleStatus,
@@ -63,8 +65,9 @@ from wanger_rapnews.workers.errors import Deferred, RetryLater
 
 log = logging.getLogger("wanger_rapnews.articles")
 
-#: review reasons of articles (Persian labels in bot/texts.py)
-NOT_PERSIAN = "not_persian"
+#: review reasons of articles (Persian labels in bot/texts.py). FOREIGN_LANGUAGE: without an AI
+#: text the source's own headline would be published, and it is not in the channel's language
+FOREIGN_LANGUAGE = "foreign_language"
 STREAM_NUMBERS = "stream_numbers"
 SENSITIVE_AI = "sensitive_ai"
 SENSITIVE_UNCHECKED = "sensitive_unchecked"
@@ -172,6 +175,8 @@ class _Prepared:
     text: str
     rules: str
     language: str | None
+    #: D-26: the channel's language — what the text is written in and where it goes
+    scene: str
     classification: Classification
     relevance: RuleResult
     mode: Mode
@@ -248,19 +253,23 @@ class ArticlePipeline:
                 article.updated_at = now
                 await repos.logs.add("source_removed", now, article_id=article.id)
                 return "source_removed"
+            # D-26: the channel of its source's language; an admin's /publish keeps its own
+            scene = self._cfg.languages.code(
+                article.scene if manual or source is None else source.scene
+            )
+            target = await destination_for(repos, self._cfg, scene)
+            if target is None:  # nothing is written for a channel that does not exist
+                raise Deferred(cfg.articles.no_destination_retry_minutes * 60, "no_destination")
+            article.scene = scene
             article.status = ArticleStatus.PROCESSING.value
             article.updated_at = now
-            destination = await repos.channels.active_destination()
-            dest_cfg = DestinationConfig.of(
-                await repos.channels.destination_settings(destination.id) if destination else None,
-                cfg.defaults.destination,
-            )
+            dest_cfg = target.settings
             fp = fingerprint(f"{article.title}\n{article.description}", [], drop=(), cfg=cfg.dedup)
             article.content_hash = fp.content_hash
             article.simhash = fp.simhash
             article.token_count = fp.token_count
             article.normalized_text = fp.normalized_text
-            duplicate = await find_article_duplicate(repos, article.id, fp, now, cfg.dedup)
+            duplicate = await find_article_duplicate(repos, article.id, fp, now, cfg.dedup, scene)
             if duplicate is not None:
                 article.status = ArticleStatus.IGNORED_DUPLICATE.value
                 article.duplicate_of = duplicate.of
@@ -277,7 +286,7 @@ class ArticlePipeline:
             language = article.language or classification.language
             rules = rules_text(article)
             scope = SourceScope(source.scope) if source is not None else SourceScope.DEDICATED
-            relevance = self._relevance.rules(rules, language, scope)
+            relevance = self._relevance.rules(rules, language, scope, scene)
             mode = self._mode(source, manual, dest_cfg)
             reliability = article_reliability(article, source, cfg.sources.defaults.reliability)
             limit = (article.meta or {}).get("snippet_limit")
@@ -290,11 +299,13 @@ class ArticlePipeline:
                 sensitive=sorted(classification.sensitive) or None,
                 categories=sorted(classification.categories) or None,
                 language=language,
+                scene=scene,
             )
             return _Prepared(
                 text=text,
                 rules=rules,
                 language=language,
+                scene=scene,
                 classification=classification,
                 relevance=relevance,
                 mode=mode,
@@ -325,7 +336,10 @@ class ArticlePipeline:
         source_text = p.text[: self._cfg.pipeline.ai.max_input_chars]
         try:
             scored = await self._ai.run(
-                "classify", None, lambda: provider.classify(source_text), article_id=article_id
+                "classify",
+                None,
+                lambda: provider.classify(source_text, scene=p.scene),
+                article_id=article_id,
             )
         except AIBudgetExhausted:
             raise Deferred(self._cfg.pipeline.ai.budget_retry_minutes * 60, AI_BUDGET) from None
@@ -363,7 +377,7 @@ class ArticlePipeline:
             return Transformed(mode_used=Mode.COPY)
         if await self._ai.usable() == "budget":
             raise Deferred(cfg.ai.budget_retry_minutes * 60, AI_BUDGET)
-        glossary = (await self._terms.glossary()).for_text(p.text)
+        glossary = await self._terms.glossary_for(p.text, p.scene)
         transformed = await self._transformer.run(
             post_id=None,
             mode=p.mode,
@@ -375,6 +389,7 @@ class ArticlePipeline:
             cap=cap_for(p.reliability),
             precomputed=precomputed,
             summary_only=cfg.articles.summary_max_chars,
+            language=p.scene,
         )
         if AI_BUDGET in transformed.review_reasons:
             raise Deferred(cfg.ai.budget_retry_minutes * 60, AI_BUDGET)
@@ -430,11 +445,11 @@ class ArticlePipeline:
         shown = p.title
         if transformed.text:
             shown = f"{transformed.headline or ''}\n{transformed.text}"
-            # the Persian output is checked by the same (mostly Persian) keyword lists
+            # the output is checked by the same keyword lists (Persian, English, Russian)
             for topic, words in self._classifier.classify(shown).sensitive.items():
                 sensitive.setdefault(topic, words)
-        if not transformed.text and p.language != p.destination.default_language:
-            extra.append(NOT_PERSIAN)  # COPY (or no AI text) would show a foreign headline
+        if not transformed.text and p.language != p.scene:
+            extra.append(FOREIGN_LANGUAGE)  # COPY (or no AI text) would show a foreign headline
         if transformed.text and has_stream_numbers(p.classification, shown):
             extra.append(STREAM_NUMBERS)
         reasons = article_review_reasons(
@@ -456,7 +471,7 @@ class ArticlePipeline:
             p.description,
             title=p.title,
             language=p.language,
-            destination_language=p.destination.default_language,
+            destination_language=p.scene,
             paywalled=p.paywalled,
             snippet_limit=p.snippet_limit,
             cfg=cfg.articles,
@@ -466,7 +481,7 @@ class ArticlePipeline:
             article = await repos.articles.get_for_update(article_id)
             if article is None or article.status != ArticleStatus.PROCESSING.value:
                 return "stale"  # an admin decided meanwhile
-            await self._audit(repos, article, transformed, now)
+            await self._audit(repos, article, transformed, now, p.scene)
             article.relevance = relevance.as_dict()
             article.mode_used = (transformed.mode_used if transformed.text else Mode.COPY).value
             article.verification = verification.value
@@ -498,7 +513,12 @@ class ArticlePipeline:
             return "approved"
 
     async def _audit(
-        self, repos: Repos, article: Article, transformed: Transformed, now: datetime
+        self,
+        repos: Repos,
+        article: Article,
+        transformed: Transformed,
+        now: datetime,
+        language: str,
     ) -> None:
         """Every AI text with its model and prompt version (spec §6, D-24)."""
         provider = self._ai.provider.name
@@ -509,7 +529,7 @@ class ArticlePipeline:
                     Translation(
                         article_id=article.id,
                         source_language=getattr(output, "source_language", None),
-                        target_language="fa",
+                        target_language=language,
                         text=str(getattr(output, "text", "")),
                         provider=provider,
                         model=call.model,
@@ -523,7 +543,7 @@ class ArticlePipeline:
                     Summary(
                         article_id=article.id,
                         kind=operation,
-                        language="fa",
+                        language=language,
                         headline=str(getattr(output, "headline", ""))[:300],
                         text=str(body),
                         postcheck={"problems": transformed.postcheck},

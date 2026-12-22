@@ -12,7 +12,6 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from wanger_rapnews.bot.notify import Notifier
-from wanger_rapnews.channel_settings import DestinationConfig
 from wanger_rapnews.config.models import AppConfig
 from wanger_rapnews.core.telegram_client import (
     TelegramNotSent,
@@ -20,6 +19,7 @@ from wanger_rapnews.core.telegram_client import (
     TelegramUncertain,
 )
 from wanger_rapnews.core.telegram_html import esc
+from wanger_rapnews.destinations import active_destinations, destination_for
 from wanger_rapnews.enums import ArticleStatus, PostStatus, SendKind, SendStatus
 from wanger_rapnews.ports import BotApi, Clock, SendThrottle
 from wanger_rapnews.publishing.compose import (
@@ -229,20 +229,19 @@ class PublishService:
                 raise Deferred(self._cfg.pipeline.worker.idle_seconds, "paused")
             if self._api is None:
                 raise Deferred(60, "no_bot_token")
-            destination = await repos.channels.active_destination()
-            if destination is None:
+            # D-26: only the channel of the article's language (its text is in that language)
+            target = await destination_for(repos, self._cfg, article.scene)
+            if target is None:
                 raise Deferred(60, "no_destination")
-            settings = DestinationConfig.of(
-                await repos.channels.destination_settings(destination.id),
-                self._cfg.pipeline.defaults.destination,
-            )
+            destination = target.channel
             plan = build_plan(
                 article_plan_input(
                     article,
                     destination=destination,
-                    destination_settings=settings,
+                    destination_settings=target.settings,
                     renderer=self._renderer,
                     cfg=self._cfg,
+                    language=target.language,
                 ),
                 self._cfg.pipeline.publish,
             )
@@ -297,28 +296,44 @@ class PublishService:
         return "published"
 
     # ---------------------------------------------------------------- tests, corrections
-    async def send_test(self, request_key: str) -> str:
+    async def send_tests(
+        self, request_key: str, language: str | None = None
+    ) -> list[tuple[str, str]]:
+        """Phase 2 (D-26): a test message to every active channel (or to the one of
+        ``language``), each in its own language: [(channel label, outcome)] — empty when there
+        is no such channel."""
+        async with self._db.tx() as repos:
+            targets = await active_destinations(repos, self._cfg)
+        if language is not None:
+            targets = [t for t in targets if t.language == language]
+        out = []
+        for target in targets:
+            key = request_key if len(targets) == 1 else f"{request_key}:{target.language}"
+            out.append((target.label, await self.send_test(key, target.language)))
+        return out
+
+    async def send_test(self, request_key: str, language: str | None = None) -> str:
         async with self._db.tx() as repos:
             if await repos.settings.get(PAUSED_KEY, False):
                 return "paused"
             if self._api is None:
                 return "no_bot_token"
-            destination = await repos.channels.active_destination()
-            if destination is None:
+            target = await destination_for(repos, self._cfg, language)
+            if target is None:
                 return "no_destination"
-            row = await repos.channels.destination_settings(destination.id)
-            cta = row.cta_text if row else self._cfg.pipeline.defaults.destination.cta_text
-        body = self._renderer.body(
-            body_html=esc("🧪 پیام آزمایشی ربات اخبار رپ فارسی — این یک خبر واقعی نیست.")
-        )
+            destination = target.channel
+            cta = target.settings.cta_text
+        pack = self._cfg.languages.pack(target.language)
+        body = self._renderer.body(body_html=esc(pack.test_message), language=target.language)
         footer = self._renderer.footer(
             Attribution(
                 source_username=None,
-                source_title="کانال منبع (آزمایشی)",
+                source_title=pack.test_source,
                 source_url=None,
                 cta_text=cta,
                 destination_username=destination.username,
-            )
+            ),
+            language=target.language,
         )
         op = SendOp(
             method="sendMessage",
@@ -352,14 +367,17 @@ class PublishService:
             post = await repos.posts.get(post_id)
             if post is None or self._api is None:
                 return "missing"
-            ctx = await load_context(repos, post, self._cfg)
-            if ctx is None:
-                return "no_destination"
             sent = [
                 r
                 for r in await repos.published.for_post(post_id, SendKind.POST.value)
                 if r.status == SendStatus.SENT.value and r.destination_message_ids
             ]
+            # D-26: the correction replies in the channel the post is in
+            ctx = await load_context(
+                repos, post, self._cfg, chat_id=sent[0].destination_chat_id if sent else None
+            )
+            if ctx is None:
+                return "no_destination"
             plan = build_plan(
                 plan_input(post, ctx, self._renderer, self._cfg, correction=True, text_only=True),
                 self._cfg.pipeline.publish,

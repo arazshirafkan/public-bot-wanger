@@ -1,0 +1,10 @@
+{#- The attribution of a public-source item in the Russian channel (golden rule 4: never cut,
+    never removed; D-26): who published it and the link to the article itself, then the CTA.
+    Autoescaped. Variables: site_name, url (the article; a safe http(s) link), cta_text,
+    destination_username (None: no @destination line). -#}
+📰 Источник: {{ site_name }}
+🔗 <a href="{{ url }}">Полный текст на сайте источника</a>
+{{ cta_text }}
+{%- if destination_username %}
+@{{ destination_username }}
+{%- endif %}

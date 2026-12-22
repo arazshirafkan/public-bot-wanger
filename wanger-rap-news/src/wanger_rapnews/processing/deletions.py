@@ -10,6 +10,7 @@ from wanger_rapnews.channel_settings import DestinationConfig
 from wanger_rapnews.config.models import AppConfig
 from wanger_rapnews.core.telegram_client import TelegramError
 from wanger_rapnews.core.telegram_html import esc
+from wanger_rapnews.destinations import destination_of_chat
 from wanger_rapnews.enums import JobKind, PostStatus, SendStatus
 from wanger_rapnews.ingestion.links import parse_post_link
 from wanger_rapnews.ports import BotApi, Clock
@@ -85,22 +86,29 @@ class DeletionService:
                 await repos.jobs.cancel_for_post(post.id, JobKind.PUBLISH.value, now)
                 await repos.jobs.cancel_for_post(post.id, JobKind.PROCESS.value, now)
                 return f"🗑 حذف ثبت شد و پست <code>{sid}</code> منتشر نخواهد شد."
-            destination = await repos.channels.active_destination()
-            settings = DestinationConfig.of(
-                await repos.channels.destination_settings(destination.id) if destination else None,
-                self._cfg.pipeline.defaults.destination,
-            )
             rows = [
                 r
                 for r in await repos.published.for_post(post.id)
                 if r.status == SendStatus.SENT.value and r.kind in ("post", "correction")
             ]
-            targets: dict[int, list[int]] = {}
+            sent: dict[int, list[int]] = {}
             for row in rows:
-                targets.setdefault(row.destination_chat_id, []).extend(
+                sent.setdefault(row.destination_chat_id, []).extend(
                     row.destination_message_ids or []
                 )
-        if not settings.mirror_deletes or not rows:
+            # D-26: each channel's own mirror_deletes — the post is in the channel of its
+            # language, which need not be the channel that is active today
+            targets: dict[int, list[int]] = {}
+            for chat_id, message_ids in sent.items():
+                target = await destination_of_chat(repos, self._cfg, chat_id)
+                settings = (
+                    target.settings
+                    if target is not None
+                    else DestinationConfig.of(None, self._cfg.pipeline.defaults.destination)
+                )
+                if settings.mirror_deletes:
+                    targets[chat_id] = message_ids
+        if not targets:
             return (
                 f"🗑 حذف پست <code>{sid}</code> در منبع ثبت شد. "
                 "(حذف از کانال مقصد خاموش است: mirror_deletes)"

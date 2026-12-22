@@ -32,6 +32,7 @@ from typing import Any
 from wanger_rapnews.bot.notify import Notifier
 from wanger_rapnews.config.models import AppConfig
 from wanger_rapnews.core.telegram_html import esc
+from wanger_rapnews.destinations import active_scenes
 from wanger_rapnews.enums import ArticleOrigin, ArticleStatus, JobKind, SourceKind
 from wanger_rapnews.ports import WORK_TOPIC, Clock, WakeBus
 from wanger_rapnews.processing.articles import enqueue_article
@@ -96,6 +97,8 @@ class _Snap:
     name: str
     url: str
     language: str | None
+    #: D-26: the channel its items are for (its language)
+    scene: str
     link_pattern: str | None
     etag: str | None
     last_modified: str | None
@@ -112,6 +115,7 @@ class _Snap:
             name=source.name,
             url=source.url,
             language=source.language,
+            scene=source.scene,
             link_pattern=source.link_pattern,
             etag=source.etag,
             last_modified=source.last_modified,
@@ -190,7 +194,11 @@ class Collector:
     async def fetch_due(self, deadline: float) -> dict[str, int]:
         cfg = self._cfg.pipeline.sources
         async with self._db.tx() as repos:
-            ids = [s.id for s in await repos.sources.due(self._clock.now(), cfg.sources_per_tick)]
+            # D-26: a source is read only for a language that has a channel — its items would
+            # have nowhere to go (it is read again, from where it stopped, once there is one)
+            scenes = await active_scenes(repos, self._cfg)
+            due = await repos.sources.due(self._clock.now(), cfg.sources_per_tick, scenes)
+            ids = [s.id for s in due]
         counts: Counter[str] = Counter()
         for source_id in ids:
             if self._monotonic() >= deadline:
@@ -494,6 +502,7 @@ class Collector:
                     {
                         **candidate.row(),
                         "source_id": snap.id,
+                        "scene": snap.scene,
                         "source_date": source_date,
                         "status": status.value,
                         "status_reason": reason,

@@ -13,6 +13,7 @@ from wanger_rapnews.config.models import AppConfig
 from wanger_rapnews.core.heartbeat import Heartbeat, age, alive
 from wanger_rapnews.core.telegram_html import esc
 from wanger_rapnews.core.text import to_persian_digits, truncate
+from wanger_rapnews.destinations import Destination, active_destinations
 from wanger_rapnews.enums import JobStatus, PostStatus
 from wanger_rapnews.ports import Clock
 from wanger_rapnews.processing.review import ReviewService
@@ -27,6 +28,18 @@ HEARTBEAT_KEY = "server.heartbeat"
 
 def heartbeat_key(role: str) -> str:
     return f"{HEARTBEAT_KEY}.{role}"
+
+
+def destination_lines(destinations: list[Destination], cfg: AppConfig) -> list[str]:
+    """One line per channel and its language (D-26), or how to set the first one."""
+    if not destinations:
+        return ["مقصد: ⚠️ تعیین نشده (/setdestination)"]
+    if len(destinations) == 1:
+        d = destinations[0]
+        return [f"مقصد: {esc(d.label)} — {esc(cfg.languages.describe(d.language))}"]
+    lines = ["مقصدها:"]
+    lines += [f"• {esc(cfg.languages.describe(d.language))}: {esc(d.label)}" for d in destinations]
+    return lines
 
 
 async def heartbeats(repos: Repos) -> dict[str, Heartbeat | None]:
@@ -68,28 +81,19 @@ class StatsService:
         now = self._clock.now()
         async with self._db.tx() as repos:
             paused = bool(await repos.settings.get(PAUSED_KEY, False))
-            destination = await repos.channels.active_destination()
+            destinations = await active_destinations(repos, self._cfg)
             sources = await repos.channels.sources(active_only=True)
             counts = await repos.posts.status_counts()
             jobs = await repos.jobs.counts()
             pending_updates = await repos.updates.count_pending()
             beats = await heartbeats(repos)
             last = await repos.posts.last_published()
-        lines = ["<b>🎤 وضعیت ربات اخبار رپ فارسی</b>"]
+        lines = ["<b>🎤 وضعیت ربات اخبار رپ</b>"]
         lines.append("انتشار: ⏸ متوقف (پردازش ادامه دارد)" if paused else "انتشار: ▶️ فعال")
-        lines.append(
-            "مقصد: "
-            + (
-                f"@{esc(destination.username)}"
-                if destination and destination.username
-                else esc(destination.title or str(destination.chat_id))
-                if destination
-                else "⚠️ تعیین نشده (/setdestination)"
-            )
-        )
+        lines.extend(destination_lines(destinations, self._cfg))
         lines.append(f"منابع فعال: {to_persian_digits(str(len(sources)))}")
         lines.append(f"دریافت به‌روزرسانی: {'وب‌هوک' if self._mode == 'webhook' else 'polling'}")
-        lines.append(f"هوش مصنوعی: {'ندارد (فاز ۱)' if self._ai == 'none' else esc(self._ai)}")
+        lines.append(f"هوش مصنوعی: {'ندارد' if self._ai == 'none' else esc(self._ai)}")
         queue = [
             (PostStatus.BUFFERED, "آلبوم در انتظار"),
             (PostStatus.RECEIVED, "در صف پردازش"),

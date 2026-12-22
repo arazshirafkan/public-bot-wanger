@@ -16,7 +16,6 @@ from typing import Any
 
 from wanger_rapnews.bot import texts
 from wanger_rapnews.bot.notify import Notifier
-from wanger_rapnews.channel_settings import DestinationConfig
 from wanger_rapnews.config.models import AppConfig
 from wanger_rapnews.core.telegram_html import esc, link, safe_href
 from wanger_rapnews.core.text import truncate
@@ -110,20 +109,14 @@ class ArticleReviewService:
             if article.verification is None:
                 article.verification = Verification.UNVERIFIED.value
             if article.processed_at is None or forced:
-                # left out before the excerpt was chosen: the same rules now (D-18)
-                destination = await repos.channels.active_destination()
-                settings = DestinationConfig.of(
-                    await repos.channels.destination_settings(destination.id)
-                    if destination
-                    else None,
-                    cfg.defaults.destination,
-                )
+                # left out before the excerpt was chosen: the same rules now (D-18), for the
+                # channel of its language (D-26)
                 limit = (article.meta or {}).get("snippet_limit")
                 article.excerpt = excerpt(
                     article.description,
                     title=article.title,
                     language=article.language,
-                    destination_language=settings.default_language,
+                    destination_language=self._cfg.languages.code(article.scene),
                     paywalled=article.paywalled,
                     snippet_limit=int(limit) if isinstance(limit, int) else None,
                     cfg=cfg.articles,
@@ -198,7 +191,8 @@ class ArticleReviewService:
     # ---------------------------------------------------------------- cards
     def card(self, article: Article) -> str:
         sid = short_id(article.id)
-        headline, summary, status = article_parts(article)
+        pack = self._cfg.languages.pack(article.scene)
+        headline, summary, status = article_parts(article, pack)
         anchor = f" · {link(article.url, 'لینک خبر')}" if safe_href(article.url) else ""
         reasons = (article.review or {}).get("reasons") or []
         reason_text = " · ".join(texts.reason_fa(r, self._labels) for r in reasons)
@@ -208,6 +202,7 @@ class ArticleReviewService:
         lines = [
             f"<b>🕵️ خبر منتظر تأیید</b> — <code>{sid}</code>",
             f"منبع: {esc(article_site(article))}{anchor}",
+            f"کانال: {esc(self._cfg.languages.describe(article.scene))}",
             f"حالت انتشار: {esc(texts.MODE_FA.get(mode, mode))} · 📌 {esc(status)}",
             f"دلیل: {esc(reason_text or '-')}",
             "",
