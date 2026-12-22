@@ -69,6 +69,11 @@ def _int(low: int, high: int) -> Callable[[str], int]:
     return parse
 
 
+#: the same parsers for the other admin settings (bot/sources.py: public sources)
+enum_value = _enum
+int_value = _int
+
+
 def _cta(raw: str) -> str:
     value = " ".join(raw.split())
     if not 1 <= len(value) <= 200:
@@ -76,7 +81,6 @@ def _cta(raw: str) -> str:
     return value
 
 
-#: the default when a caller passes no list (Phase 1 had Persian only)
 #: without a configured list: Phase 1's two languages. The bot always passes the codes of
 #: ``languages.yaml`` (D-26), where a language without its pack (templates, labels) is refused
 DEFAULT_LANGUAGES: tuple[str, ...] = ("fa", "en")

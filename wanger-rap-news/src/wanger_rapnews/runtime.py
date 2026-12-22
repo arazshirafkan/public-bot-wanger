@@ -24,6 +24,7 @@ from wanger_rapnews.ai.terminology import TerminologyService
 from wanger_rapnews.bot.channels import ChannelService
 from wanger_rapnews.bot.notify import Notifier
 from wanger_rapnews.bot.router import BotRouter
+from wanger_rapnews.bot.sources import SourceAdmin
 from wanger_rapnews.config.models import AppConfig
 from wanger_rapnews.core.telegram_client import TelegramClient
 from wanger_rapnews.enums import JobKind
@@ -234,8 +235,11 @@ def build(
     deletions = DeletionService(db, api, cfg, clock)
     stats = StatsService(
         db, cfg, clock, telegram_mode=settings.telegram_mode, ai_provider=provider.name,
-        redis_check=check, review=review,
+        redis_check=check, review=review, ai_calls_today=ai.calls_today,
     )  # fmt: skip
+    # Phase 2: the admins' review of articles and their commands for public sources
+    article_review = ArticleReviewService(db, cfg, notifier, clock, wake, classifier.labels)
+    source_admin = SourceAdmin(db, cfg, clock, terms, ai)
     router = BotRouter(
         db=db,
         api=api,
@@ -249,6 +253,8 @@ def build(
         stats=stats,
         clock=clock,
         wake=wake,
+        article_review=article_review,
+        sources=source_admin,
     )
     processor = UpdateProcessor(db, ingest, router, notifier, clock, wake)
 
@@ -276,10 +282,14 @@ def build(
     )
     relevance = RelevanceFilter(cfg.classification, cfg.pipeline.relevance, cfg.languages)
     articles = ArticlePipeline(db, cfg, clock, classifier, transformer, ai, relevance, terms)
-    article_review = ArticleReviewService(db, cfg, notifier, clock, wake, classifier.labels)
 
     async def article(article_id: uuid.UUID, details: dict[str, Any]) -> str:
-        return await articles.process(article_id)
+        # an admin's /publish <url>: the collector reads the page first (D-22)
+        outcome = await collector.read_manual(article_id)
+        if outcome is None:
+            outcome = await articles.process(article_id)
+        await collector.tell_manual(article_id, outcome)
+        return outcome
 
     async def article_publish(article_id: uuid.UUID, details: dict[str, Any]) -> str:
         return await publisher.publish_article(article_id)

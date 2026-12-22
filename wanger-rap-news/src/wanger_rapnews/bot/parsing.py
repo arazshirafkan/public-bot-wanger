@@ -8,6 +8,10 @@ from wanger_rapnews.core.chatref import ChatRef, ChatRefError
 
 _COMMAND = re.compile(r"^/([A-Za-z0-9_]{1,32})(?:@([A-Za-z0-9_]{3,64}))?(?:\s+(.*))?$", re.S)
 MAX_ARGS_CHARS = 500
+#: Phase 2: a command whose argument is a link keeps more, so a link up to the URL limit
+#: (2048) arrives whole and a longer one is refused as too long, never cut into another link
+LONG_ARGS_CHARS = 2400
+LONG_ARGS_COMMANDS = frozenset({"addsource", "publish"})
 
 
 def parse_command(text: str) -> tuple[str, str] | None:
@@ -15,8 +19,10 @@ def parse_command(text: str) -> tuple[str, str] | None:
     match = _COMMAND.match(text.strip())
     if match is None:
         return None
-    args = (match.group(3) or "").strip()[:MAX_ARGS_CHARS]
-    return match.group(1).lower(), args
+    name = match.group(1).lower()
+    limit = LONG_ARGS_CHARS if name in LONG_ARGS_COMMANDS else MAX_ARGS_CHARS
+    args = (match.group(3) or "").strip()[:limit]
+    return name, args
 
 
 def split_args(args: str, limit: int) -> list[str]:
