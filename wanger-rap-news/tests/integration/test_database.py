@@ -1,9 +1,13 @@
-"""Migrations on an empty database (acceptance 2) and real concurrency on PostgreSQL: two
-processes racing for the same send, job or lock — exactly one wins (claim with RETURNING)."""
+"""Migrations on an empty database (acceptance 2), on a database Phase 1 filled, and real
+concurrency on PostgreSQL: two processes racing for the same send, job or lock — exactly one
+wins (claim with RETURNING)."""
 
 from __future__ import annotations
 
 import asyncio
+import re
+import uuid
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -29,6 +33,7 @@ from wanger_rapnews.core.db_base import Base
 from wanger_rapnews.core.db_engine import async_url
 from wanger_rapnews.runtime import build
 from wanger_rapnews.storage.db import Database
+from wanger_rapnews.storage.models import SourceChannelSettings, TelegramPost
 from wanger_rapnews.workers.errors import Deferred
 
 TABLES = {
@@ -80,8 +85,143 @@ async def _check_migrations(url: str) -> None:
     assert await _tables(url) >= TABLES
 
 
+def _values(sql: str) -> set[str]:
+    return set(re.findall(r"'([^']*)'", sql))
+
+
+async def _checks(url: str) -> dict[tuple[str, str], set[str]]:
+    """Every CHECK constraint of the database: (table, name) → its quoted values."""
+    db = Database.from_url(url)
+
+    def read(conn: sa.Connection) -> dict[tuple[str, str], set[str]]:
+        inspector = sa.inspect(conn)
+        return {
+            (table, str(check["name"])): _values(check["sqltext"])
+            for table in inspector.get_table_names()
+            for check in inspector.get_check_constraints(table)
+        }
+
+    try:
+        async with db.engine.connect() as conn:
+            return await conn.run_sync(read)
+    finally:
+        await db.dispose()
+
+
+def _model_checks() -> dict[tuple[str, str], set[str]]:
+    out: dict[tuple[str, str], set[str]] = {}
+    for table in Base.metadata.sorted_tables:
+        for constraint in table.constraints:
+            if isinstance(constraint, sa.CheckConstraint):
+                # the metadata's naming convention already made the full name
+                out[(table.name, str(constraint.name))] = _values(str(constraint.sqltext))
+    return out
+
+
+async def _check_constraints_match(url: str) -> None:
+    # alembic's drift check ignores CHECK constraints, and the other tests build their tables
+    # from the models: a status the code writes but a migration forbids would fail only here.
+    assert await _checks(url) == _model_checks()
+
+
+def _fill_phase_1(conn: sa.Connection, post_id: uuid.UUID, now: datetime) -> None:
+    """Rows as Phase 1 wrote them (revision 0001): a source, a destination, a post, its send
+    and its job."""
+    meta = sa.MetaData()
+    names = ["channels", "source_channel_settings", "destination_settings", "telegram_posts"]
+    meta.reflect(conn, only=[*names, "published_posts", "processing_jobs"])
+    t = meta.tables
+    pid: Any = post_id if conn.dialect.name == "postgresql" else post_id.hex
+    source = conn.execute(
+        t["channels"].insert().values(chat_id=-1001, role="source", active=True)
+    ).inserted_primary_key[0]
+    destination = conn.execute(
+        t["channels"].insert().values(chat_id=-1002, role="destination", active=True)
+    ).inserted_primary_key[0]
+    conn.execute(
+        t["source_channel_settings"].insert().values(
+            channel_id=source, mode="copy", preserve_media=True, add_source_link=True,
+            add_destination_link=True, require_review=False,
+            edit_behavior="update_destination", priority=50,
+        )
+    )  # fmt: skip
+    conn.execute(
+        t["destination_settings"].insert().values(
+            channel_id=destination, default_mode="copy", default_language="fa",
+            auto_publish=True, minimum_confidence=0, minimum_importance=0, cta_text="CTA",
+            caption_overflow="separate_text", edit_fallback="log", mirror_deletes=False,
+        )
+    )  # fmt: skip
+    conn.execute(
+        t["telegram_posts"].insert().values(
+            id=pid, chat_id=-1001, source_message_id=7, text="خبر فاز ۱", entities=[],
+            media=[], date=now, processing_status="published", created_at=now, updated_at=now,
+        )
+    )  # fmt: skip
+    conn.execute(
+        t["published_posts"].insert().values(
+            idempotency_key="post:phase-1", kind="post", telegram_post_id=pid,
+            destination_chat_id=-1002, destination_message_ids=[11], status="sent",
+            attempts=1, claimed_at=now, created_at=now, updated_at=now,
+        )
+    )  # fmt: skip
+    conn.execute(
+        t["processing_jobs"].insert().values(
+            job_key="publish:phase-1", kind="publish", telegram_post_id=pid, status="done",
+            max_attempts=8, run_after=now, created_at=now, updated_at=now,
+        )
+    )  # fmt: skip
+
+
+async def _count(url: str, table: str) -> int:
+    db = Database.from_url(url)
+    try:
+        async with db.engine.connect() as conn:
+            return int((await conn.execute(sa.text(f"SELECT COUNT(*) FROM {table}"))).scalar_one())
+    finally:
+        await db.dispose()
+
+
+async def _check_phase_1_rows_survive(url: str) -> None:
+    """A database Phase 1 filled keeps every row through the Phase 2 migrations: the new
+    columns get their defaults (Persian scene, medium reliability); the downgrade back to
+    Phase 1 keeps the Phase 1 rows."""
+    await asyncio.to_thread(command.upgrade, _alembic(url), "0001")
+    post_id, now = uuid.uuid4(), datetime(2026, 12, 1, 12, tzinfo=UTC)
+    db = Database.from_url(url)
+    async with db.engine.begin() as conn:
+        await conn.run_sync(_fill_phase_1, post_id, now)
+    await db.dispose()
+
+    await asyncio.to_thread(command.upgrade, _alembic(url), "head")
+    assert await _drift(url) == []
+    await _check_constraints_match(url)
+    db = Database.from_url(url)
+    async with db.tx() as repos:  # the Phase 2 code reads what Phase 1 wrote
+        post = await repos.session.get(TelegramPost, post_id)
+        assert post is not None and post.scene == "fa" and post.text == "خبر فاز ۱"
+        (settings,) = (await repos.session.execute(sa.select(SourceChannelSettings))).scalars()
+        assert (settings.scene, settings.reliability, settings.priority) == ("fa", "medium", 50)
+        ((destination, chosen),) = await repos.channels.active_destinations()
+        assert destination.chat_id == -1002
+        assert chosen is not None and chosen.default_language == "fa"
+    await db.dispose()
+    for table in ("published_posts", "processing_jobs", "telegram_posts", "channels"):
+        assert await _count(url, table) == (2 if table == "channels" else 1), table
+
+    await asyncio.to_thread(command.downgrade, _alembic(url), "0001")
+    assert "articles" not in await _tables(url)
+    for table in ("published_posts", "processing_jobs", "telegram_posts", "channels"):
+        assert await _count(url, table) == (2 if table == "channels" else 1), table
+
+
 async def test_migrations_on_an_empty_sqlite_database(tmp_path: Path) -> None:
     await _check_migrations(f"sqlite:///{tmp_path / 'empty.db'}")
+    await _check_constraints_match(f"sqlite:///{tmp_path / 'empty.db'}")
+
+
+async def test_phase_1_rows_survive_the_phase_2_migrations_on_sqlite(tmp_path: Path) -> None:
+    await _check_phase_1_rows_survive(f"sqlite:///{tmp_path / 'phase1.db'}")
 
 
 @pytest.mark.postgres
@@ -101,6 +241,19 @@ async def test_migrations_on_an_empty_postgres_database() -> None:
         )
     await db.dispose()
     assert "vector" in extensions  # pgvector from the start (spec §3)
+    await _check_constraints_match(POSTGRES_URL)
+
+
+@pytest.mark.postgres
+async def test_phase_1_rows_survive_the_phase_2_migrations_on_postgres() -> None:
+    if not POSTGRES_URL:
+        pytest.skip("WANGER_RAPNEWS_TEST_POSTGRES_URL is not set")
+    db = Database.from_url(POSTGRES_URL)
+    async with db.engine.begin() as conn:  # empty it: tables of the other tests go
+        await conn.run_sync(Base.metadata.drop_all)
+        await conn.execute(sa.text("DROP TABLE IF EXISTS alembic_version"))
+    await db.dispose()
+    await _check_phase_1_rows_survive(POSTGRES_URL)
 
 
 def test_async_url_accepts_what_providers_print() -> None:
