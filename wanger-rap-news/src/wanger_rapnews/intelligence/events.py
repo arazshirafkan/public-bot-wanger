@@ -1,0 +1,459 @@
+"""Events = story clusters (spec §6, §7, §11; docs/DECISIONS.md D-29, D-31).
+
+Every item that passed the gates (a channel post after its dedup, an article after its
+relevance check) joins ONE event of its scene, before any AI text is written for it:
+
+1. its embedding (stored once per item and model; no AI or no embedding budget → no semantic
+   match, the item opens its own event);
+2. the open events of the scene seen in the last ``window_hours`` are compared with it
+   (processing/similarity.py: cosine + names + time + categories), under a per-scene lock so two
+   workers never open two events for one piece of news;
+3. it joins the best match, or opens a new event as its lead.
+
+An item that joins an event whose lead is still alive (waiting, approved, published — or
+rejected by an admin) is a **semantic duplicate**: it is not published (``ignored_duplicate``,
+level ``semantic``), it becomes one more source of the event, and an admin can still publish it
+with /approve. Posts and articles meet in the same events (cross-type dedup). Exact and near
+copies (Phase 1 dedup) join their original's event as duplicates too.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import logging
+import uuid
+from collections.abc import Sequence
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+from typing import Any
+
+from wanger_rapnews.ai.provider import AIFailed, AIUnavailable
+from wanger_rapnews.ai.service import EMBED, AIService
+from wanger_rapnews.config.models import AppConfig
+from wanger_rapnews.enums import (
+    ArticleStatus,
+    EventState,
+    ItemKind,
+    JobKind,
+    LinkedBy,
+    MemberRole,
+    PostStatus,
+    Reliability,
+)
+from wanger_rapnews.intelligence.items import Described, ItemRef, alive, describe
+from wanger_rapnews.ports import Clock
+from wanger_rapnews.processing.independence import Report, origins
+from wanger_rapnews.processing.similarity import (
+    add_to_centroid,
+    best_match,
+    latin_names,
+    match,
+    name_key,
+    ngram_keys,
+    normalize,
+)
+from wanger_rapnews.storage.db import Database
+from wanger_rapnews.storage.models import Event, EventMember
+from wanger_rapnews.storage.repositories import Repos
+
+log = logging.getLogger("wanger_rapnews.events")
+
+#: names kept on an event (the "shared names" signal)
+MAX_EVENT_NAMES = 60
+
+
+@dataclass(frozen=True, slots=True)
+class Clustered:
+    event_id: int
+    member_id: int
+    role: MemberRole
+    linked_by: LinkedBy
+    #: a semantic duplicate: the event's lead (the item that is, or will be, its post)
+    duplicate_of: ItemRef | None = None
+    similarity: dict[str, Any] | None = None
+    created: bool = False
+
+    @property
+    def duplicate(self) -> bool:
+        return self.role is MemberRole.DUPLICATE
+
+
+def lead_of(event: Event) -> ItemRef | None:
+    if event.lead_post_id is not None:
+        return ItemRef.post(event.lead_post_id)
+    if event.lead_article_id is not None:
+        return ItemRef.article(event.lead_article_id)
+    return None
+
+
+def reports_of(members: Sequence[EventMember]) -> list[Report]:
+    return [
+        Report(m.id, m.source_key, Reliability(m.reliability), m.simhash, m.forwarded_from)
+        for m in members
+    ]
+
+
+def ref_of(member: EventMember) -> ItemRef:
+    if member.telegram_post_id is not None:
+        return ItemRef.post(member.telegram_post_id)
+    assert member.article_id is not None
+    return ItemRef.article(member.article_id)
+
+
+def merge_names(current: Sequence[str], new: Sequence[str]) -> list[str]:
+    out = list(current)
+    for key in new:
+        if key and key not in out:
+            out.append(key)
+    return out[:MAX_EVENT_NAMES]
+
+
+class EventService:
+    def __init__(self, db: Database, cfg: AppConfig, clock: Clock, ai: AIService | None) -> None:
+        self._db = db
+        self._cfg = cfg
+        self._clock = clock
+        self._ai = ai
+
+    @property
+    def enabled(self) -> bool:
+        return self._cfg.pipeline.intelligence.enabled
+
+    # ---------------------------------------------------------------- EventsPort
+    async def join(self, kind: str, item_id: uuid.UUID) -> bool:
+        ref = ItemRef(ItemKind(kind), item_id)
+        try:
+            clustered = await self.cluster(ref)
+        except Exception:  # a clustering problem must never stop a post or an article
+            log.exception("clustering_failed", extra={"item": ref.short})
+            return False
+        return clustered is not None and clustered.duplicate
+
+    async def join_copy(
+        self, repos: Any, kind: str, item_id: uuid.UUID, original_id: uuid.UUID, level: str
+    ) -> None:
+        linked = LinkedBy.EXACT if level == "exact" else LinkedBy.NEAR
+        item_kind = ItemKind(kind)
+        await self.attach_copy(
+            repos, ItemRef(item_kind, item_id), ItemRef(item_kind, original_id), linked
+        )
+
+    # ---------------------------------------------------------------- clustering
+    async def cluster(self, ref: ItemRef) -> Clustered | None:
+        """Join the item to its event (idempotent: a retried job finds its membership)."""
+        if not self.enabled:
+            return None
+        async with self._db.tx() as repos:
+            existing = await repos.events.member_for(**ref.ids())
+            if existing is not None:
+                return await self._clustered(repos, existing)
+            item = await describe(repos, self._cfg, ref)
+            if item is None:
+                return None
+        vector = await self._vector(item)
+        cfg = self._cfg.pipeline.intelligence
+        now = self._clock.now()
+        async with self._db.tx() as repos:
+            await repos.events.lock_scene(item.scene)
+            existing = await repos.events.member_for(**ref.ids())
+            if existing is not None:
+                return await self._clustered(repos, existing)
+            names = await self.names_in(repos, item)
+            found = None
+            if vector is not None:
+                candidates = await repos.events.candidates(
+                    item.scene, item.when - timedelta(hours=cfg.window_hours), cfg.max_candidates
+                )
+                found = best_match(
+                    (
+                        event,
+                        match(
+                            vector=vector,
+                            names=names,
+                            categories=item.categories,
+                            when=item.when,
+                            centroid=event.centroid or [],
+                            event_names=event.names or [],
+                            event_categories=event.categories or [],
+                            event_time=event.last_seen_at,
+                            cfg=cfg,
+                        ),
+                    )
+                    for event in candidates
+                )
+            if found is None:
+                return await self._open(repos, item, vector, names, now)
+            event, how = found
+            return await self._join(repos, event, item, vector, names, how.as_dict(), now)
+
+    async def _open(
+        self,
+        repos: Repos,
+        item: Described,
+        vector: list[float] | None,
+        names: list[str],
+        now: datetime,
+    ) -> Clustered:
+        event = await repos.events.add(
+            Event(
+                scene=item.scene,
+                state=EventState.OPEN.value,
+                title=item.title,
+                categories=list(item.categories),
+                names=names[:MAX_EVENT_NAMES],
+                lead_post_id=item.ref.id if item.ref.is_post else None,
+                lead_article_id=None if item.ref.is_post else item.ref.id,
+                centroid=vector,
+                embedded_members=1 if vector is not None else 0,
+                member_count=0,
+                origin_count=0,
+                first_seen_at=item.when,
+                last_seen_at=item.when,
+                created_at=now,
+                updated_at=now,
+            )
+        )
+        member_id = await self._add_member(
+            repos, event, item, MemberRole.LEAD, LinkedBy.NEW, None, now
+        )
+        await repos.logs.add(
+            "event_opened", now, event_id=event.id, **self._log_ids(item.ref), scene=item.scene
+        )
+        return Clustered(event.id, member_id, MemberRole.LEAD, LinkedBy.NEW, created=True)
+
+    async def _join(
+        self,
+        repos: Repos,
+        event: Event,
+        item: Described,
+        vector: list[float] | None,
+        names: list[str],
+        similarity: dict[str, Any] | None,
+        now: datetime,
+        *,
+        linked_by: LinkedBy = LinkedBy.SEMANTIC,
+    ) -> Clustered:
+        lead = lead_of(event)
+        lead_alive = lead is not None and await self._alive(repos, lead)
+        role = MemberRole.DUPLICATE if lead_alive else MemberRole.LEAD
+        if role is MemberRole.LEAD:  # the former lead failed: this item takes its place
+            event.lead_post_id = item.ref.id if item.ref.is_post else None
+            event.lead_article_id = None if item.ref.is_post else item.ref.id
+            event.title = item.title
+        if vector is not None:
+            event.centroid = add_to_centroid(event.centroid, event.embedded_members, vector)
+            event.embedded_members += 1
+        event.names = merge_names(event.names or [], names)
+        event.categories = merge_names(event.categories or [], list(item.categories))
+        event.last_seen_at = max(event.last_seen_at, item.when)
+        event.updated_at = now
+        member_id = await self._add_member(repos, event, item, role, linked_by, similarity, now)
+        duplicate_of = lead if role is MemberRole.DUPLICATE else None
+        if duplicate_of is not None:
+            await self._mark_duplicate(repos, item, event, duplicate_of, similarity, now)
+        await repos.logs.add(
+            "event_joined", now, event_id=event.id, **self._log_ids(item.ref),
+            role=role.value, linked_by=linked_by.value, match=similarity,
+        )  # fmt: skip
+        return Clustered(event.id, member_id, role, linked_by, duplicate_of, similarity)
+
+    async def attach_copy(
+        self, repos: Repos, ref: ItemRef, original: ItemRef, linked_by: LinkedBy
+    ) -> int | None:
+        """An exact / near copy (Phase 1 dedup, already ``ignored_duplicate``) joins its
+        original's event as a duplicate — inside the caller's transaction. None when the
+        original has no event (it came before Phase 3)."""
+        if not self.enabled:
+            return None
+        member = await repos.events.member_for(**original.ids())
+        if member is None or await repos.events.member_for(**ref.ids()) is not None:
+            return None
+        event = await repos.events.get_for_update(member.event_id)
+        item = await describe(repos, self._cfg, ref)
+        if event is None or item is None:
+            return None
+        now = self._clock.now()
+        event.last_seen_at = max(event.last_seen_at, item.when)
+        event.updated_at = now
+        member_id = await self._add_member(
+            repos, event, item, MemberRole.DUPLICATE, linked_by, None, now, facts=False
+        )
+        return event.id if member_id else None
+
+    async def _add_member(
+        self,
+        repos: Repos,
+        event: Event,
+        item: Described,
+        role: MemberRole,
+        linked_by: LinkedBy,
+        similarity: dict[str, Any] | None,
+        now: datetime,
+        *,
+        facts: bool = True,
+    ) -> int:
+        cfg = self._cfg.pipeline.intelligence
+        wants_facts = (
+            facts
+            and cfg.facts
+            and (role is MemberRole.LEAD or cfg.facts_for_duplicates)
+            and self._ai is not None
+            and self._ai.available
+        )
+        member_id = await repos.events.add_member(
+            {
+                **item.ref.columns(),
+                "event_id": event.id,
+                "role": role.value,
+                "linked_by": linked_by.value,
+                "similarity": similarity,
+                "source_key": item.source_key,
+                "source_name": item.source_name,
+                "reliability": item.reliability.value,
+                "simhash": item.simhash,
+                "forwarded_from": item.forwarded_from,
+                "facts_status": "pending" if wants_facts else "skipped",
+                "joined_at": now,
+            }
+        )
+        if member_id is None:  # cannot happen under the scene lock; kept as a safe answer
+            existing = await repos.events.member_for(**item.ref.ids())
+            return existing.id if existing is not None else 0
+        event.member_count += 1
+        event.origin_count = len(
+            origins(reports_of(await repos.events.members(event.id)), cfg.syndication_max_distance)
+        )
+        if wants_facts:
+            kind = JobKind.INTEL if item.ref.is_post else JobKind.ARTICLE_INTEL
+            post_id, article_id = item.ref.ai_ids()
+            await repos.jobs.enqueue(
+                key=f"intel:{member_id}",
+                kind=kind.value,
+                post_id=post_id,
+                article_id=article_id,
+                now=now,
+                max_attempts=cfg.facts_max_attempts,
+                details={"member": member_id, "event": event.id},
+            )
+        return member_id
+
+    async def _mark_duplicate(
+        self,
+        repos: Repos,
+        item: Described,
+        event: Event,
+        lead: ItemRef,
+        similarity: dict[str, Any] | None,
+        now: datetime,
+    ) -> None:
+        """The item is the same news as the lead: not published (an admin may /approve it)."""
+        info = {
+            "level": "semantic",
+            "event": event.id,
+            "of_kind": lead.kind.value,
+            "of": lead.id.hex,
+            "match": similarity,
+        }
+        if item.ref.is_post:
+            post = await repos.posts.get_for_update(item.ref.id)
+            if post is None or post.processing_status != PostStatus.PROCESSING.value:
+                return
+            post.processing_status = PostStatus.IGNORED_DUPLICATE.value
+            post.duplicate_of = lead.id if lead.is_post else None
+            post.duplicate_info = info
+            post.status_reason = "semantic duplicate"
+            post.processed_at = now
+            post.updated_at = now
+            await repos.logs.add("duplicate", now, post_id=post.id, match=info)
+            return
+        article = await repos.articles.get_for_update(item.ref.id)
+        if article is None or article.status != ArticleStatus.PROCESSING.value:
+            return
+        article.status = ArticleStatus.IGNORED_DUPLICATE.value
+        article.duplicate_of = None if lead.is_post else lead.id
+        article.duplicate_info = info
+        article.status_reason = "semantic duplicate"
+        article.processed_at = now
+        article.updated_at = now
+        await repos.logs.add("duplicate", now, article_id=article.id, match=info)
+
+    # ---------------------------------------------------------------- helpers
+    async def _alive(self, repos: Repos, ref: ItemRef) -> bool:
+        if ref.is_post:
+            post = await repos.posts.get(ref.id)
+            return post is not None and alive(ref, post.processing_status)
+        article = await repos.articles.get(ref.id)
+        return article is not None and alive(ref, article.status)
+
+    async def _clustered(self, repos: Repos, member: EventMember) -> Clustered:
+        event = await repos.events.get(member.event_id)
+        lead = lead_of(event) if event is not None else None
+        role = MemberRole(member.role)
+        return Clustered(
+            member.event_id,
+            member.id,
+            role,
+            LinkedBy(member.linked_by),
+            lead if role is MemberRole.DUPLICATE else None,
+            member.similarity,
+        )
+
+    async def names_in(self, repos: Repos, item: Described) -> list[str]:
+        """Name keys of the item before the AI read it: registry spellings found in its text
+        and capitalised Latin / Cyrillic phrases."""
+        text = item.embed_text(self._cfg.pipeline.intelligence.embed_text_chars)
+        found = await repos.artists.by_keys(item.scene, ngram_keys(text))
+        keys = [artist.name_key for artist in found.values()]
+        keys += [name_key(name) for name in latin_names(text)]
+        return merge_names([], keys)
+
+    @staticmethod
+    def _log_ids(ref: ItemRef) -> dict[str, Any]:
+        return {"post_id": ref.id} if ref.is_post else {"article_id": ref.id}
+
+    async def _vector(self, item: Described) -> list[float] | None:
+        """The item's embedding: stored once per item and model (an unchanged text is never
+        embedded twice); None without AI, over the embedding budget, or on a failure."""
+        cfg = self._cfg.pipeline.intelligence
+        if not cfg.embed or self._ai is None or not self._ai.available:
+            return None
+        text = item.embed_text(cfg.embed_text_chars)
+        if not text.strip():
+            return None
+        digest = hashlib.sha256(text.encode("utf-8")).hexdigest()
+        model = self._cfg.pipeline.ai.embedding_model
+        async with self._db.tx() as repos:
+            stored = await repos.embeddings.get(model, **item.ref.ids())
+        if stored is not None and stored.text_hash == digest:
+            return normalize(stored.vector)
+        why = await self._ai.usable(EMBED)
+        if why is not None:
+            log.info("no_embedding", extra={"why": why, "item": item.ref.short})
+            return None
+        provider = self._ai.provider
+        post_id, article_id = item.ref.ai_ids()
+        try:
+            out = await self._ai.run(
+                EMBED,
+                post_id,
+                lambda: provider.embed(
+                    text, task=cfg.embedding_task, dimensions=cfg.embedding_dimensions
+                ),
+                article_id=article_id,
+            )
+        except (AIUnavailable, AIFailed) as exc:
+            log.info("no_embedding", extra={"why": type(exc).__name__, "item": item.ref.short})
+            return None
+        vector = normalize(out.vector)
+        async with self._db.tx() as repos:
+            await repos.embeddings.put(
+                {
+                    **item.ref.columns(),
+                    "model": model,
+                    "dimensions": len(vector),
+                    "text_hash": digest,
+                    "vector": vector,
+                    "created_at": self._clock.now(),
+                }
+            )
+        return vector

@@ -32,6 +32,10 @@ from wanger_rapnews.ingestion.adapter import BotApiWebhook
 from wanger_rapnews.ingestion.inbox import Poller
 from wanger_rapnews.ingestion.ingest import IngestService
 from wanger_rapnews.ingestion.processor import UpdateProcessor
+from wanger_rapnews.intelligence.events import EventService
+from wanger_rapnews.intelligence.facts import FactsService
+from wanger_rapnews.intelligence.items import ItemRef
+from wanger_rapnews.intelligence.status import StatusService
 from wanger_rapnews.observability.metrics import StatsService
 from wanger_rapnews.ports import (
     BotApi,
@@ -140,6 +144,10 @@ class Runtime:
     redis: Any = None
     #: Phase 2: why there is no AI although the config asks for one (None: as configured)
     ai_note: str | None = None
+    # ---- Phase 3: intelligence (D-29 … D-35)
+    events: EventService | None = None
+    facts: FactsService | None = None
+    status: StatusService | None = None
     _closers: list[Callable[[], Awaitable[Any]]] = field(default_factory=list)
 
     async def start(self) -> None:
@@ -229,15 +237,23 @@ def build(
         provider: AIProvider = ai_provider
     else:
         provider, ai_note = choose_provider(settings, cfg, closers)
-    ai = AIService(provider, cfg.pipeline.ai, db, clock, sleep=sleep or asyncio.sleep)
+    ai = AIService(
+        provider, cfg.pipeline.ai, db, clock, sleep=sleep or asyncio.sleep,
+        embed_calls_per_day=cfg.pipeline.intelligence.max_embeddings_per_day,
+    )  # fmt: skip
     transformer = Transformer(ai, cfg.pipeline.ai, cfg.languages)
     renderer = Renderer(settings.templates_dir, cfg.pipeline.templates, cfg.languages)
     terms = TerminologyService(db, cfg.terminology, clock)
 
     ingest = IngestService(cfg, clock)
-    pipeline = Pipeline(db, cfg, clock, classifier, transformer, terms)
+    # Phase 3 (D-29 … D-35): events, semantic duplicates, facts and the six-state status
+    events = EventService(db, cfg, clock, ai)
+    pipeline = Pipeline(db, cfg, clock, classifier, transformer, terms, events=events)
     publisher = PublishService(db, api, cfg, renderer, pacing, notifier, clock)
     edits = EditService(db, cfg, renderer, publisher, classifier, transformer, notifier, clock)
+    status = StatusService(db, cfg, clock, notifier, edits)
+    publisher.gate = status
+    facts = FactsService(db, cfg, clock, ai, status)
     review = ReviewService(db, cfg, notifier, clock, wake, classifier.labels)
     channels = ChannelService(db, api, cfg, clock, wake)
     deletions = DeletionService(db, api, cfg, clock)
@@ -289,7 +305,9 @@ def build(
         fetcher, http_cfg.robots_user_agent, clock.now, http_cfg.robots_cache_hours
     )
     relevance = RelevanceFilter(cfg.classification, cfg.pipeline.relevance, cfg.languages)
-    articles = ArticlePipeline(db, cfg, clock, classifier, transformer, ai, relevance, terms)
+    articles = ArticlePipeline(
+        db, cfg, clock, classifier, transformer, ai, relevance, terms, events=events
+    )
 
     async def article(article_id: uuid.UUID, details: dict[str, Any]) -> str:
         # an admin's /publish <url>: the collector reads the page first (D-22)
@@ -302,12 +320,27 @@ def build(
     async def article_publish(article_id: uuid.UUID, details: dict[str, Any]) -> str:
         return await publisher.publish_article(article_id)
 
+    # ---- Phase 3: facts of an event member, or the edit of a raised «📌» line
+    async def intel(post_id: uuid.UUID, details: dict[str, Any]) -> str:
+        ref = ItemRef.post(post_id)
+        if details.get("sync"):
+            return await status.sync(ref, str(details["sync"]))
+        return await facts.run(ref)
+
+    async def article_intel(article_id: uuid.UUID, details: dict[str, Any]) -> str:
+        ref = ItemRef.article(article_id)
+        if details.get("sync"):
+            return await status.sync(ref, str(details["sync"]))
+        return await facts.run(ref)
+
     handlers: dict[str, JobHandler] = {
         JobKind.PROCESS.value: process,
         JobKind.PUBLISH.value: publish,
         JobKind.EDIT.value: edit,
         JobKind.ARTICLE.value: article,
         JobKind.ARTICLE_PUBLISH.value: article_publish,
+        JobKind.INTEL.value: intel,
+        JobKind.ARTICLE_INTEL.value: article_intel,
     }
     runner = JobRunner(db, handlers, cfg.pipeline.publish, notifier, clock, worker_id)
     worker = Worker(
@@ -359,5 +392,8 @@ def build(
         collector=collector,
         redis=redis_client,
         ai_note=ai_note,
+        events=events,
+        facts=facts,
+        status=status,
         _closers=closers,
     )

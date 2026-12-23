@@ -104,7 +104,63 @@ REASON_FA = {
     "sensitive_ai": "هوش مصنوعی آن را خبر حساس دانست",
     "sensitive_unchecked": "منبع غیرفارسی است و بررسی حساس‌بودن با هوش مصنوعی انجام نشد",
     "relevance_unsure": "معلوم نیست دربارهٔ رپِ کانالش باشد",
+    # Phase 3 (D-33): never published while independent sources disagree
+    "conflicting": "⚠️ منابع مستقل دربارهٔ این خبر با هم تناقض دارند (جزئیات: /event)",
 }
+
+
+# Phase 3: claims (D-32)
+CLAIM_KIND_FA = {
+    "release": "انتشار",
+    "announcement": "اعلام",
+    "collaboration": "همکاری",
+    "concert": "کنسرت",
+    "diss": "دیس",
+    "beef": "بیف",
+    "label": "لیبل",
+    "legal": "حقوقی",
+    "arrest": "بازداشت",
+    "release_from_custody": "آزادی",
+    "death": "درگذشت",
+    "injury": "آسیب",
+    "award": "جایزه",
+    "chart": "چارت",
+    "streaming": "استریم",
+    "interview": "مصاحبه",
+    "social_media": "شبکهٔ اجتماعی",
+    "other": "دیگر",
+}
+CLAIM_SLOT_FA = {
+    "happened": "رخ‌داد",
+    "date": "تاریخ",
+    "title": "نام اثر",
+    "artist": "هنرمند",
+    "target": "طرف مقابل",
+    "place": "مکان",
+    "number": "عدد",
+    "platform": "پلتفرم",
+}
+ROLE_FA = {"lead": "اصلی", "duplicate": "تکراری", "admin": "ادمین"}
+LINKED_FA = {
+    "new": "تازه",
+    "exact": "کپی دقیق",
+    "near": "تقریباً یکسان",
+    "semantic": "هم‌معنا",
+    "admin": "ادمین",
+}
+ARTIST_CATEGORY_FA = {
+    "rapper": "رپر",
+    "producer": "پرودیوسر",
+    "beatmaker": "بیت‌میکر",
+    "dj": "دی‌جی",
+    "group": "گروه",
+    "singer": "خواننده",
+    "other": "دیگر",
+}
+
+
+def claim_fa(kind: str, slot: str) -> str:
+    return f"{CLAIM_KIND_FA.get(kind, kind)} · {CLAIM_SLOT_FA.get(slot, slot)}"
 
 
 def reason_fa(reason: str, sensitive_labels: dict[str, str]) -> str:

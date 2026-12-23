@@ -18,7 +18,7 @@ from wanger_rapnews.channel_settings import DestinationConfig, SourceSettings, e
 from wanger_rapnews.config.models import AppConfig
 from wanger_rapnews.destinations import destination_for
 from wanger_rapnews.enums import JobKind, Mode, PostStatus
-from wanger_rapnews.ports import Clock
+from wanger_rapnews.ports import Clock, EventsPort
 from wanger_rapnews.processing.classify import Classification, Classifier
 from wanger_rapnews.processing.dedup import find_duplicate, fingerprint
 from wanger_rapnews.processing.transform import Transformed, Transformer
@@ -84,6 +84,7 @@ class Pipeline:
         classifier: Classifier,
         transformer: Transformer,
         terms: TerminologyService | None = None,
+        events: EventsPort | None = None,
     ) -> None:
         self._db = db
         self._cfg = cfg
@@ -92,6 +93,8 @@ class Pipeline:
         self._transformer = transformer
         #: Phase 2 (D-23): the channel's terms in AI modes
         self._terms = terms
+        #: Phase 3 (D-29, D-31): events and semantic duplicates
+        self._events = events
 
     async def process(self, post_id: uuid.UUID) -> str:
         now = self._clock.now()
@@ -140,6 +143,10 @@ class Pipeline:
                 post.status_reason = f"{duplicate.level} duplicate"
                 post.processed_at = now
                 await repos.logs.add("duplicate", now, post_id=post.id, match=duplicate.as_dict())
+                if self._events is not None:  # Phase 3: one more source of the original's event
+                    await self._events.join_copy(
+                        repos, "post", post.id, duplicate.of, duplicate.level
+                    )
                 return f"duplicate:{duplicate.level}"
             classification = self._classifier.classify(text)
             post.classification = classification.as_dict()
@@ -160,6 +167,10 @@ class Pipeline:
                 relevance=classification.relevance_score,
                 tokens=fp.token_count,
             )
+        # Phase 3: the same news by meaning (another channel, or a site) is not posted twice —
+        # decided before any AI text is written for it
+        if self._events is not None and await self._events.join("post", post_id):
+            return "duplicate:semantic"
         glossary = ""
         if mode.uses_ai and self._terms is not None:
             glossary = await self._terms.glossary_for(text, scene)

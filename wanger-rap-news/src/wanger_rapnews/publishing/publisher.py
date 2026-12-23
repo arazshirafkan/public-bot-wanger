@@ -21,7 +21,7 @@ from wanger_rapnews.core.telegram_client import (
 from wanger_rapnews.core.telegram_html import esc
 from wanger_rapnews.destinations import active_destinations, destination_for
 from wanger_rapnews.enums import ArticleStatus, PostStatus, SendKind, SendStatus
-from wanger_rapnews.ports import BotApi, Clock, SendThrottle
+from wanger_rapnews.ports import BotApi, Clock, PublishGate, SendThrottle
 from wanger_rapnews.publishing.compose import (
     article_plan_input,
     is_protected,
@@ -116,6 +116,8 @@ class PublishService:
         self._throttle = throttle
         self._notifier = notifier
         self._clock = clock
+        #: Phase 3 (D-33): the status service — set by runtime.py (it needs this service)
+        self.gate: PublishGate | None = None
 
     # ---------------------------------------------------------------- posts
     async def publish(self, post_id: uuid.UUID, version: int | None) -> str:
@@ -134,6 +136,11 @@ class PublishService:
             ctx = await load_context(repos, post, self._cfg)
             if ctx is None:
                 raise Deferred(60, "no_destination")
+            if self.gate is not None:  # Phase 3: a conflict waits for a human; a line rises
+                held = await self.gate.before_publish(repos, "post", post)
+                if held is not None:
+                    return held
+            shown_line = post.verification
             plan = build_plan(
                 plan_input(post, ctx, self._renderer, self._cfg), self._cfg.pipeline.publish
             )
@@ -165,7 +172,18 @@ class PublishService:
             mode_used=mode_used,
             version=version,
         )
-        return await self._finish(post_id, done)
+        outcome = await self._finish(post_id, done)
+        if outcome == "published" and self.gate is not None:
+            await self._after_publish("post", post_id, shown_line)
+        return outcome
+
+    async def _after_publish(self, kind: str, item_id: uuid.UUID, shown: str | None) -> None:
+        """Never fails the publish job: the post is out, a retry would only skip it."""
+        assert self.gate is not None
+        try:
+            await self.gate.after_publish(kind, item_id, shown)
+        except Exception:
+            log.exception("after_publish_failed", extra={"item": short_id(item_id)})
 
     async def _finish(self, post_id: uuid.UUID, done: Executed) -> str:
         now = self._clock.now()
@@ -233,6 +251,11 @@ class PublishService:
             target = await destination_for(repos, self._cfg, article.scene)
             if target is None:
                 raise Deferred(60, "no_destination")
+            if self.gate is not None:  # Phase 3: a conflict waits for a human; a line rises
+                held = await self.gate.before_publish(repos, "article", article)
+                if held is not None:
+                    return held
+            shown_line = article.verification
             destination = target.channel
             plan = build_plan(
                 article_plan_input(
@@ -261,7 +284,10 @@ class PublishService:
             version=None,
             article_id=article_id,
         )
-        return await self._finish_article(article_id, done)
+        outcome = await self._finish_article(article_id, done)
+        if outcome == "published" and self.gate is not None:
+            await self._after_publish("article", article_id, shown_line)
+        return outcome
 
     async def _finish_article(self, article_id: uuid.UUID, done: Executed) -> str:
         now = self._clock.now()

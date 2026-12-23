@@ -13,11 +13,17 @@ from typing import Any
 from wanger_rapnews.bot.notify import Notifier
 from wanger_rapnews.config.models import AppConfig
 from wanger_rapnews.core.telegram_html import esc
+from wanger_rapnews.destinations import destination_of_chat
 from wanger_rapnews.enums import EditBehavior, EditFallback, Mode, PostStatus, SendKind, SendStatus
 from wanger_rapnews.ports import Clock
 from wanger_rapnews.processing.classify import Classifier
 from wanger_rapnews.processing.transform import Transformer
-from wanger_rapnews.publishing.compose import load_context, plan_input, published_chat
+from wanger_rapnews.publishing.compose import (
+    article_plan_input,
+    load_context,
+    plan_input,
+    published_chat,
+)
 from wanger_rapnews.publishing.planner import SendOp, build_plan
 from wanger_rapnews.publishing.publisher import PublishService
 from wanger_rapnews.publishing.render import Renderer
@@ -135,7 +141,97 @@ class EditService:
             return f"correction:{outcome}"
         return await self._edit_in_place(post_id, version)
 
-    async def _edit_in_place(self, post_id: uuid.UUID, version: int) -> str:
+    # ---------------------------------------------------------------- Phase 3: the «📌» line
+    async def edit_post_status(self, post_id: uuid.UUID, key: str) -> str:
+        """A raised status line (D-33) edited in place under its own send keys (``key``: one
+        per line value, so each line is edited once). Never a correction message: when the
+        message cannot be edited, the line simply stays as it was (logged)."""
+        async with self._db.tx() as repos:
+            post = await repos.posts.get(post_id)
+            if post is None:
+                return "missing"
+            version = post.content_version
+        return await self._edit_in_place(post_id, version, key=key)
+
+    async def edit_article_status(self, article_id: uuid.UUID, key: str) -> str:
+        """The same for a public-source item (one text message, D-18)."""
+        async with self._db.tx() as repos:
+            article = await repos.articles.get(article_id)
+            if article is None:
+                return "missing"
+            rows = [
+                r
+                for r in await repos.published.for_article(article_id)
+                if r.kind == SendKind.ARTICLE.value and r.status == SendStatus.SENT.value
+            ]
+            if not rows:
+                return "not_sent"
+            chat_id = rows[0].destination_chat_id
+            target = await destination_of_chat(repos, self._cfg, chat_id)
+            if target is None:
+                return "no_destination"
+            plan = build_plan(
+                article_plan_input(
+                    article,
+                    destination=target.channel,
+                    destination_settings=target.settings,
+                    renderer=self._renderer,
+                    cfg=self._cfg,
+                    language=target.language,
+                ),
+                self._cfg.pipeline.publish,
+            )
+            rows.sort(key=lambda r: int((r.details or {}).get("index", 0)))
+            if len(plan.ops) != len(rows) or any(
+                op.method != r.method for op, r in zip(plan.ops, rows, strict=False)
+            ):
+                await repos.logs.add(
+                    "status_edit_skipped", self._clock.now(), level="warning",
+                    article_id=article_id, reason="layout_changed",
+                )  # fmt: skip
+                return "layout_changed"
+            pairs = [
+                (op, r.id, list(r.destination_message_ids or []), r.text, r.details or {})
+                for op, r in zip(plan.ops, rows, strict=False)
+            ]
+        changed = 0
+        for index, (op, row_id, message_ids, shown, details) in enumerate(pairs):
+            if op.text_kind is None or op.shown == shown or not message_ids:
+                continue
+            result = await self._publisher.send_op(
+                f"{key}:{index}",
+                self._edit_op(op, chat_id, message_ids, details),
+                None,
+                SendKind.EDIT,
+                chat_id,
+                None,
+                None,
+                {"edits": row_id, "status": key},
+                ok_errors=NOT_MODIFIED,
+                article_id=article_id,
+            )
+            if result.status != "sent":
+                async with self._db.tx() as repos:
+                    await repos.logs.add(
+                        "status_edit_" + result.status, self._clock.now(), level="warning",
+                        article_id=article_id, error=result.error,
+                    )  # fmt: skip
+                return result.status
+            changed += 1
+            async with self._db.tx() as repos:
+                await repos.published.set_text(row_id, op.shown, self._clock.now())
+        if changed:
+            async with self._db.tx() as repos:
+                await repos.logs.add(
+                    "status_edited", self._clock.now(), article_id=article_id, messages=changed
+                )
+        return f"edited:{changed}"
+
+    async def _edit_in_place(
+        self, post_id: uuid.UUID, version: int, *, key: str | None = None
+    ) -> str:
+        """``key`` (Phase 3): a status-line edit — its own send keys, no fallback message, and
+        nothing logged when nothing changed."""
         now = self._clock.now()
         async with self._db.tx() as repos:
             post = await repos.posts.get(post_id)
@@ -177,6 +273,13 @@ class EditService:
                 (op, r.id, list(r.destination_message_ids or []), r.text, r.details or {})
                 for op, r in zip(ops, rows, strict=False)
             ]
+        if key is not None and (media_changed or not same_layout):
+            async with self._db.tx() as repos:
+                await repos.logs.add(
+                    "status_edit_skipped", now, level="warning", post_id=post_id,
+                    reason="media_changed" if media_changed else "layout_changed",
+                )  # fmt: skip
+            return "layout_changed"
         if media_changed:
             return await self._fallback(post_id, version, fallback, "media_changed")
         if not same_layout:
@@ -188,25 +291,35 @@ class EditService:
                 continue
             edit = self._edit_op(op, chat_id, message_ids, details)
             result = await self._publisher.send_op(
-                f"edit:{post_id}:v{version}:{index}",
+                f"{key}:{index}" if key is not None else f"edit:{post_id}:v{version}:{index}",
                 edit,
                 None,
                 SendKind.EDIT,
                 chat_id,
                 post_id,
                 None,
-                {"edits": row_id, "version": version},
+                {"edits": row_id, "version": version, **({"status": key} if key else {})},
                 ok_errors=NOT_MODIFIED,
             )
+            if result.status == "failed" and key is not None:
+                async with self._db.tx() as repos:
+                    await repos.logs.add(
+                        "status_edit_failed", now, level="warning", post_id=post_id,
+                        error=result.error,
+                    )  # fmt: skip
+                return "failed"
             if result.status == "failed":
                 return await self._fallback(post_id, version, fallback, result.error or "edit")
             uncertain = uncertain or result.status == "uncertain"
             changed += 1
             async with self._db.tx() as repos:  # what the destination shows now
                 await repos.published.set_text(row_id, op.shown, self._clock.now())
+        if key is not None and not changed and not uncertain:
+            return "edited:0"
         async with self._db.tx() as repos:
             await repos.logs.add(
-                "edit_uncertain" if uncertain else "edit_applied",
+                ("status_" if key is not None else "")
+                + ("edit_uncertain" if uncertain else "edit_applied"),
                 now,
                 level="warning" if uncertain else "info",
                 post_id=post_id,

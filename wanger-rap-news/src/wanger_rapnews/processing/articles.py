@@ -44,7 +44,7 @@ from wanger_rapnews.enums import (
     Reliability,
     SourceScope,
 )
-from wanger_rapnews.ports import Clock
+from wanger_rapnews.ports import Clock, EventsPort
 from wanger_rapnews.processing.classify import Classification, Classifier
 from wanger_rapnews.processing.dedup import find_article_duplicate, fingerprint
 from wanger_rapnews.processing.pipeline import AUTO_PUBLISH_OFF
@@ -202,6 +202,7 @@ class ArticlePipeline:
         ai: AIService,
         relevance: RelevanceFilter,
         terms: TerminologyService,
+        events: EventsPort | None = None,
     ) -> None:
         self._db = db
         self._cfg = cfg
@@ -211,6 +212,8 @@ class ArticlePipeline:
         self._ai = ai
         self._relevance = relevance
         self._terms = terms
+        #: Phase 3 (D-29, D-31): events and semantic duplicates (posts and articles alike)
+        self._events = events
 
     def _mode(self, source: Source | None, manual: bool, destination: DestinationConfig) -> Mode:
         if source is not None and source.mode:
@@ -229,6 +232,10 @@ class ArticlePipeline:
         extra: list[str] = []
         if relevance.verdict == "review":
             extra.append(RELEVANCE_UNSURE)
+        # Phase 3: an article about news already in the channel (a post or another site) is a
+        # semantic duplicate — before its summary costs an AI call
+        if self._events is not None and await self._events.join("article", article_id):
+            return "duplicate:semantic"
         transformed = await self._transform(article_id, prepared, precomputed)
         return await self._decide(article_id, prepared, relevance, transformed, extra)
 
@@ -280,6 +287,10 @@ class ArticlePipeline:
                 await repos.logs.add(
                     "duplicate", now, article_id=article.id, match=duplicate.as_dict()
                 )
+                if self._events is not None:  # Phase 3: one more source of the original's event
+                    await self._events.join_copy(
+                        repos, "article", article.id, duplicate.of, duplicate.level
+                    )
                 return f"duplicate:{duplicate.level}"
             text = article_text(article)
             classification = self._classifier.classify(text)

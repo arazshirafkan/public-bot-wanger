@@ -70,10 +70,19 @@ async def load_context(
     )
 
 
-def status_label(value: str | None, pack: LanguagePack | None = None) -> str:
-    """The «📌» value in the channel's language (Persian without a pack)."""
+def status_label(
+    value: str | None, pack: LanguagePack | None = None, *, icons: bool = False
+) -> str:
+    """The «📌» value in the channel's language (Persian without a pack). ``icons`` (Phase 3,
+    spec §11): the status's colour after it — «تأییدشده 🔵»."""
     verification = Verification(value or Verification.UNVERIFIED.value)
-    return pack.status[verification] if pack is not None else verification.label_fa
+    label = pack.status[verification] if pack is not None else verification.label_fa
+    return f"{label} {verification.icon}" if icons else label
+
+
+def status_icons(cfg: AppConfig) -> bool:
+    intelligence = cfg.pipeline.intelligence
+    return intelligence.enabled and intelligence.status_icons
 
 
 def _slice(text: str, entity: Mapping[str, Any]) -> str:
@@ -127,11 +136,11 @@ def item_captions(post: TelegramPost) -> dict[int, str]:
 
 
 def news_html(
-    post: TelegramPost, mode: Mode, pack: LanguagePack | None = None
+    post: TelegramPost, mode: Mode, pack: LanguagePack | None = None, *, icons: bool = False
 ) -> tuple[str, str | None, str | None]:
     """(body HTML, headline, status label) for the mode the post is published in."""
     if mode.uses_ai and post.ai_output and post.ai_output.get("text"):
-        status = status_label(post.verification, pack)
+        status = status_label(post.verification, pack, icons=icons)
         headline = post.ai_output.get("headline")
         return plain_to_html(str(post.ai_output["text"])), headline, status
     text = post.text if post.text else (post.caption or "")
@@ -152,7 +161,9 @@ def plan_input(
     text_only: bool = False,
 ) -> PlanInput:
     mode = Mode(post.mode_used or Mode.COPY.value)
-    body_html, headline, status = news_html(post, mode, cfg.languages.pack(ctx.language))
+    body_html, headline, status = news_html(
+        post, mode, cfg.languages.pack(ctx.language), icons=status_icons(cfg)
+    )
     body = renderer.body(
         body_html=body_html,
         headline=headline,
@@ -198,11 +209,11 @@ def plan_input(
 
 
 def article_parts(
-    article: Article, pack: LanguagePack | None = None
+    article: Article, pack: LanguagePack | None = None, *, icons: bool = False
 ) -> tuple[str, str | None, str]:
     """(headline, summary, status label) in the mode the article is published in. Without an
     AI text (COPY, or an admin approved it without one) the source's own headline is used."""
-    status = status_label(article.verification, pack)
+    status = status_label(article.verification, pack, icons=icons)
     mode = Mode(article.mode_used or Mode.COPY.value)
     output = article.ai_output or {}
     if mode.uses_ai and output.get("text"):
@@ -230,7 +241,9 @@ def article_plan_input(
     (``articles.link_preview: article``) — the bot never copies its picture or text.
     ``language``: the channel's (D-26; None → the article's scene)."""
     code = cfg.languages.code(language or article.scene)
-    headline, summary, status = article_parts(article, cfg.languages.pack(code))
+    headline, summary, status = article_parts(
+        article, cfg.languages.pack(code), icons=status_icons(cfg)
+    )
     body = renderer.article_body(
         headline=headline,
         summary=summary,

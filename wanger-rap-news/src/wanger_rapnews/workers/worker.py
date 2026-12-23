@@ -10,7 +10,7 @@ from datetime import timedelta
 from typing import Any, Protocol
 
 from wanger_rapnews.config.models import AppConfig
-from wanger_rapnews.enums import JobKind
+from wanger_rapnews.enums import INTEL_JOB_KINDS, JobKind
 from wanger_rapnews.ingestion.albums import flush_due
 from wanger_rapnews.ingestion.processor import UpdateProcessor
 from wanger_rapnews.ports import WORK_TOPIC, Clock, WakeBus
@@ -30,7 +30,8 @@ class ArticleCards(Protocol):
 WORKER_LOCK = "worker"
 #: Phase 2 (D-22): article jobs (fetching, AI) belong to the collector in the scheduler role, so
 #: a slow site or AI never delays channel posts; an approved article's publish job runs here
-WORKER_EXCLUDES = (JobKind.ARTICLE.value,)
+#: Phase 3: facts (an AI call each) and status-line edits run in the collector too
+WORKER_EXCLUDES: tuple[str, ...] = (JobKind.ARTICLE.value, *sorted(INTEL_JOB_KINDS))
 #: shortest sleep between cycles while there is work left
 MIN_WAIT_SECONDS = 0.2
 ALBUMS_PER_CYCLE = 50
