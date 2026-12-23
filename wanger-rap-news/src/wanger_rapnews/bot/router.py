@@ -5,7 +5,10 @@ Phase 2: public sources (``/sources``, ``/addsource``, ``/source``, ``/removesou
 ``/fetch``), ``/publish <url>``, the terminology (``/terms``, ``/addterm``, ``/removeterm``) and
 ``/settings`` (``bot/sources.py``); ``/approve``, ``/reject``, ``/retry`` and ``/post`` take the
 id of a channel post or of an article (``article_review.resolve``), and an article's review card
-has the buttons ``ar:a:<id>`` / ``ar:r:<id>``."""
+has the buttons ``ar:a:<id>`` / ``ar:r:<id>``.
+
+Phase 3: the artist registry (``/artists``, ``/artist``) and events (``/events``, ``/event``) —
+``bot/intel.py``."""
 
 from __future__ import annotations
 
@@ -17,6 +20,7 @@ from typing import Any
 
 from wanger_rapnews.bot import texts
 from wanger_rapnews.bot.channels import ChannelError, ChannelService, Reply
+from wanger_rapnews.bot.intel import IntelAdmin
 from wanger_rapnews.bot.middlewares import (
     AdminOnly,
     Event,
@@ -77,11 +81,14 @@ class BotRouter:
         wake: WakeBus,
         article_review: ArticleReviewService | None = None,
         sources: SourceAdmin | None = None,
+        intel: IntelAdmin | None = None,
     ) -> None:
         self._db = db
         # Phase 2: public sources and their articles
         self._article_review = article_review
         self._sources = sources
+        # Phase 3: artists and events
+        self._intel = intel
         self._api = api
         self._notifier = notifier
         self._channels = channels
@@ -128,6 +135,11 @@ class BotRouter:
             "addterm": self._add_term,
             "removeterm": self._remove_term,
             "settings": self._settings,
+            # ---- Phase 3: the artist registry and events (D-29 … D-35)
+            "artists": self._artists,
+            "artist": self._artist,
+            "events": self._events,
+            "event": self._event,
         }
 
     @property
@@ -547,6 +559,27 @@ class BotRouter:
         if self._sources is None:
             return Reply(NOT_AVAILABLE)
         return await self._sources.remove_term(cmd.args, cmd.user_id)
+
+    # ---------------------------------------------------------------- Phase 3
+    async def _artists(self, cmd: Command) -> Reply:
+        if self._intel is None:
+            return Reply(NOT_AVAILABLE)
+        return await self._intel.artists(cmd.args, cmd.user_id)
+
+    async def _artist(self, cmd: Command) -> Reply:
+        if self._intel is None:
+            return Reply(NOT_AVAILABLE)
+        return await self._intel.artist(cmd.args, cmd.user_id)
+
+    async def _events(self, cmd: Command) -> Reply:
+        if self._intel is None:
+            return Reply(NOT_AVAILABLE)
+        return await self._intel.events(cmd.args)
+
+    async def _event(self, cmd: Command) -> Reply:
+        if self._intel is None:
+            return Reply(NOT_AVAILABLE)
+        return await self._intel.event(cmd.args, cmd.user_id)
 
     async def _settings(self, cmd: Command) -> Reply:
         if self._sources is None:

@@ -11,11 +11,20 @@ from typing import Any
 import pytest
 import sqlalchemy as sa
 
-from tests.conftest import DEST_ID, OWNER, SOURCE2_ID, SOURCE_ID, Harness, make_harness
+from tests.conftest import (
+    DEST_ID,
+    OWNER,
+    SOURCE2_ID,
+    SOURCE_ID,
+    STRANGER,
+    Harness,
+    make_harness,
+)
 from tests.fakes import rss
 from tests.integration.test_sources import FEED, add_source, item, later
 from wanger_rapnews.ai.fake import FakeAIProvider
 from wanger_rapnews.ai.provider import FactArtist, FactClaim, FactsOutput, FactWork
+from wanger_rapnews.bot.texts import ACCESS_DENIED
 from wanger_rapnews.config.models import AppConfig
 from wanger_rapnews.enums import ClaimKind, ClaimSlot, EntityRole, WorkKind
 from wanger_rapnews.storage.db import Database
@@ -350,3 +359,74 @@ async def test_an_invented_quote_is_never_evidence(hi: Harness, fake: FakeAIProv
     assert await rows(h, Claim) == [] and await rows(h, Artist) == []
     (member,) = await rows(h, EventMember)
     assert member.facts_status == "done"
+
+
+# ------------------------------------------------------------------ admin commands
+
+
+async def test_the_artist_registry_is_the_admins(hi: Harness) -> None:
+    h = hi
+    reply = (await h.command(OWNER, "/artists add هیچ‌کس"))[0]
+    assert "✅" in reply
+    (artist,) = await rows(h, Artist)
+    assert artist.verified is True and artist.added_by == OWNER and artist.scene == "fa"
+    assert "از قبل هست" in (await h.command(OWNER, "/artists add هیچکس"))[0]  # one key
+    assert "هیچ‌کس" in (await h.command(OWNER, "/artists"))[0]
+    assert "✅" in (await h.command(OWNER, f"/artists alias {artist.id} Hichkas"))[0]
+    assert "✅" in (await h.command(OWNER, f"/artist {artist.id} city تهران"))[0]
+    assert "✅" in (await h.command(OWNER, f"/artist {artist.id} category producer"))[0]
+    details = (await h.command(OWNER, "/artist hich kas"))[0]  # any spelling finds it
+    assert "شهر: تهران" in details and "پرودیوسر" in details and "Hichkas" in details
+    # every input is validated
+    assert "❌" in (await h.command(OWNER, f"/artists priority {artist.id} 101"))[0]
+    assert "❌" in (await h.command(OWNER, f"/artist {artist.id} category singerx"))[0]
+    assert "❌" in (await h.command(OWNER, f"/artist {artist.id} link javascript:alert(1)"))[0]
+    assert "❌" in (await h.command(OWNER, f"/artist {artist.id} colour red"))[0]
+    assert "عدد" in (await h.command(OWNER, "/artists verify abc"))[0]
+    assert "✅" in (await h.command(OWNER, f"/artists priority {artist.id} ۸۰"))[0]
+    (artist,) = await rows(h, Artist)
+    assert artist.news_priority_score == 80 and artist.city == "تهران"
+    # a candidate from the news joins the registry only when an admin says so
+    reply = (await h.command(OWNER, "/artists add Моргенштерн ru"))[0]
+    assert "(ru)" in reply
+    second = (await rows(h, Artist))[1]
+    assert "دو زبانِ مختلف" in (await h.command(OWNER, f"/artists merge {second.id} {artist.id}"))[0]
+    assert (await h.command(STRANGER, "/artists")) == [ACCESS_DENIED]
+
+
+async def test_candidates_events_and_a_merge(hi: Harness, fake: FakeAIProvider) -> None:
+    h = hi
+    await rewrite_both(h)
+    fake.vectors = {"سکوت": SAME, "کنسرت": OTHER}
+    fake.outputs["extract_facts"] = facts_for(
+        release("آلبوم «سکوت» از هیچ‌کس امروز منتشر شد"), artists=("هیچ‌کس",)
+    )
+    await h.deliver(h.u.post(h.source(), 1, text=A1))
+    await h.run()
+    await h.deliver(h.u.post(two(h), 2, text="کنسرت بزرگ رپ فارسی ماه آینده در تهران"))
+    await h.run()
+    await h.collect()
+    listing = (await h.command(OWNER, "/artists candidates"))[0]
+    assert "هیچ‌کس" in listing and "پیشنهادی" in listing
+    (candidate,) = await rows(h, Artist)
+    assert "✅" in (await h.command(OWNER, f"/artists verify {candidate.id}"))[0]
+
+    events = await rows(h, Event)
+    assert len(events) == 2
+    listing = (await h.command(OWNER, "/events"))[0]
+    assert f"• {events[0].id} 🟡 گزارش" in listing and f"• {events[1].id} بدون ادعا" in listing
+    details = (await h.command(OWNER, f"/event {events[0].id}"))[0]
+    assert "@rap_source" in details and "انتشار · رخ‌داد" in details and "هیچ‌کس" in details
+    assert "عدد" in (await h.command(OWNER, "/event abc"))[0]
+    assert "مثل" in (await h.command(OWNER, f"/event {events[0].id} merge x"))[0]
+
+    # an admin says the two events are one piece of news
+    reply = (await h.command(OWNER, f"/event {events[0].id} merge {events[1].id}"))[0]
+    assert "✅" in reply
+    keep, gone = await rows(h, Event)
+    assert keep.member_count == 2 and gone.state == "merged" and gone.merged_into == keep.id
+    members = await rows(h, EventMember)
+    assert {m.event_id for m in members} == {keep.id}
+    assert [m.linked_by for m in members] == ["new", "admin"]
+    assert "ادغام‌شده" in (await h.command(OWNER, f"/event {keep.id} merge {gone.id}"))[0]
+    assert len(h.destination()) == 2  # nothing already out is touched

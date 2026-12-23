@@ -95,6 +95,17 @@ def add_to_centroid(
     return normalize([c * members + v for c, v in zip(centroid, unit, strict=True)])
 
 
+def merge_centroids(
+    a: Sequence[float] | None, na: int, b: Sequence[float] | None, nb: int
+) -> list[float] | None:
+    """Two events' centroids weighted by their embedded members (an admin's merge)."""
+    if not a or na <= 0:
+        return normalize(b) if b else None
+    if not b or nb <= 0 or len(a) != len(b):
+        return normalize(a)
+    return normalize([x * na + y * nb for x, y in zip(a, b, strict=True)])
+
+
 def name_key(name: str) -> str:
     """The comparison form of a name: normalized words without spaces («هیچ‌کس», «Hich Kas»
     and «hichkas» are one key in their script)."""

@@ -22,6 +22,7 @@ from wanger_rapnews.ai.provider import AIProvider, NoAIProvider
 from wanger_rapnews.ai.service import AIService
 from wanger_rapnews.ai.terminology import TerminologyService
 from wanger_rapnews.bot.channels import ChannelService
+from wanger_rapnews.bot.intel import IntelAdmin
 from wanger_rapnews.bot.notify import Notifier
 from wanger_rapnews.bot.router import BotRouter
 from wanger_rapnews.bot.sources import SourceAdmin
@@ -279,6 +280,7 @@ def build(
         wake=wake,
         article_review=article_review,
         sources=source_admin,
+        intel=IntelAdmin(db, cfg, clock, status),
     )
     processor = UpdateProcessor(db, ingest, router, notifier, clock, wake)
 

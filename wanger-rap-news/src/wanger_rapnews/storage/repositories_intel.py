@@ -93,11 +93,45 @@ class ArtistRepo:
             .on_conflict_do_nothing(index_elements=["scene", "name_key"])
             .returning(Artist.id)
         )  # fmt: skip
+        owner = await self.alias_owner(scene, key)
+        if owner is not None:  # a known spelling: that artist, unless an admin removed it
+            known = await self.get(owner)
+            return known if known is not None and known.active else None
         new_id = (await self.s.execute(stmt)).scalar()
         artist = await self.by_name_key(scene, key)
+        if artist is not None and not artist.active:
+            return None
         if artist is not None and new_id is not None:
             await self.add_alias(artist, name, key, now)
         return artist
+
+    async def move_links(self, from_id: int, to_id: int, now: datetime) -> None:
+        """A merge of two artists: the events and works of one become the other's."""
+        rows = (
+            await self.s.scalars(
+                sa.select(EventEntity).where(
+                    EventEntity.kind == EntityKind.ARTIST.value, EventEntity.entity_id == from_id
+                )
+            )
+        ).all()
+        for row in rows:
+            await self.s.execute(
+                dialect_insert(self.s, EventEntity)
+                .values(
+                    event_id=row.event_id, kind=row.kind, entity_id=to_id, role=row.role,
+                    created_at=now,
+                )
+                .on_conflict_do_nothing(index_elements=["event_id", "kind", "entity_id", "role"])
+            )  # fmt: skip
+        await self.s.execute(
+            sa.delete(EventEntity).where(
+                EventEntity.kind == EntityKind.ARTIST.value, EventEntity.entity_id == from_id
+            )
+        )
+        for table in (Track, Album):
+            await self.s.execute(
+                sa.update(table).where(table.artist_id == from_id).values(artist_id=to_id)
+            )
 
     async def add_alias(self, artist: Artist, alias: str, key: str, now: datetime) -> bool:
         """False when the spelling already names an artist of the scene (one name, one artist)."""
