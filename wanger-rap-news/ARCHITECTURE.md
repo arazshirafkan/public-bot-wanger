@@ -4,8 +4,11 @@ Rap / hip-hop news to Telegram channels, one channel per language (Persian rap i
 rap in Russian …, D-26). Phase 1 is the **manual source-channel path**: admins register Telegram
 channels as sources; every post there is published to its language's destination channel with
 attribution. Phase 2 adds **public sources** (RSS / Atom feeds and web pages, §3.1), the Gemini AI
-(translation, REWRITE / SUMMARIZE / SMART) and a terminology dictionary. Later phases (clustering,
-trends) plug into the same pipeline (§9). Decisions and their reasons: `docs/DECISIONS.md` (D-xx).
+(translation, REWRITE / SUMMARIZE / SMART) and a terminology dictionary. Phase 3 adds
+**intelligence** (§3.2): every item joins one event (= story cluster) of its language, the same
+news by meaning is published once, claims are checked across independent sources and the «📌» line
+has six states. Later phases (trends, reports) plug into the same pipeline (§9). Decisions and their
+reasons: `docs/DECISIONS.md` (D-xx).
 
 ## 1. Overview
 
@@ -34,6 +37,19 @@ article job: dedup (per language) → rules → relevance (rules, then AI; D-19)
    excerpt ≤ 280 + link (D-18) → claim → send → record
 ```
 
+Phase 3, intelligence (D-29 … D-36):
+
+```
+post (after dedup) / article (after relevance) ──▶ embedding (gemini-embedding-001, CLUSTERING, 768)
+   ──▶ open events of its language, last 72 h: cosine + shared names + time + category ──▶ join the
+   best one or open a new event ──▶ lead alive? → ignored_duplicate (semantic), else the pipeline
+   goes on (AI text, review, publish)
+intel job (collector): extract_facts → names / quotes checked against the item's own text → registry
+   candidates, claims + evidence → origins (same channel / forward / SimHash copy = one) → six-state
+   verdict per claim → event line → conflict: admins + hold the unpublished post; raised line:
+   edit the published message in place
+```
+
 Roles (D-05): **app** (HTTP + the one Telegram reader), **worker** (inbox → albums → jobs → review
 cards), **scheduler** (stale claims → `uncertain`, stuck jobs, webhook check, purge; Phase 2: the
 collector, D-22). One process (`serve`) or one each (`docker-compose.yml`). PostgreSQL is the store
@@ -46,12 +62,13 @@ of record; Redis is optional and only wakes processes and paces sends (D-03).
 | `core/` | copies of Wanger's shared core (D-01): Bot API client, Telegram types, safe HTML, text, SimHash, chat refs, heartbeat, JSON logs, DB base | client only |
 | `config/` | `pipeline.yaml`, `classification.yaml`, `languages.yaml` (D-26), `terminology.yaml` (D-23) → pydantic models; `settings.py`: env (`WANGER_RAPNEWS_*`) | files |
 | `ingestion/` | inbox + `TelegramIngestionAdapter` (polling, webhook), extract, links, album buffer, ingest guard | DB |
-| `processing/` | normalize, dedup, classify, verification, transform, pipeline, review, deletions | pure + services |
-| `ai/` | `AIProvider` port, `GeminiProvider` (Phase 2), `NoAIProvider`, `FakeAIProvider`, versioned prompts, post-check, `AIService` (retries, budget, `ai_runs`), terminology | provider |
+| `processing/` | normalize, dedup, classify, verification, transform, pipeline, review, deletions; Phase 3 pure modules `similarity.py`, `independence.py`, `claims.py`, `facts.py` | pure + services |
+| `ai/` | `AIProvider` port, `GeminiProvider` (Phase 2), `NoAIProvider`, `FakeAIProvider`, versioned prompts, post-check, `AIService` (retries, budget, `ai_runs`; Phase 3: the embedding budget), terminology | provider |
+| `intelligence/` | Phase 3: `items.py` (a post or an article as one shape), `events.py` (embedding, clustering, semantic duplicates), `facts.py` (the facts job: registry, claims, evidence), `status.py` (verdicts, the event line, conflicts, raised lines, publisher hooks) | DB, AI |
 | `sources/` | Phase 2: SSRF guard, safe fetcher, robots.txt, feed and page parsers, URL canonicalisation, the collector | web |
 | `publishing/` | entities → HTML, caption/text fitting, Jinja2 templates, send planner, publisher, edits | Telegram |
-| `storage/` | SQLAlchemy models (19 tables), repositories (all SQL), `Database` | DB |
-| `bot/` | middleware chain (private only → admins only), router, commands (`channels.py`, Phase 2 `sources.py`), keyboards, notices | Telegram |
+| `storage/` | SQLAlchemy models (30 tables), repositories (all SQL: `repositories.py`, Phase 3 `repositories_intel.py`), `Database` | DB |
+| `bot/` | middleware chain (private only → admins only), router, commands (`channels.py`, Phase 2 `sources.py`, Phase 3 `intel.py`), keyboards, notices | Telegram |
 | `destinations.py` | Phase 2 (D-26): the channel of each language, the chat a post was published in | DB |
 | `workers/`, `scheduler/` | job runner (backoff + jitter, dead letters), worker loop, housekeeping | DB |
 | `api/` | FastAPI: `GET/HEAD /health`, `POST /telegram/webhook`; docs pages off | HTTP |
@@ -133,6 +150,22 @@ added, D-16).
   the post-check (numbers, dates, names, quotes, in Persian, English and Russian forms) sends an
   invented fact to a human. The terminology glossary (Persian output only, D-23) is in the prompt.
 
+### 3.2 Phase 3: events, duplicates, claims and the six states
+
+- **Events** (D-29): one table for events and clusters; one event per piece of news per language.
+  The matching is conservative (a wrong merge is worse than a duplicate); an admin merges two events
+  with `/event <id> merge <id>`.
+- **Semantic duplicates** (D-31): decided before any AI text; a duplicate is `ignored_duplicate`
+  (level `semantic`), stays one more source of its event, and `/approve` can still publish it.
+  Posts and articles share the events; exact / near copies join their original's event.
+- **Facts** (D-32, D-34): one `extract_facts` call per member, in the collector (D-36). Names,
+  quotes, values and attributions must be in the item's own text; AI-found artists are candidates.
+- **Status** (D-33, D-35): claims get a verdict from their independent origins; the event line is
+  ⚠️ on any conflict, otherwise the main claim's status. A post's line only rises (and only with a
+  second origin); a conflict goes to the admins and holds the unpublished post. Publisher hooks
+  (`PublishGate`): `before_publish` (hold / raise) and `after_publish` (the event's first
+  publication; a line raised during the send gets its edit job).
+
 ## 4. Telegram Bot API limitations (and the legal way around each)
 
 Checked against the official Bot API documentation and Bot FAQ. Nothing here uses an unofficial
@@ -175,6 +208,16 @@ Gemini API documentation):
 | Gemini's free tier: requests per minute / per day per Google project; the day resets at midnight Pacific; 429 / 503 under load | A daily budget (150) and a per-minute pace (8) below the limits; a fallback model on 503; over budget, articles wait and AI-mode posts go to a human (D-21) | A paid tier raises the limits (prices in `pipeline.yaml`) |
 | Gemini may refuse a text (safety) or return invalid JSON | `AIBlocked` / `AIFailed` → human review, never a half-made text | — |
 
+**Phase 3: limits of embeddings, the AI's facts and edits:**
+
+| Limitation | What the bot does | Legal way forward |
+|---|---|---|
+| Embeddings are a free-tier Gemini API too (requests per minute and per day) | Their own daily budget (1000), stored once per item and text; without a vector an item opens its own event (no wrong merge) | A paid tier |
+| Similarity thresholds are not calibrated on real rap news yet | Conservative defaults; every match's scores are stored (`event_members.similarity`) for tuning; admins merge what the machine kept apart | Tune `pipeline.yaml` from the stored scores |
+| The AI may invent names, quotes or numbers | Kept only when they are in the item's own text (D-32); candidates are never facts (D-34) | — |
+| An edited message shows Telegram's "edited" mark | A raised status line is the only automatic edit after publishing; each value once (D-33) | `edit_status_on_upgrade: false` |
+| A post published before a conflict was known cannot be "unpublished" | The admins are told; the line is never lowered automatically | The admin corrects it (Phase 5 `/correct`) |
+
 **`TelegramIngestionAdapter`** (`ingestion/adapter.py`): `BotApiPolling` and `BotApiWebhook` today. A
 Telegram Client (MTProto) adapter would be one more class writing into `telegram_updates`
 (`via="mtproto"`) and filling `views` / `forwards`; nothing after the inbox changes. It needs the
@@ -202,24 +245,28 @@ review), `summaries` and `translations` (every AI text with its model and prompt
 `published_posts`, `ai_runs` and `system_logs`. `scene` (D-26) on `source_channel_settings`,
 `sources`, `telegram_posts` and `articles` (default `fa`).
 
-**Phase 3+ (design only; spec §6):**
+**Phase 3** (migration `0004`, additive; it needs pgvector on PostgreSQL — Neon, Supabase and
+the `pgvector/pgvector` image have it):
 
-- `artists` (stage_name, original_name — only when the artist made it public, golden rule 9 —
-  aliases, category, country, city, active, official_links, social_links, `news_priority_score`),
-  `labels`, `tracks`, `albums` (release intelligence: title, type, release_date, label, producer,
-  featured artists, platforms, official_url).
-- **`events` and `story_clusters` are one concept** (the spec asks to merge them or define them
-  precisely): an **event** is a real-world happening (a release, a concert, an arrest, a diss) and it
-  *is* the cluster. `event_members` (= `cluster_members`) links items (`telegram_posts`, `articles`)
-  to an event with a similarity score and who linked it (embedding, rule, admin). There is no separate
-  `story_clusters` table, so the two can never disagree. Merging two events keeps the older id and
-  records the merge.
-- `claims` belong to an event ("album X is released on date D"); `evidence` links a claim to an item
-  and its source, with a stance (supports / contradicts). An event's status (Official, Confirmed,
-  Reported, Rumor, Unverified, Conflicting) is computed from its claims and evidence; one source's
-  priority alone never confirms a claim.
-- `corrections` (edit / delete / «⚠️ اصلاح خبر» history), `trending_topics` (window, score),
-  `embeddings` (pgvector, one per item and model, for clustering and semantic duplicates).
+- `artists` (scene, stage_name, `name_key`, original_name / country / city — admins only, golden
+  rule 9 — category, active, official / social links, `news_priority_score` 0–100, verified,
+  mentions), `artist_aliases` (every spelling, UNIQUE per scene), `labels`, `tracks`, `albums`
+  (title, kind, artist, label, featured, producers, release_date, platforms, official_url, status;
+  release fields are filled in Phase 4).
+- **`events` and `story_clusters` are one table** (`events`): scene, title, categories, name keys,
+  the lead item, centroid, member / origin counts, the six-state `verification` with its details,
+  notified conflicts, `published_at`, `merged_into`, importance and `breaking_at` (Phase 4).
+  `event_members` (= `cluster_members`): one row per item (a post or an article, each UNIQUE), role
+  lead / duplicate, `linked_by` new / exact / near / semantic / admin, the similarity scores, the
+  source key and reliability, SimHash, forward origin, `facts_status`. `event_entities` link
+  artists, labels and works to events with a role.
+- `claims` (event, `kind:slot` key, main, status, confidence, origins, versions) and `evidence`
+  (claim, member, stance, value, value key, verbatim quote, hedged, attributed_to).
+- `embeddings` (one per item and model, with the text's hash; `vector` on PostgreSQL, JSON on
+  SQLite).
+
+**Phase 4+ (design only; spec §6):** `corrections` (edit / delete / «⚠️ اصلاح خبر» history),
+`trending_topics` (window, score).
 
 ## 6. Reliability
 
@@ -278,9 +325,10 @@ review), `summaries` and `translations` (every AI text with its model and prompt
   REWRITE / SUMMARIZE / SMART, a terminology dictionary in the prompts, one destination channel per
   language (D-26). Public sources publish only a headline, a short summary, a limited excerpt and
   the link.
-- **Phase 3 — intelligence:** entity extraction into `artists` / `labels` / `tracks`; embeddings in
-  pgvector; events (= clusters) and semantic duplicates; multi-source verification through claims and
-  evidence; the six-state status line.
+- **Phase 3 — intelligence (built, §3.2, D-29 … D-36):** entity extraction into `artists` /
+  `labels` / `tracks` / `albums`; embeddings in pgvector; events (= clusters) and semantic
+  duplicates across channels and sites; multi-source verification through claims and evidence;
+  the six-state status line; `/artists`, `/artist`, `/events`, `/event`.
 - **Phase 4 — rap-specific:** importance score (0–100, configurable weights), breaking news (🚨),
   trending windows, artist timelines, release intelligence, diss / beef timelines (a diss is never
   declared without sources: `Unconfirmed`).

@@ -192,7 +192,7 @@ relevance:                       # D-19, words in classification.yaml
   ai_min_confidence: 60
   unsure_without_ai: ignore      # ignore | review
 
-intelligence:                    # Phase 3 (D-29 … D-35): events, semantic duplicates, claims
+intelligence:                    # Phase 3 (D-29 … D-36): events, semantic duplicates, claims
   enabled: true
   embed: true                    # embeddings with ai.embedding_model (no AI → no semantic match)
   embedding_dimensions: 768      # smaller vectors, a free-tier database stays small

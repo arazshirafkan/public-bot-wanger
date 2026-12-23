@@ -46,7 +46,7 @@ docker compose up -d --build && curl http://127.0.0.1:8080/health
 
 - Layers: `processing/`, `publishing/fit.py`, `planner.py`, `ingestion/extract.py`, `links.py` and
   `normalize.py` are pure (no I/O). Services get ports (`ports.py`) injected; `runtime.py` is the only
-  composition root. SQL only in `storage/repositories.py`.
+  composition root. SQL only in `storage/repositories.py` (Phase 3 also `repositories_intel.py`).
 - `core/` is a copy of Wanger News' core (D-01): fix a bug there AND in the other copies.
 - Every threshold and limit lives in `config/pipeline.yaml` / `classification.yaml` (defaults in
   `config/models.py`) — no magic numbers. Templates in `templates/`, prompts in `prompts/`.
@@ -62,7 +62,8 @@ docker compose up -d --build && curl http://127.0.0.1:8080/health
 - Sensitive topics: a minimum list is built into `processing/classify.py` (YAML can add, never
   remove). A sensitive post or edit always waits for a human.
 - AI: only through `AIProvider`; Pydantic-validated output; versioned prompt files; every call an
-  `ai_runs` row; the deterministic post-check sends invented facts to review. No AI in COPY.
+  `ai_runs` row; the deterministic post-check sends invented facts to review. No AI text in COPY (D-31:
+  embeddings and facts are analysis and read COPY posts too; what is published is the source's text).
   Tests use `FakeAIProvider`; tests never touch the network or a real AI API.
 - The bot token, database URL and webhook secret never reach a log or an exception message.
 - Every admin input is validated (`bot/parsing.py`, `channel_settings.py`); admin check is the
@@ -89,3 +90,21 @@ docker compose up -d --build && curl http://127.0.0.1:8080/health
   corrections go to the chat the post was published in (`destinations.py`).
 - Tests: `FakeWeb` (`tests/fakes.py`) stands in for the network — the fetcher is real, the
   transport and DNS are fake; `FakeAIProvider` for the AI. Never a real site or AI API.
+
+## Phase 3 rules (events, duplicates, claims, the six states)
+
+- **Every item joins one event of its language** before any AI text is written
+  (`intelligence/events.py`); a semantic duplicate of a live lead is `ignored_duplicate` (level
+  `semantic`), never published automatically. When unsure (no AI, no budget, no vector) an item opens
+  its own event: **a wrong merge is worse than a duplicate** (D-29). Thresholds: `pipeline.yaml`.
+- **Facts only with a verbatim quote** from the item's own text (`processing/facts.py`): names,
+  quotes, values and attributions the text does not have are dropped (golden rule 2). AI-found names
+  are candidates (`verified: false`); real names, countries and cities come from admins only
+  (golden rule 9).
+- **One origin never confirms** (D-35): same channel, a forward of it or a SimHash copy is one origin.
+- **The «📌» line only rises** (`claims.raised`: with a second origin) and is never lowered by the
+  machine; «متناقض» is never printed by the machine — a conflict goes to the admins and holds the
+  unpublished post (`intelligence/status.py`, `PublishGate`). A raised published line is edited in
+  place under its own send key (`status:<item>:<line>:<n>`), never as a correction message.
+- Facts and status-edit jobs (`intel`, `article_intel`) run in the collector (scheduler role,
+  D-36), never in the worker. Tests: `FakeAIProvider.vectors` decides which texts are one news.
