@@ -24,6 +24,7 @@ from wanger_rapnews.ai.terminology import TerminologyService
 from wanger_rapnews.bot.channels import ChannelService
 from wanger_rapnews.bot.intel import IntelAdmin
 from wanger_rapnews.bot.notify import Notifier
+from wanger_rapnews.bot.rap import RapAdmin
 from wanger_rapnews.bot.router import BotRouter
 from wanger_rapnews.bot.sources import SourceAdmin
 from wanger_rapnews.config.models import AppConfig
@@ -36,6 +37,7 @@ from wanger_rapnews.ingestion.processor import UpdateProcessor
 from wanger_rapnews.intelligence.events import EventService
 from wanger_rapnews.intelligence.facts import FactsService
 from wanger_rapnews.intelligence.items import ItemRef
+from wanger_rapnews.intelligence.rap import RapIntel, TrendService
 from wanger_rapnews.intelligence.status import StatusService
 from wanger_rapnews.observability.metrics import StatsService
 from wanger_rapnews.ports import (
@@ -149,6 +151,9 @@ class Runtime:
     events: EventService | None = None
     facts: FactsService | None = None
     status: StatusService | None = None
+    # Phase 4
+    rap: RapIntel | None = None
+    trends: TrendService | None = None
     _closers: list[Callable[[], Awaitable[Any]]] = field(default_factory=list)
 
     async def start(self) -> None:
@@ -252,9 +257,12 @@ def build(
     pipeline = Pipeline(db, cfg, clock, classifier, transformer, terms, events=events)
     publisher = PublishService(db, api, cfg, renderer, pacing, notifier, clock)
     edits = EditService(db, cfg, renderer, publisher, classifier, transformer, notifier, clock)
-    status = StatusService(db, cfg, clock, notifier, edits)
+    # Phase 4 (D-37 … D-41): importance, breaking news, trends, releases and disses
+    rap = RapIntel(cfg, clock)
+    trends = TrendService(db, cfg, clock)
+    status = StatusService(db, cfg, clock, notifier, edits, rap=rap)
     publisher.gate = status
-    facts = FactsService(db, cfg, clock, ai, status)
+    facts = FactsService(db, cfg, clock, ai, status, rap=rap)
     review = ReviewService(db, cfg, notifier, clock, wake, classifier.labels)
     channels = ChannelService(db, api, cfg, clock, wake)
     deletions = DeletionService(db, api, cfg, clock)
@@ -281,6 +289,7 @@ def build(
         article_review=article_review,
         sources=source_admin,
         intel=IntelAdmin(db, cfg, clock, status),
+        rap=RapAdmin(db, cfg, clock, trends),
     )
     processor = UpdateProcessor(db, ingest, router, notifier, clock, wake)
 
@@ -354,6 +363,7 @@ def build(
         db, cfg, clock, fetcher, robots, notifier, runner, wake, worker_id,
         sleep=sleep or asyncio.sleep,
     )  # fmt: skip
+    collector.steps.append(("trending", trends.snapshot))  # Phase 4 (D-39)
     scheduler = Scheduler(db, api, settings, cfg, notifier, clock, worker_id)
     webhook = BotApiWebhook(db, clock, wake)
     poller = Poller(db, api, tg, clock, wake) if api is not None else None
@@ -397,5 +407,7 @@ def build(
         events=events,
         facts=facts,
         status=status,
+        rap=rap,
+        trends=trends,
         _closers=closers,
     )

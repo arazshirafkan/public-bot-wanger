@@ -39,6 +39,7 @@ from wanger_rapnews.enums import (
     SourceKind,
     SourceScope,
 )
+from wanger_rapnews.intelligence.rap import BREAKING_ENABLED_KEY
 from wanger_rapnews.ports import Clock
 from wanger_rapnews.processing.articles import enqueue_article
 from wanger_rapnews.sources.articles import canonical, policy_of, site_of
@@ -631,10 +632,16 @@ class SourceAdmin:
 
     # ---------------------------------------------------------------- /settings
     async def settings(self, what: str | None, value: str | None, admin_id: int) -> Reply:
-        keys = {"ai": AI_ENABLED_KEY, "sources": SOURCES_ENABLED_KEY}
+        keys = {
+            "ai": AI_ENABLED_KEY,
+            "sources": SOURCES_ENABLED_KEY,
+            "breaking": BREAKING_ENABLED_KEY,  # Phase 4 (D-38)
+        }
         if what is not None:
             if what not in keys:
-                return Reply("❌ کلیدهای مجاز: ai، sources — مثل <code>/settings ai off</code>")
+                return Reply(
+                    "❌ کلیدهای مجاز: ai، sources، breaking — مثل <code>/settings ai off</code>"
+                )
             if value is None:
                 return Reply(f"on یا off؟ <code>/settings {what} off</code>")
             try:
@@ -652,6 +659,7 @@ class SourceAdmin:
         async with self._db.tx() as repos:
             ai_on = bool(await repos.settings.get(AI_ENABLED_KEY, True))
             sources_on = bool(await repos.settings.get(SOURCES_ENABLED_KEY, True))
+            breaking_on = bool(await repos.settings.get(BREAKING_ENABLED_KEY, True))
             count = len(await repos.sources.all(active_only=True))
         used = await self._ai.calls_today()
         provider = self._ai.provider.name
@@ -662,6 +670,8 @@ class SourceAdmin:
             f"   مصرف امروز: {_digits(used)} از {_digits(cfg.max_calls_per_day)} درخواست",
             f"sources (خواندن سایت‌ها و RSS): {texts.on_off(sources_on)} — "
             f"{_digits(count)} منبع فعال",
+            f"breaking (🚨 خبر فوری): {texts.on_off(breaking_on)}"
+            + ("" if self._cfg.pipeline.breaking.enabled else " — در pipeline.yaml خاموش است"),
             "",
             "تغییر: <code>/settings ai off</code> · <code>/settings sources on</code>",
         ]

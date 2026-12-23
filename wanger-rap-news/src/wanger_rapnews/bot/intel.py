@@ -124,6 +124,31 @@ def _when(moment: datetime | None) -> str:
     return moment.strftime("%Y-%m-%d %H:%M UTC") if moment else "-"
 
 
+#: the importance signals' Persian names (Phase 4, D-37)
+SIGNAL_FA = {
+    "category": "دسته",
+    "artist": "هنرمند",
+    "sources": "منبع‌ها",
+    "verification": "وضعیت",
+    "source_priority": "اولویت منبع",
+    "ai": "AI",
+}
+
+
+def importance_lines(event: Event) -> list[str]:
+    """Phase 4: the importance of an event with its signals, and its «🚨» moment."""
+    out: list[str] = []
+    if event.importance is not None:
+        parts = (event.importance_details or {}).get("parts") or {}
+        shown = "، ".join(
+            f"{SIGNAL_FA.get(name, name)} {fa(int(value))}" for name, value in parts.items()
+        )
+        out.append(f"اهمیت: {fa(event.importance)} از ۱۰۰" + (f" ({shown})" if shown else ""))
+    if event.breaking_at is not None:
+        out.append(f"🚨 خبر فوری از {_when(event.breaking_at)}")
+    return out
+
+
 class IntelAdmin:
     def __init__(
         self, db: Database, cfg: AppConfig, clock: Clock, status: StatusService | None = None
@@ -482,10 +507,13 @@ class IntelAdmin:
         lines = ["<b>🗂 رویدادهای اخیر</b> (هر رویداد = یک خبر از چند منبع)"]
         for event in rows:
             published = " · منتشرشده" if event.published_at else ""
+            # Phase 4 (D-37, D-38): importance and «🚨» at the end of the line
+            weight = f" · اهمیت {fa(event.importance)}" if event.importance is not None else ""
+            breaking = " · 🚨" if event.breaking_at else ""
             lines.append(
                 f"• <code>{event.id}</code> {status_fa(event.verification)} "
                 f"{esc(truncate(event.title, 70))} — {fa(event.member_count)} منبع، "
-                f"{fa(event.origin_count)} مستقل{published}"
+                f"{fa(event.origin_count)} مستقل{published}{weight}{breaking}"
             )
         lines.append("\nجزئیات: <code>/event &lt;id&gt;</code>")
         return Reply("\n".join(lines))
@@ -544,8 +572,9 @@ class IntelAdmin:
             f"زبان: {esc(event.scene)} · منبع‌ها: {fa(event.member_count)} · مستقل: "
             f"{fa(event.origin_count)} · از {_when(event.first_seen_at)}",
             f"منتشرشده: {_when(event.published_at) if event.published_at else 'هنوز نه'}",
-            "\n<b>منبع‌ها</b>",
         ]
+        lines += importance_lines(event)
+        lines.append("\n<b>منبع‌ها</b>")
         for member in members[:MAX_MEMBERS_SHOWN]:
             role = texts.ROLE_FA.get(member.role, member.role)
             linked = texts.LINKED_FA.get(member.linked_by, member.linked_by)
@@ -603,6 +632,7 @@ class IntelAdmin:
                 member.linked_by = LinkedBy.ADMIN.value
             await repos.events.move_entities(other.id, keep.id, now)
             await repos.events.move_claims(other.id, keep.id, now)
+            await repos.rap.move_disses(other.id, keep.id)  # Phase 4
             keep.centroid = merge_centroids(
                 keep.centroid, keep.embedded_members, other.centroid, other.embedded_members
             )

@@ -30,6 +30,7 @@ from wanger_rapnews.bot.middlewares import (
 )
 from wanger_rapnews.bot.notify import Notifier
 from wanger_rapnews.bot.parsing import chat_ref, parse_command, split_args
+from wanger_rapnews.bot.rap import RapAdmin
 from wanger_rapnews.bot.sources import SourceAdmin
 from wanger_rapnews.channel_settings import SettingError, parse_language
 from wanger_rapnews.core.chatref import ChatRef
@@ -82,8 +83,11 @@ class BotRouter:
         article_review: ArticleReviewService | None = None,
         sources: SourceAdmin | None = None,
         intel: IntelAdmin | None = None,
+        rap: RapAdmin | None = None,
     ) -> None:
         self._db = db
+        # Phase 4: trends, timelines, releases and disses
+        self._rap = rap
         # Phase 2: public sources and their articles
         self._article_review = article_review
         self._sources = sources
@@ -140,6 +144,13 @@ class BotRouter:
             "artist": self._artist,
             "events": self._events,
             "event": self._event,
+            # ---- Phase 4: rap intelligence (D-37 … D-41)
+            "trending": self._trending,
+            "timeline": self._timeline,
+            "releases": self._releases,
+            "release": self._release,
+            "disses": self._disses,
+            "beef": self._beef,
         }
 
     @property
@@ -580,6 +591,37 @@ class BotRouter:
         if self._intel is None:
             return Reply(NOT_AVAILABLE)
         return await self._intel.event(cmd.args, cmd.user_id)
+
+    # ---------------------------------------------------------------- Phase 4
+    async def _trending(self, cmd: Command) -> Reply:
+        if self._rap is None:
+            return Reply(NOT_AVAILABLE)
+        return await self._rap.trending(cmd.args)
+
+    async def _timeline(self, cmd: Command) -> Reply:
+        if self._rap is None:
+            return Reply(NOT_AVAILABLE)
+        return await self._rap.timeline(cmd.args)
+
+    async def _releases(self, cmd: Command) -> Reply:
+        if self._rap is None:
+            return Reply(NOT_AVAILABLE)
+        return await self._rap.releases(cmd.args)
+
+    async def _release(self, cmd: Command) -> Reply:
+        if self._rap is None:
+            return Reply(NOT_AVAILABLE)
+        return await self._rap.release(cmd.args)
+
+    async def _disses(self, cmd: Command) -> Reply:
+        if self._rap is None:
+            return Reply(NOT_AVAILABLE)
+        return await self._rap.disses(cmd.args)
+
+    async def _beef(self, cmd: Command) -> Reply:
+        if self._rap is None:
+            return Reply(NOT_AVAILABLE)
+        return await self._rap.beef(cmd.args)
 
     async def _settings(self, cmd: Command) -> Reply:
         if self._sources is None:

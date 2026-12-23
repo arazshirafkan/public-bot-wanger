@@ -40,7 +40,7 @@ robots.txt همیشه رعایت می‌شود.
 /terms — اصطلاح‌ها و معادل فارسی‌شان
 /addterm Term = معادل [| توضیح] — افزودن یا تغییر
 /removeterm Term — کنار گذاشتن یک اصطلاح
-/settings [ai|sources] [on|off] — هوش مصنوعی و خواندن منابع، با مصرف امروز AI
+/settings [ai|sources|breaking] [on|off] — هوش مصنوعی، خواندن منابع و خبر فوری
 
 <b>هنرمندها و رویدادها</b> (هر رویداد = یک خبر از چند منبع؛ خبرِ تکراری دوباره منتشر نمی‌شود)
 /artists [candidates|search|add|alias|verify|priority|remove|merge] — ثبت هنرمندها
@@ -49,6 +49,13 @@ robots.txt همیشه رعایت می‌شود.
     🟢 رسمی 🔵 تأییدشده 🟡 گزارش 🟠 شایعه 🔴 تأییدنشده ⚠️ متناقض
 /event &lt;id&gt; [merge &lt;id&gt;] — منبع‌ها، ادعاها و نسخه‌های یک خبر
 نامی که AI در خبرها می‌بیند فقط «پیشنهادی» است تا ادمین تأییدش کند.
+
+<b>هوش رپ</b> (اهمیت ۰ تا ۱۰۰ فقط برای ترتیب خبرهاست، نه ارزش هنری)
+/trending [زبان] [ساعت] — نام‌هایی که بیش از معمول خبر دارند
+/timeline &lt;هنرمند&gt; [روز] — خبرهای یک هنرمند به ترتیب زمان
+/releases [زبان] · /release &lt;a12 یا t7&gt; — انتشارها و جزئیاتشان با وضعیت هر مورد
+/disses [زبان] · /beef &lt;هنرمند&gt; [| هنرمند دوم] — دیس‌ها؛ بی منبع کافی «تأییدنشده»
+🚨 خبر فوری فقط برای خبر رسمی یا تأییدشدهٔ بسیار مهم و تازه است.
 
 <b>بازبینی</b> (شناسهٔ پست کانال یا خبر سایت)
 /pending — پست‌ها و خبرهای منتظر تأیید
@@ -156,6 +163,38 @@ LINKED_FA = {
     "semantic": "هم‌معنا",
     "admin": "ادمین",
 }
+#: Phase 4 (D-39 … D-41)
+ENTITY_KIND_FA = {"artist": "هنرمند", "label": "لیبل", "track": "آهنگ", "album": "آلبوم"}
+ENTITY_ROLE_FA = {
+    "main": "اصلی",
+    "featured": "همکار (فیت)",
+    "producer": "پرودیوسر",
+    "target": "طرف مقابل",
+    "mentioned": "نام برده شده",
+}
+WORK_KIND_FA = {
+    "single": "تک‌آهنگ",
+    "track": "آهنگ",
+    "music_video": "موزیک‌ویدیو",
+    "album": "آلبوم",
+    "ep": "EP",
+    "mixtape": "میکس‌تیپ",
+}
+RELEASE_STATUS_FA = {
+    "released": "منتشرشده",
+    "announced": "اعلام‌شده",
+    "unconfirmed": "تأییدنشده",
+}
+RELEASE_FIELD_FA = {
+    "status": "انتشار",
+    "release_date": "تاریخ انتشار",
+    "featured": "همکار (فیت)",
+    "producers": "پرودیوسر",
+    "label": "لیبل",
+    "platforms": "پلتفرم",
+}
+DISS_KIND_FA = {"diss": "دیس", "diss_response": "جواب دیس", "beef": "بیف"}
+DISS_STATUS_FA = {"confirmed": "تأییدشده", "unconfirmed": "تأییدنشده (Unconfirmed)"}
 ARTIST_CATEGORY_FA = {
     "rapper": "رپر",
     "producer": "پرودیوسر",
