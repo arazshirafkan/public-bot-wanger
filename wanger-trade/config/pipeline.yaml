@@ -120,6 +120,27 @@ guard:                           # hallucination guard layer 1 (deterministic)
 scoring:                         # importance and confidence, 0-100, explainable
   recency_full_hours: 1
   recency_zero_hours: 6
-  single_source_cap: 69          # one source is "گزارش اولیه" until Phase 3 confirms it
-  guard_failed_cap: 49
+  single_source_cap: 69          # one independent source: at most "گزارش اولیه"
+  two_sources_cap: 89            # three or more: no cap
+  extra_source_bonus: 8          # per independent source after the first
+  max_source_bonus: 24
+  official_confirmation_floor: 95  # the institution itself says so
+  contradiction_cap: 59          # sources disagree
+  guard_failed_cap: 49           # always wins
   label_thresholds: {confirmed: 90, likely: 70, preliminary: 50}
+
+stories:                         # Phase 3: which reports are one event (words: stories.yaml)
+  enabled: true
+  window_hours: 12
+  price_move_window_hours: 2     # two reports of a price move further apart are two moves
+  min_title_jaccard: 0.5         # very similar headlines without a shared subject
+  min_title_jaccard_with_subject: 0.3
+  syndication_min_jaccard: 0.8   # nearly the same text on two sites = one agency copy
+  attach_before_ai: true         # a plain repeat of a prepared story costs no AI call
+  max_open_stories: 300
+  # Prices move between two reports: compared only when the reports are this close in time,
+  # and different only beyond these tolerances (a level in %, a move in percentage points).
+  price_compare_minutes: 30
+  price_level_tolerance_percent: {crypto: 2, forex: 0.5, metals: 1, energy: 1.5, stocks: 2, indices: 1, bonds: 1, macro: 1}
+  price_change_tolerance_points: {crypto: 2, forex: 0.3, metals: 0.7, energy: 1, stocks: 2, indices: 0.5, bonds: 1, macro: 0.5}
+  default_tolerance: 1

@@ -6,7 +6,7 @@
 #
 # reliability_score (0–100) and priority are PROPOSALS TO BE CONFIRMED BY THE OWNER: neither the
 # system nor the AI ever changes them. Official institutions have the highest scores.
-# owner_group: one newsroom/institution = ONE independent source (used from Phase 3).
+# owner_group: one newsroom/institution = ONE independent source (services/stories.py).
 # market: the default market (a tie-breaker, never evidence). evidence_required: false only for a feed
 # that holds nothing but market news.
 version: 1

@@ -4,7 +4,8 @@ Phase 1 (migration 0001): markets, assets, sources, source_health, channels, art
 published_posts, processing_jobs, system_logs, settings.
 Phase 2 (0002): ai_runs, summaries, review_requests, name_glossary, telegram_updates and the
 summary, score and review columns of ``articles``.
-Later phases (stories, calendar …) add their own (PLAN.md); nothing is created before it is used.
+Phase 3 (0003): story_clusters, claims, evidence and ``articles.story_id`` / ``story_role``.
+Later phases add their own (PLAN.md); nothing is created before it is used.
 """
 
 from __future__ import annotations
@@ -158,6 +159,9 @@ class Article(Base):
     ai_attempts: Mapped[int] = mapped_column(sa.Integer, server_default="0")
     approved_by: Mapped[int | None] = mapped_column(sa.BigInteger)
     approved_at: Mapped[datetime | None] = mapped_column()
+    # ---- Phase 3 (stories)
+    story_id: Mapped[int | None] = mapped_column(sa.BigInteger, index=True)
+    story_role: Mapped[str | None] = mapped_column(sa.String(16))
     created_at: Mapped[datetime] = mapped_column(server_default=_now)
     updated_at: Mapped[datetime] = mapped_column(server_default=_now)
 
@@ -343,3 +347,64 @@ class TelegramUpdate(Base):
     received_at: Mapped[datetime] = mapped_column()
     processed_at: Mapped[datetime | None] = mapped_column(index=True)
     outcome: Mapped[str | None] = mapped_column(sa.String(64))
+
+
+# ------------------------------------------------------------------------------ Phase 3
+
+
+class StoryCluster(Base):
+    """The reports of one event. ``topic`` is what matching compares (domain.stories.Topic);
+    ``reports`` holds one entry per report: source, owner group, role, time and the start of its
+    source text, from which figures are read again whenever two reports are compared."""
+
+    __tablename__ = "story_clusters"
+    id: Mapped[int] = mapped_column(BigId, primary_key=True, autoincrement=True)
+    title: Mapped[str] = mapped_column(sa.Text)  # Persian, of the lead
+    market: Mapped[str | None] = mapped_column(sa.String(32))
+    event_type: Mapped[str] = mapped_column(sa.String(32))
+    topic: Mapped[dict[str, Any]] = mapped_column(JSONType, default=dict)
+    reports: Mapped[list[dict[str, Any]]] = mapped_column(JSONType, default=list)
+    lead_article_id: Mapped[int] = mapped_column(sa.BigInteger)
+    independent_sources: Mapped[int] = mapped_column(sa.Integer, server_default="1")
+    official_confirmation: Mapped[bool] = mapped_column(sa.Boolean, server_default=sa.false())
+    contradictions: Mapped[list[dict[str, Any]]] = mapped_column(JSONType, default=list)
+    #: why a report of it was held: a later lead of the story is held for the same reasons
+    sensitive: Mapped[list[str]] = mapped_column(JSONType, default=list)
+    status: Mapped[str] = mapped_column(sa.String(16))  # open | published
+    first_seen: Mapped[datetime] = mapped_column()
+    last_updated: Mapped[datetime] = mapped_column(index=True)
+    published_at: Mapped[datetime | None] = mapped_column()
+
+
+class Claim(Base):
+    """One statement of a story's post: reported / confirmed / denied / unverified."""
+
+    __tablename__ = "claims"
+    id: Mapped[int] = mapped_column(BigId, primary_key=True, autoincrement=True)
+    story_id: Mapped[int] = mapped_column(
+        sa.BigInteger, sa.ForeignKey("story_clusters.id", ondelete="CASCADE"), index=True
+    )
+    article_id: Mapped[int] = mapped_column(sa.BigInteger)  # the report that made the claim
+    text: Mapped[str] = mapped_column(sa.Text)  # Persian, from the checked summary
+    evidence: Mapped[str] = mapped_column(sa.Text)  # verbatim source excerpt
+    status: Mapped[str] = mapped_column(sa.String(16))
+    origins: Mapped[int] = mapped_column(sa.Integer, server_default="1")  # independent sources
+    created_at: Mapped[datetime] = mapped_column()
+    updated_at: Mapped[datetime] = mapped_column()
+
+
+class Evidence(Base):
+    """A report that supports or denies a claim."""
+
+    __tablename__ = "evidence"
+    __table_args__ = (sa.UniqueConstraint("claim_id", "article_id"),)
+    id: Mapped[int] = mapped_column(BigId, primary_key=True, autoincrement=True)
+    claim_id: Mapped[int] = mapped_column(
+        sa.BigInteger, sa.ForeignKey("claims.id", ondelete="CASCADE"), index=True
+    )
+    article_id: Mapped[int] = mapped_column(sa.BigInteger)
+    source_id: Mapped[str] = mapped_column(sa.String(64))
+    owner_group: Mapped[str] = mapped_column(sa.String(48))
+    stance: Mapped[str] = mapped_column(sa.String(16))  # supports | denies
+    excerpt: Mapped[str] = mapped_column(sa.Text)
+    created_at: Mapped[datetime] = mapped_column()

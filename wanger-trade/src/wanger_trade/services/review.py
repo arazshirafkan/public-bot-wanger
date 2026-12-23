@@ -35,7 +35,7 @@ from wanger_trade.domain.enums import (
 from wanger_trade.domain.finance_guard import FinanceGuard
 from wanger_trade.domain.freshness import too_old
 from wanger_trade.domain.guard import GuardReport
-from wanger_trade.domain.scoring import confidence, label
+from wanger_trade.domain.scoring import confidence, label, story_inputs
 from wanger_trade.domain.summary import SummaryDraft
 from wanger_trade.domain.text import normalize_for_match
 from wanger_trade.formatting.review_card import ReviewCard, render_review_card
@@ -43,6 +43,7 @@ from wanger_trade.formatting.telegram_html import esc
 from wanger_trade.services.ai_stage import source_text
 from wanger_trade.services.context import RunContext
 from wanger_trade.services.posts import PostBuilder
+from wanger_trade.services.stories import StoryService
 
 log = logging.getLogger("wanger_trade.review")
 
@@ -67,6 +68,8 @@ OUTCOME_FA: dict[Any, str] = {
     "edited": "✏️ ویرایش شد — کارت تازه فرستاده شد",
     "expired": "⌛ منقضی شد (خبر قدیمی شد)",
     "closed": "بسته شد",
+    "changed": "🔄 خبر تغییر کرد — کارت تازه فرستاده شد",
+    "merged": "با گزارش یک منبع دیگر ادغام شد",
 }
 
 
@@ -114,6 +117,7 @@ class ReviewService:
         self._review = config.editorial.review
         self._posts = posts
         self._finance = FinanceGuard(config)
+        self._stories = StoryService(config, self._finance)
 
     # ---------------------------------------------------------------- cards
     def recipients(self, ctx: RunContext) -> list[int]:
@@ -159,6 +163,7 @@ class ReviewService:
 
     async def send_cards(self, repos: Repositories, ctx: RunContext) -> int:
         await self.expire(repos, ctx)
+        await self._refresh(repos, ctx)
         cap = self._review.max_cards_per_run
         recipients = self.recipients(ctx)
         if cap == 0 or not recipients:
@@ -211,6 +216,23 @@ class ReviewService:
                 await repos.commit()
                 break  # nobody can receive cards now: try again next run
         return sent
+
+    async def _refresh(self, repos: Repositories, ctx: RunContext) -> None:
+        """Close the cards of items another report has changed; a waiting item gets a new card."""
+        if ctx.dry_run:
+            return
+        waiting = (ArticleStatus.PENDING_REVIEW.value, ArticleStatus.HELD.value)
+        for article in await repos.reviews.open_card_articles():
+            changed = bool((article.scores or {}).get("story_changed"))
+            if article.status == ArticleStatus.MERGED.value:
+                await self._close_cards(repos, ctx, article.id, "merged", None)
+            elif changed and article.status in waiting:
+                await self._close_cards(repos, ctx, article.id, "changed", None)
+            if changed:
+                article.scores = {
+                    k: v for k, v in (article.scores or {}).items() if k != "story_changed"
+                }
+        await repos.commit()
 
     async def _send(
         self, ctx: RunContext, chat_id: int, html_text: str, markup: dict[str, Any] | None
@@ -304,6 +326,7 @@ class ReviewService:
             await repos.articles.set_status(
                 article, ArticleStatus.REJECTED, now, f"rejected by {admin_id}"
             )
+            await self._stories.rejected(repos, ctx, article)
             await self._close_cards(repos, ctx, article.id, action.value, admin_id)
             await self._log(repos, ctx, article, action, admin_id)
             await repos.commit()
@@ -334,13 +357,15 @@ class ReviewService:
         return OUTCOME_FA[action]
 
     def _rescore_human(self, article: Article) -> None:
-        """A human checked it: the guard component counts as "human" (still one source)."""
+        """A human checked it: the guard component counts as "human". The story's
+        sources, and what they disagree about, still count."""
         source = self._cfg.source(article.source_id)
         conf = confidence(
             reliability=source.reliability_score if source else 50,
             official=source is not None and source.is_official,
             guard_state="human",
             cfg=self._cfg.pipeline.scoring,
+            **story_inputs(article.scores),
         )
         article.confidence_score = conf.value
         article.scores = {**(article.scores or {}), "confidence": conf.as_dict()}

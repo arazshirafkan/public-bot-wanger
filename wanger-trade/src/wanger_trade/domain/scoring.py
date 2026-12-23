@@ -71,10 +71,25 @@ def importance(
     )
 
 
-def confidence(*, reliability: int, official: bool, guard_state: str, cfg: ScoringConfig) -> Score:
-    """Reliability (set by a human), primary source, the guard's verdict; then capped: one outlet
-    ≤ single_source_cap (independent confirmation arrives with Phase 3), an official institution
-    speaking for itself is not; failed guard ≤ 49."""
+def confidence(
+    *,
+    reliability: int,
+    official: bool,
+    guard_state: str,
+    cfg: ScoringConfig,
+    independent_sources: int = 1,
+    official_confirmation: bool = False,
+    contradicted: bool = False,
+    unverifiable: bool = False,
+) -> Score:
+    """raw = reliability (set by a human), primary source, the guard's verdict, plus a bonus per
+    independent source after the first. Then the caps: one outlet ≤ single_source_cap, two ≤
+    two_sources_cap; an official institution speaking for itself is not capped, and its
+    confirmation of a report lifts that report to the floor. Sources that disagree ≤
+    contradiction_cap; a failed guard ≤ 49 always wins.
+
+    ``unverifiable``: a rumour, an opinion, a "may": told twice it is still not a fact, so it
+    keeps the single-source cap and gets no bonus."""
     if guard_state not in GUARD_STATES:
         raise ValueError(f"unknown guard state {guard_state!r}")
     components = {
@@ -85,9 +100,20 @@ def confidence(*, reliability: int, official: bool, guard_state: str, cfg: Scori
         "guard": float(cfg.guard_scores.get(guard_state, 0)),
     }
     raw = _weighted(components, cfg.confidence_weights)
-    capped, caps = raw, []
-    if not official and capped > cfg.single_source_cap:
+    sources = max(1, independent_sources)
+    counted = 1 if unverifiable else sources
+    bonus = min(cfg.max_source_bonus, cfg.extra_source_bonus * (counted - 1))
+    capped, caps = min(100, raw + bonus), []
+    if official:
+        pass
+    elif official_confirmation and not unverifiable:
+        capped, caps = max(capped, cfg.official_confirmation_floor), ["official_confirmation"]
+    elif counted == 1 and capped > cfg.single_source_cap:
         capped, caps = cfg.single_source_cap, ["single_source"]
+    elif counted == 2 and capped > cfg.two_sources_cap:
+        capped, caps = cfg.two_sources_cap, ["two_sources"]
+    if contradicted and capped > cfg.contradiction_cap:
+        capped, caps = cfg.contradiction_cap, [*caps, "contradiction"]
     if guard_state == "failed" and capped > cfg.guard_failed_cap:
         capped, caps = cfg.guard_failed_cap, [*caps, "guard_failed"]
     return Score(
@@ -96,10 +122,26 @@ def confidence(*, reliability: int, official: bool, guard_state: str, cfg: Scori
             "components": {k: round(v) for k, v in components.items()},
             "weights": dict(cfg.confidence_weights),
             "raw": raw,
+            "source_bonus": bonus,
             "caps": caps,
             "guard_state": guard_state,
+            "independent_sources": sources,
+            "official_confirmation": official_confirmation,
+            "contradicted": contradicted,
+            "unverifiable": unverifiable,
         },
     )
+
+
+def story_inputs(scores: dict[str, Any] | None) -> dict[str, Any]:
+    """What a stored confidence was computed with, to compute it again with another guard state."""
+    stored = (scores or {}).get("confidence") or {}
+    return {
+        "independent_sources": int(stored.get("independent_sources") or 1),
+        "official_confirmation": bool(stored.get("official_confirmation")),
+        "contradicted": bool(stored.get("contradicted")),
+        "unverifiable": bool(stored.get("unverifiable")),
+    }
 
 
 def label(value: int, cfg: ScoringConfig) -> str:

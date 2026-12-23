@@ -9,7 +9,7 @@ falls 2% …", or "EURUSD rises …" and "GBPUSD rises …", differ in one word.
 also demand the SAME numbers (with sign and unit: +0.2% ≠ -0.2%, 5m ≠ 5bn) and the same
 direction; and two titles where each side has a word of its own (a replacement, not just an
 addition) are different news. A missed copy costs one extra post; a wrong one hides news.
-Level 3 (same event, clustering) belongs to Phase 3.
+The same EVENT told in other words is not a duplicate but a story (domain/stories.py).
 """
 
 from __future__ import annotations

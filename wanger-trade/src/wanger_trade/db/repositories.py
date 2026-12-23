@@ -19,6 +19,8 @@ from wanger_trade.db.tables import (
     Article,
     Asset,
     Channel,
+    Claim,
+    Evidence,
     Market,
     NameGlossary,
     ProcessingJob,
@@ -27,6 +29,7 @@ from wanger_trade.db.tables import (
     Setting,
     Source,
     SourceHealth,
+    StoryCluster,
     Summary,
     SystemLog,
     TelegramUpdate,
@@ -282,8 +285,8 @@ class ArticleRepo:
     def __init__(self, session: AsyncSession) -> None:
         self.s = session
 
-    async def get(self, article_id: int) -> Article | None:
-        return await self.s.get(Article, article_id)
+    async def get(self, article_id: int | None) -> Article | None:
+        return None if article_id is None else await self.s.get(Article, article_id)
 
     async def known_external_ids(self, source_id: str, external_ids: Sequence[str]) -> set[str]:
         if not external_ids:
@@ -842,6 +845,21 @@ class ReviewRepo:
         )
         return list((await self.s.scalars(stmt)).all())
 
+    async def open_card_articles(self) -> list[Article]:
+        """Items with a card that still has its buttons."""
+        stmt = (
+            sa.select(Article)
+            .where(
+                Article.id.in_(
+                    sa.select(ReviewRequest.article_id).where(
+                        ReviewRequest.kind == "card", ReviewRequest.status == "open"
+                    )
+                )
+            )
+            .order_by(Article.id)
+        )
+        return list((await self.s.scalars(stmt)).all())
+
     async def edit_prompt(self, chat_id: int, message_id: int) -> ReviewRequest | None:
         return await self.s.scalar(
             sa.select(ReviewRequest).where(
@@ -1022,6 +1040,80 @@ class UpdateRepo:
         await self.s.flush()
 
 
+class StoryRepo:
+    def __init__(self, session: AsyncSession) -> None:
+        self.s = session
+
+    async def add(self, story: StoryCluster) -> StoryCluster:
+        self.s.add(story)
+        await self.s.flush()
+        return story
+
+    async def get(self, story_id: int | None) -> StoryCluster | None:
+        return None if story_id is None else await self.s.get(StoryCluster, story_id)
+
+    async def recent(self, since: datetime, limit: int) -> list[StoryCluster]:
+        stmt = (
+            sa.select(StoryCluster)
+            .where(StoryCluster.last_updated >= since)
+            .order_by(StoryCluster.last_updated.desc(), StoryCluster.id.desc())
+            .limit(limit)
+        )
+        return list((await self.s.scalars(stmt)).all())
+
+    async def sent_message(self, article_ids: Sequence[int], channel_id: int) -> int | None:
+        """The first message of the earliest sent post among these reports, in this channel."""
+        posts = await self.s.scalars(
+            sa.select(PublishedPost)
+            .where(
+                PublishedPost.article_id.in_(list(article_ids)),
+                PublishedPost.channel_id == channel_id,
+                PublishedPost.status == PostStatus.SENT.value,
+            )
+            .order_by(PublishedPost.sent_at, PublishedPost.id)
+        )
+        return next((int(p.message_ids[0]) for p in posts.all() if p.message_ids), None)
+
+
+class ClaimRepo:
+    def __init__(self, session: AsyncSession) -> None:
+        self.s = session
+
+    async def add(self, claim: Claim) -> Claim:
+        self.s.add(claim)
+        await self.s.flush()
+        return claim
+
+    async def for_story(self, story_id: int) -> list[Claim]:
+        stmt = sa.select(Claim).where(Claim.story_id == story_id).order_by(Claim.id)
+        return list((await self.s.scalars(stmt)).all())
+
+    async def forget(self, story_id: int, article_id: int) -> None:
+        """Drop the claims of an earlier draft of this report."""
+        mine = sa.select(Claim.id).where(Claim.story_id == story_id, Claim.article_id == article_id)
+        await self.s.execute(sa.delete(Evidence).where(Evidence.claim_id.in_(mine)))
+        await self.s.execute(
+            sa.delete(Claim).where(Claim.story_id == story_id, Claim.article_id == article_id)
+        )
+
+    async def add_evidence(self, evidence: Evidence) -> bool:
+        """False when this report already spoke about this claim."""
+        values = {
+            c.name: getattr(evidence, c.name) for c in Evidence.__table__.columns if c.name != "id"
+        }
+        stmt = (
+            _insert(self.s, Evidence)
+            .values(**values)
+            .on_conflict_do_nothing()
+            .returning(Evidence.id)
+        )
+        return (await self.s.execute(stmt)).first() is not None
+
+    async def evidence(self, claim_id: int) -> list[Evidence]:
+        stmt = sa.select(Evidence).where(Evidence.claim_id == claim_id).order_by(Evidence.id)
+        return list((await self.s.scalars(stmt)).all())
+
+
 class Repositories:
     """One unit of work: all repositories share one session (one transaction until commit)."""
 
@@ -1041,6 +1133,8 @@ class Repositories:
         self.reviews = ReviewRepo(session)
         self.glossary = GlossaryRepo(session)
         self.updates = UpdateRepo(session)
+        self.stories = StoryRepo(session)
+        self.claims = ClaimRepo(session)
 
     async def commit(self) -> None:
         await self.session.commit()

@@ -36,6 +36,7 @@ class ArticleStatus(StrEnum):
     PREVIEWED = "previewed"  # a dry run showed it instead of sending it (never sent later)
     BASELINE = "baseline"  # first fetch of a source: stored and marked seen, never published
     DUPLICATE = "duplicate"
+    MERGED = "merged"  # another report of a story: it strengthens the story's post
     HELD = "held"  # sensitive, just stored: on its way to a human (never to "queued" alone)
     REJECTED = "rejected"  # advertising, small move, not market news … or a human said no
     THROTTLED = "throttled"  # the source produced an abnormal burst
@@ -52,10 +53,23 @@ PUBLISHED_LIKE: frozenset[ArticleStatus] = frozenset(
 )
 
 
+class StoryRole(StrEnum):
+    """What a report is to its story."""
+
+    LEAD = "lead"  # the story's post is made from it
+    SUPPORT = "support"  # the same news elsewhere: no post, more confidence
+    UPDATE = "update"  # something new for a published story: a reply under its post
+    CONTRADICTION = "contradiction"  # states a figure or a decision differently: a human decides
+
+
+class StoryStatus(StrEnum):
+    OPEN = "open"
+    PUBLISHED = "published"
+
+
 class DedupLevel(StrEnum):
     EXACT = "exact"  # level 1: same URL / canonical URL / content hash
     NEAR = "near"  # level 2: similar title and text (SimHash + Jaccard, title ratio)
-    EVENT = "event"  # level 3: same event (Phase 3, clustering) — not built yet
 
 
 class PostStatus(StrEnum):

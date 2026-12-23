@@ -23,8 +23,7 @@ Article statuses: `baseline`, `stale`, `throttled`, `duplicate`, `rejected`, `he
 `pending_review`, `queued`,
 `published`, `previewed`, `uncertain`, `failed`, `expired`.
 
-Future ports (added to `ports.py` when built): EventMatcher (Phase 3),
-MarketDataProvider and calendar (Phase 4). A failing data API must never stop the news.
+Future ports (added to `ports.py` when built): MarketDataProvider and calendar (Phase 4). A failing data API must never stop the news.
 
 ## Decisions
 
@@ -56,7 +55,7 @@ MarketDataProvider and calendar (Phase 4). A failing data API must never stop th
 - **ADR-T10 — Small moves are not news.** `price_move` needs the market's percentage from
   `markets.yaml`, or a word such as "record high". Official institutions are exempt.
 - **ADR-T11 — Status line.** Official institutions: «رسمی»; everyone else: «گزارش اولیه». «تأییدشده»
-  needs independent sources (Phase 3).
+  needs independent sources (ADR-T22).
 - **ADR-T12 — One number reader.** Guards never compare digits: `domain/quantities.py` turns a
   figure into value, scale, unit and sign by the notation of the text's language («1.250» is 1250 in
   German). An unknown language fails the guard instead of being guessed.
@@ -79,3 +78,15 @@ MarketDataProvider and calendar (Phase 4). A failing data API must never stop th
   does not match the source; the owner decides.
 - **ADR-T20 — Left out of the copied commands:** everything about sports, stories, digests and
   statistics. They belong to later phases.
+- **ADR-T21 — Stories meet by subject and figure, not by similar text.** The sources write in
+  different languages. Other economy, indicator, month, asset, direction or name = other story. No
+  AI matching: it could join two events unseen.
+- **ADR-T22 — Confirmation.** Independent = another owner, other wording, not quoting the same
+  agency. A rumour, an opinion or a "may" is never confirmed by repetition.
+- **ADR-T23 — Contradictions are read from the source texts**, never from the AI's draft, and never
+  resolved by the bot. They withdraw an earlier approval, because it was given without knowing. When
+  the owner rejects one report, the other still needs a tap.
+- **ADR-T24 — A refused story stays refused.** The same news from another outlet is merged, not
+  offered again.
+- **ADR-T25 — Sent posts are not edited.** An update is a reply, so claim → send → record stays the
+  only way out. Confidence of a sent post keeps the value it was sent with.

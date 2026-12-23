@@ -53,9 +53,12 @@ def route(
     sensitive: Sequence[str],
     confidence: int,
     importance: int,
+    contradicted: bool = False,
 ) -> Route:
     if not guard_passed:
         return Route(ArticleStatus.PENDING_REVIEW, "guard_failed")
+    if contradicted:  # sources disagree: never pick a side automatically
+        return Route(ArticleStatus.PENDING_REVIEW, "contradiction")
     if sensitive:
         return Route(ArticleStatus.PENDING_REVIEW, "sensitive:" + ";".join(sensitive))
     if insufficient:
@@ -72,6 +75,8 @@ def route(
 
 REASONS_FA = {
     "guard_failed": "بررسی دقت رد شد",
+    "contradiction": "⚠️ گزارش‌های متفاوت بین منبع‌ها",
+    "contradiction_settled": "گزارش مخالف را رد کردید؛ این یکی تأیید شما را می‌خواهد",
     "insufficient_information": "اطلاعات منبع کافی نیست",
     "low_confidence": "اطمینان کم",
     "semi_auto": "این نوع خبر تأیید شما را می‌خواهد",

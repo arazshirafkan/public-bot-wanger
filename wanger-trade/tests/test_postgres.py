@@ -24,6 +24,8 @@ from .conftest import (
     NOW,
     OWNER_ID,
     PUBLISHABLE,
+    RETAIL,
+    WIRE_URL,
     FakeClock,
     FakeTelegram,
     FeedServer,
@@ -186,3 +188,25 @@ async def test_the_ai_and_review_flow_on_postgres(pg_harness: Harness) -> None:
     assert row is not None and row.status == "published" and row.approved_by == OWNER_ID
     after = [p for p in h.telegram.sent() if p["chat_id"] != OWNER_ID]
     assert before and len(after) == len(before) + 1
+
+
+async def test_stories_on_postgres(pg_harness: Harness) -> None:
+    """JSONB stories, claims and ON CONFLICT evidence: two outlets, one post."""
+    h = pg_harness
+    h.ai = FakeAI()
+    await h.run()
+    for url, title in (
+        (WIRE_URL, RETAIL),
+        (MULTI_URL, "Retail sales in the US climb 0.6% for November"),
+    ):
+        link = f"{url.rsplit('/', 1)[0]}/story/{len(title)}"
+        h.server.add(url, rss([{"title": title, "link": link}]))
+    h.clock.advance(minutes=15)
+    await h.run()
+    async with h.repos() as repos:
+        story = await repos.stories.get(1)
+        assert story is not None and story.independent_sources == 2
+        claims = await repos.claims.for_story(1)
+        assert claims[0].status == "confirmed"
+        assert len(await repos.claims.evidence(claims[0].id)) == 2
+        assert len(await repos.posts.all()) == 1

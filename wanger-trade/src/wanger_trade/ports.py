@@ -1,8 +1,8 @@
 """Ports (interfaces) the services depend on. Adapters implement them; tests fake them.
 
 The queue, the lock and the rate limiter are ports too, implemented on PostgreSQL
-(``services/coordination.py``). The AI port is ``ai/provider.py``. Later phases add
-EventMatcher (Phase 3) and MarketDataProvider (Phase 4) here (ARCHITECTURE.md).
+(``services/coordination.py``). The AI port is ``ai/provider.py``. Phase 4 adds
+MarketDataProvider here (ARCHITECTURE.md).
 """
 
 from __future__ import annotations

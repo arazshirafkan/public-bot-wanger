@@ -45,7 +45,7 @@ _LINK = re.compile(r"\s*(?:to|به)\s*")
 _REVISED = re.compile(r"\brevis|بازنگری|اصلاح|تجدید نظر")
 _JOIN = re.compile(r"\s*(?:-|–|to|and|تا|و)\s*")
 #: the month, not the verb
-_MONTH_MAY = re.compile(r"\b(?:in|since|for|of|from|to|until|by|early|mid|late) may\b|\bmay \d")
+MONTH_MAY = re.compile(r"\b(?:in|since|for|of|from|to|until|by|early|mid|late) may\b|\bmay \d")
 _MONTHS = [
     r"january|jan|ژانویه", r"february|feb|فوریه", r"march|mar|مارس", r"april|apr|اوریل",
     r"(?<=in )may|(?<=for )may|ماه مه|مه", r"june|jun|ژوین", r"july|jul|ژوییه|جولای",
@@ -54,9 +54,10 @@ _MONTHS = [
 ]  # fmt: skip
 _MONTH = re.compile("|".join(rf"(?P<m{i}>\b(?:{m})\b)" for i, m in enumerate(_MONTHS)))
 #: a result compared with a forecast is still a result: "0.2% vs 0.2% expected"
-_COMPARED = re.compile(
+COMPARED = re.compile(
     r"\b(?:vs|versus|than|as|above|below|beats?|miss(?:es)?|tops?)\b(?:[^.;]|\.\d){0,30}?"
     r"\b(?:expect\w*|forecasts?|estimates?|estimated|consensus)\b"
+    r"|(?<!\w)(?:از|با|خلاف|مطابق|برابر) (?:\w+ )?(?:پیش بینی|انتظار)(?: ?ها|ات)?(?!\w)"
 )
 _WORD = re.compile(r"\w+")
 
@@ -86,7 +87,9 @@ class Fact:
 
 
 @dataclass(frozen=True, slots=True)
-class _Reading:
+class Reading:
+    """A text with every figure and what its clause says about it."""
+
     lines: list[q.Line]
     facts: list[Fact]
     text: str  # normalized, all lines
@@ -162,10 +165,17 @@ class FinanceGuard:
         return report
 
     # ---------------------------------------------------------------- reading
-    def _read(self, text: str, language: str) -> _Reading:
+    def read(self, text: str, language: str) -> Reading:
+        """For comparing two sources (domain/stories.py). An unknown notation: no figures."""
+        try:
+            return self._read(text, language)
+        except q.UnknownNotation:
+            return Reading([], [], normalize_for_match(text))
+
+    def _read(self, text: str, language: str) -> Reading:
         lines = q.read(text, language)
         facts = [fact for line in lines for fact in self._facts(line)]
-        return _Reading(lines, facts, "\n".join(line.text for line in lines))
+        return Reading(lines, facts, "\n".join(line.text for line in lines))
 
     def _facts(self, line: q.Line) -> list[Fact]:
         spans = [(n.start, n.end) for n in line.quantities]
@@ -199,7 +209,7 @@ class FinanceGuard:
                     sides=self._sides(clause),
                     role=facts[-1].role if revised else self._role(before, "" if shared else after),
                     assets=frozenset(self._assets.names_in(clause)),
-                    months=_months(clause),
+                    months=months_in(clause),
                     periods=_periods(line.text[whole[0] : whole[1]]),
                     level=level,
                 )
@@ -208,6 +218,10 @@ class FinanceGuard:
 
     def _moves_in(self, text: str) -> frozenset[str]:
         return frozenset(name for name in ("up", "down") if self._moves[name].find(text))
+
+    def moves(self, text: str) -> frozenset[str]:
+        """Which directions (up / down) a piece of text speaks of."""
+        return self._moves_in(normalize_for_match(text))
 
     def _sides(self, text: str) -> frozenset[str]:
         found = set()
@@ -229,7 +243,7 @@ class FinanceGuard:
 
     # ---------------------------------------------------------------- numbers
     def _numbers(
-        self, persian: _Reading, original: _Reading, language: str, report: GuardReport
+        self, persian: Reading, original: Reading, language: str, report: GuardReport
     ) -> None:
         source = [fact.quantity for fact in original.facts]
         words = q.plain_words(original.lines)
@@ -267,7 +281,7 @@ class FinanceGuard:
 
     # ---------------------------------------------------------------- what a figure means
     @staticmethod
-    def _twins(quantity: q.Quantity, original: _Reading) -> list[Fact]:
+    def _twins(quantity: q.Quantity, original: Reading) -> list[Fact]:
         return [
             f
             for f in original.facts
@@ -275,7 +289,7 @@ class FinanceGuard:
         ]
 
     def _meaning(
-        self, fact: Fact, persian: _Reading, original: _Reading, report: GuardReport
+        self, fact: Fact, persian: Reading, original: Reading, report: GuardReport
     ) -> None:
         twins = self._twins(fact.quantity, original)
         if not twins or fact.trivial:
@@ -306,7 +320,7 @@ class FinanceGuard:
         if len(fact.assets) == 1 and assets and not any(fact.assets & a for a in assets):
             report.add("asset_swapped", f"{shown}: {', '.join(sorted(fact.assets))}")
 
-    def _movement(self, persian: _Reading, original: _Reading, report: GuardReport) -> None:
+    def _movement(self, persian: Reading, original: Reading, report: GuardReport) -> None:
         """Without figures too: «افزایش داد» for "cuts rates"."""
         has = {name: bool(m.find(original.text)) for name, m in self._moves.items()}
         signs = {fact.quantity.sign for fact in original.facts}  # "payrolls (-6,000)"
@@ -332,7 +346,7 @@ class FinanceGuard:
                 report.add("term_reversed", self._pairs[index][half].find(persian.text)[0])
 
     # ---------------------------------------------------------------- actual | forecast | previous
-    def _figures(self, draft: SummaryDraft, original: _Reading, report: GuardReport) -> None:
+    def _figures(self, draft: SummaryDraft, original: Reading, report: GuardReport) -> None:
         if draft.figures is None:
             return
         source = [fact.quantity for fact in original.facts]
@@ -382,8 +396,8 @@ class FinanceGuard:
     def _check_causes(
         self,
         draft: SummaryDraft,
-        persian: _Reading,
-        original: _Reading,
+        persian: Reading,
+        original: Reading,
         source: str,
         report: GuardReport,
     ) -> None:
@@ -406,10 +420,10 @@ class FinanceGuard:
                 return
         report.add("cause_without_evidence", hits[0])
 
-    def _certainty(self, persian: _Reading, original: _Reading, report: GuardReport) -> None:
+    def _certainty(self, persian: Reading, original: Reading, report: GuardReport) -> None:
         if not original.lines:
             return
-        title = _COMPARED.sub(" ", _MONTH_MAY.sub(" ", original.lines[0].text))
+        title = COMPARED.sub(" ", MONTH_MAY.sub(" ", original.lines[0].text))
         hedges = self._hedges.find(title)
         if hedges and not self._hedges.find(persian.text):
             report.add("certainty_raised", hedges[0])
@@ -443,7 +457,7 @@ def _other(side: str) -> str:
     return side[:-1] + ("b" if side[-1] == "a" else "a")
 
 
-def _months(text: str) -> frozenset[int]:
+def months_in(text: str) -> frozenset[int]:
     return frozenset(int((m.lastgroup or "m0")[1:]) for m in _MONTH.finditer(text))
 
 
@@ -466,7 +480,7 @@ def _all_negative(facts: list[Fact]) -> bool:
     )
 
 
-def _shown(reading: _Reading, fact: Fact) -> str:
+def _shown(reading: Reading, fact: Fact) -> str:
     for line in reading.lines:
         if any(n is fact.quantity for n in line.quantities):
             return line.text[fact.quantity.start : fact.quantity.end].strip()

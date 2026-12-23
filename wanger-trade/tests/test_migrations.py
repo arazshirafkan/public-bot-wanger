@@ -36,7 +36,8 @@ PHASE2_TABLES = {
     "name_glossary",
     "telegram_updates",
 }
-TABLES = PHASE1_TABLES | PHASE2_TABLES
+PHASE3_TABLES = {"story_clusters", "claims", "evidence"}
+TABLES = PHASE1_TABLES | PHASE2_TABLES | PHASE3_TABLES
 
 
 def alembic_config(url: str) -> Config:
@@ -142,8 +143,9 @@ def test_phase_1_items_survive_the_upgrade_and_the_way_back(tmp_path: Path) -> N
     with engine.begin() as conn:
         assert conn.scalar(sa.text("SELECT count(*) FROM processing_jobs")) == 0
         conn.execute(sa.text("UPDATE articles SET status = 'pending_review' WHERE id = 1"))
+        conn.execute(sa.text("UPDATE articles SET status = 'merged' WHERE id = 3"))
     command.downgrade(cfg, "0001")
-    assert status() == {1: "held", 2: "held", 3: "published"}  # never back to "queued"
+    assert status() == {1: "held", 2: "held", 3: "duplicate"}  # never back to "queued"
     engine.dispose()
 
 

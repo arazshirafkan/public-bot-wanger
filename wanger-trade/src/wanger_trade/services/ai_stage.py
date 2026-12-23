@@ -5,10 +5,13 @@ Per batch of ``ai.articles_per_call`` items (one source report each):
 2. ``summarize`` (one call) with the glossary terms found in each text;
 3. the deterministic guards (domain/guard.py, domain/finance_guard.py) → for the drafts that
    passed, one ``verify`` call → ONE ``rewrite`` (+ verify) for any issue → still failing → a human;
-4. importance + confidence (domain/scoring.py), then the route (domain/editorial.py): ``queued``
+4. the report's story (services/stories.py): the lead of a new one, a support (merged: no post,
+   more confidence), an update (a reply under the story's post) or a contradiction (a human sees
+   both values). A plain repeat of a prepared story is merged before step 1, without a call;
+5. importance + confidence (domain/scoring.py), then the route (domain/editorial.py): ``queued``
    (+ a publish job, priority = importance) or ``pending_review``. What the screening held stays
    held for a human, whatever the AI says about it;
-5. new names → unverified glossary proposals.
+6. new names → unverified glossary proposals.
 
 Every call is an ``ai_runs`` row (tokens, cost, prompt version). Budget: per run, and the daily
 quota spread over the day (domain/quota.py). Quota exhausted or provider down → the jobs go back
@@ -40,8 +43,15 @@ from wanger_trade.db.repositories import Repositories
 from wanger_trade.db.tables import AIRun, Article, ProcessingJob, Summary
 from wanger_trade.domain import guard as guard_layer1
 from wanger_trade.domain import scoring
-from wanger_trade.domain.editorial import final_event, route, sensitive_reasons
-from wanger_trade.domain.enums import ArticleStatus, EventType, JobStatus, Stage, SummaryOrigin
+from wanger_trade.domain.editorial import Route, final_event, route, sensitive_reasons
+from wanger_trade.domain.enums import (
+    ArticleStatus,
+    EventType,
+    JobStatus,
+    Stage,
+    StoryRole,
+    SummaryOrigin,
+)
 from wanger_trade.domain.finance_guard import FIGURE_EVENTS, FinanceGuard
 from wanger_trade.domain.freshness import too_old
 from wanger_trade.domain.glossary import Glossary, Name, for_prompt
@@ -50,6 +60,7 @@ from wanger_trade.domain.quota import paced_allowance
 from wanger_trade.domain.summary import SummaryDraft
 from wanger_trade.domain.text import normalize_for_match, truncate
 from wanger_trade.services.context import RunContext
+from wanger_trade.services.stories import NAME_TYPES, StoryService
 
 log = logging.getLogger("wanger_trade.ai")
 
@@ -66,6 +77,7 @@ class AIReport:
     calls: int = 0
     failed: int = 0
     expired: int = 0
+    merged_before_ai: int = 0
     routed: dict[str, int] = field(default_factory=dict)
     skipped: str | None = None
     stopped: str | None = None
@@ -77,6 +89,7 @@ class AIReport:
             "calls": self.calls,
             "failed": self.failed,
             "expired": self.expired,
+            "merged_before_ai": self.merged_before_ai,
             "routed": dict(self.routed),
             "skipped": self.skipped,
             "stopped": self.stopped,
@@ -142,6 +155,10 @@ def source_text(article: Article, limit: int) -> str:
     return truncate(f"{article.title_original}\n\n{body}".strip(), limit)
 
 
+def _known(names: Sequence[Name]) -> list[str]:
+    return [s for n in names if n.kind in NAME_TYPES for s in (n.original, n.fa, *n.aliases)]
+
+
 def _by_id[T](answers: Sequence[T], items: Sequence[Item]) -> dict[str, T]:
     """Answers keyed by id; only ids we asked for count (the model cannot add items)."""
     wanted = {i.key for i in items}
@@ -168,6 +185,8 @@ class AIStage:
         self._stop: str | None = None
         self._event_types = [e.value for e in EventType]
         self._finance = FinanceGuard(config)
+        self._stories = StoryService(config, self._finance)
+        self._glossary = Glossary([])
 
     @property
     def active(self) -> bool:
@@ -183,7 +202,8 @@ class AIStage:
         self._calls_made = 0
         self._stop = None
         budget = await self._budget(repos, ctx)
-        glossary = Glossary(await self._names(repos))
+        self._stories.start()
+        glossary = self._glossary = Glossary(await self._names(repos))
         lease = timedelta(minutes=max(10, self._cfg.pipeline.locks.run_ttl_minutes))
         while self._stop is None:
             jobs = await repos.jobs.claim(
@@ -269,6 +289,15 @@ class AIStage:
                 report.expired += 1
                 continue
             text = source_text(article, self._ai.max_input_chars_per_article)
+            names = glossary.find(text)
+            story = await self._stories.attach_before_ai(repos, ctx, article, text, _known(names))
+            if story is not None:  # a plain repeat of a prepared story: no AI call
+                await repos.jobs.finish(
+                    job, JobStatus.DONE, now, details={"story": story.id, "before_ai": True}
+                )
+                report.merged_before_ai += 1
+                report.routed["merged"] = report.routed.get("merged", 0) + 1
+                continue
             digest = hashlib.sha256(f"{version}\n{text}".encode()).hexdigest()
             items.append(
                 Item(
@@ -277,7 +306,7 @@ class AIStage:
                     key=str(article.id),
                     text=text,
                     source_hash=digest,
-                    names=glossary.find(text),
+                    names=names,
                 )
             )
         await repos.commit()
@@ -598,18 +627,28 @@ class AIStage:
         guard_state = (
             ("after_rewrite" if item.rewritten else "passed") if item.report.passed else "failed"
         )
-        conf = scoring.confidence(
-            reliability=source.reliability_score if source else 50,
-            official=official,
-            guard_state=guard_state,
-            cfg=cfg.pipeline.scoring,
+        placement = await self._stories.place(
+            repos,
+            ctx,
+            article,
+            draft,
+            item.text,
+            event=event,
+            names=self._story_names(item, draft),
+            guard_passed=item.report.passed,
         )
+        conf = self._stories.confidence(article, guard_state, placement)
         screening = article.classification or {}
         sensitive = sensitive_reasons(
             cfg.editorial,
-            held_for=list(screening.get("verdict_reasons") or [])
-            if screening.get("verdict") == "hold"
-            else [],
+            held_for=[
+                *(
+                    screening.get("verdict_reasons") or []
+                    if screening.get("verdict") == "hold"
+                    else []
+                ),
+                *(placement.sensitive if placement else []),
+            ],
             event=event,
             ai_event=draft.event_type,
             official=official,
@@ -622,7 +661,10 @@ class AIStage:
             sensitive=sensitive,
             confidence=conf.value,
             importance=importance.value,
+            contradicted=placement is not None and placement.contradicted,
         )
+        if placement is not None and placement.role is StoryRole.SUPPORT:
+            decision = Route(ArticleStatus.MERGED, f"same story #{placement.story.id}")
 
         if reuse is None:
             summary = await repos.summaries.add(
@@ -657,9 +699,14 @@ class AIStage:
             "importance": importance.as_dict(),
             "confidence": conf.as_dict(),
             "route": decision.reason,
+            **(
+                {"story": placement.story.id, "story_role": placement.role.value}
+                if placement
+                else {}
+            ),
         }
         article.ai_attempts = item.job.attempts
-        waits = decision.status is not ArticleStatus.QUEUED
+        waits = decision.status is ArticleStatus.PENDING_REVIEW
         article.review_reason = decision.reason[:300] if waits else None
         await repos.articles.set_status(article, decision.status, now, decision.reason)
         if decision.status is ArticleStatus.QUEUED:
@@ -674,10 +721,31 @@ class AIStage:
                 "cached": reuse is not None,
             },
         )
+        if placement is not None:
+            await self._stories.after_route(
+                repos,
+                ctx,
+                placement,
+                article,
+                draft,
+                sensitive=sensitive,
+                guard_passed=item.report.passed,
+            )
         if glossary is not None:
             await self._propose_names(repos, ctx, item, glossary)
         report.processed += 1
         report.routed[decision.status.value] = report.routed.get(decision.status.value, 0) + 1
+
+    def _story_names(self, item: Item, draft: SummaryDraft) -> list[str]:
+        """People and companies of the report in every spelling known (the Persian one meets a
+        Persian report); only names that really are in the source text."""
+        source = normalize_for_match(item.text)
+        out = _known(item.names)
+        for entity in draft.entities:
+            if entity.type in NAME_TYPES and normalize_for_match(entity.original) in source:
+                name = self._glossary.get(entity.original)
+                out += [entity.original, entity.fa, *(name.aliases if name else ())]
+        return list(dict.fromkeys(out))
 
     async def _propose_names(
         self, repos: Repositories, ctx: RunContext, item: Item, glossary: Glossary
