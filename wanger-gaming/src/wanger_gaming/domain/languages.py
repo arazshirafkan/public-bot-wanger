@@ -284,7 +284,12 @@ class LanguageRules:
     def digit_table(self) -> dict[int, str]:
         return dict(enumerate(self.cfg.digits, start=ord("0"))) if self.cfg.digits else {}
 
-    # ---------------------------------------------------------------- writing a date
+    # ---------------------------------------------------------------- writing
+    def format_number(self, value: int) -> str:
+        group = self.cfg.group[0] if self.cfg.group else ","
+        group = "\u00a0" if group == " " else group
+        return f"{value:,}".replace(",", group).translate(self.digit_table)
+
     def format_date(self, date: PartialDate) -> str:
         shape = date.shape
         if not shape:

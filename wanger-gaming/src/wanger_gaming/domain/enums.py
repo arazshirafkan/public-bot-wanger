@@ -50,6 +50,7 @@ class ArticleStatus(StrEnum):
     PREVIEWED = "previewed"  # a dry run showed it instead of sending it (never sent later)
     BASELINE = "baseline"  # first fetch of a source: stored and marked seen, never published
     DUPLICATE = "duplicate"
+    MERGED = "merged"  # the same news as a story we already have: no post of its own
     IRRELEVANT = "irrelevant"  # not about gaming
     FILTERED = "filtered"  # guides, lists, deals, sponsored, columns, piracy
     HELD = "held"  # sensitive (no AI key yet) or manual mode: only a human may publish it
@@ -70,7 +71,7 @@ PUBLISHED_LIKE: frozenset[ArticleStatus] = frozenset(
 class DedupLevel(StrEnum):
     EXACT = "exact"  # level 1: same URL / canonical URL / content hash
     NEAR = "near"  # level 2: similar title and text (SimHash + Jaccard, title ratio)
-    EVENT = "event"  # level 3: same event (Phase 3, clustering) — not built yet
+    EVENT = "event"  # level 3: same event (domain/stories.py): status "merged"
 
 
 class PostStatus(StrEnum):

@@ -1,6 +1,6 @@
 name: Wanger Gaming News
 
-# Wanger Gaming News (wanger-gaming/), Phase 2, free:
+# Wanger Gaming News (wanger-gaming/), Phase 3, free:
 # - test: on every push/PR touching wanger-gaming/ — lint, types, offline tests (+ a PostgreSQL
 #   service for migrations and concurrency), a live dry run of the real feeds on an in-memory
 #   database, and a migrate + run-once smoke on the service database (dry run: nothing is sent).

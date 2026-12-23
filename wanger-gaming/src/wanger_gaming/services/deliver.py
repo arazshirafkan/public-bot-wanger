@@ -32,12 +32,14 @@ from wanger_gaming.domain.enums import (
 from wanger_gaming.domain.freshness import too_old
 from wanger_gaming.domain.languages import PartialDate
 from wanger_gaming.domain.normalize import url_policy
+from wanger_gaming.domain.stories import StoryRole
 from wanger_gaming.domain.urls import clean_link
 from wanger_gaming.formatting.post import render_language_post
 from wanger_gaming.ports import RateLimiter
 from wanger_gaming.services.context import RunContext
 from wanger_gaming.services.languages import Rules
 from wanger_gaming.services.publish import PublishService, is_chat_level, settle
+from wanger_gaming.services.stories import StoryService
 from wanger_gaming.services.targets import PublishSetupError, Target, chat_key
 
 _AFTER_CLAIM = {
@@ -74,6 +76,7 @@ class DeliveryService:
         self._publisher = publisher
         self._limiter = limiter
         self._rules = rules
+        self._stories = StoryService(config)
 
     # ---------------------------------------------------------------- the queues
     async def prepare(self, repos: Repositories, ctx: RunContext, languages: Sequence[str]) -> int:
@@ -120,6 +123,7 @@ class DeliveryService:
                 return None
             title, summary = translation.title, translation.summary
         source = self._cfg.source(article.source_id)
+        story = await repos.stories.get(article.story_id)
         return render_language_post(
             rules=self._rules[language],
             title=title,
@@ -132,6 +136,8 @@ class DeliveryService:
             release=release_of(base),
             hashtags=list((article.classification or {}).get("hashtags") or []),
             tag=tag,
+            more_sources=self._stories.sources_of(article, story)[1:],
+            differs=self._stories.disputes_of(article, story),
             limit=limit or self._cfg.pipeline.publish.message_limit,
         )
 
@@ -222,7 +228,8 @@ class DeliveryService:
 
         try:
             await self._limiter.wait(f"chat:{chat_key(chat)}")
-            message_ids = await self._publisher.send(chat, text)
+            reply_to = await self._reply_to(repos, article, channel, language)
+            message_ids = await self._publisher.send(chat, text, reply_to=reply_to)
         except TelegramUncertain as exc:
             await repos.posts.finish(post, PostStatus.UNCERTAIN, ctx.now(), error=str(exc))
             await self._close(repos, ctx, row, article, DeliveryStatus.UNCERTAIN, str(exc))
@@ -251,6 +258,18 @@ class DeliveryService:
         await self._close(repos, ctx, row, article, DeliveryStatus.SENT)
         report.add(language, "sent")
         return True
+
+    @staticmethod
+    async def _reply_to(
+        repos: Repositories, article: Article, channel: Channel, language: str
+    ) -> int | None:
+        """An update answers the story's post in the same channel and language, if it has one."""
+        if article.story_role not in (StoryRole.UPDATE.value, StoryRole.CONTRADICTION.value):
+            return None
+        story = await repos.stories.get(article.story_id)
+        if story is None:
+            return None
+        return await repos.posts.message_of(story.lead_article_id, channel.id, language)
 
     async def _close(
         self,

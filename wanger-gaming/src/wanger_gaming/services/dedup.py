@@ -1,4 +1,4 @@
-"""DEDUPLICATE stage, levels 1 and 2 (no AI). Level 3 (same event) is Phase 3's EventMatcher.
+"""DEDUPLICATE stage, levels 1 and 2 (no AI). Level 3 (same event): services/stories.py.
 
 Every duplicate points at the ROOT original (``duplicate_of_id``), so chains never form.
 """

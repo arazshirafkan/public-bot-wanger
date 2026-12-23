@@ -19,14 +19,18 @@ from wanger_gaming.db.tables import (
     Article,
     BaseTextRow,
     Channel,
+    ClaimEvidence,
     Delivery,
     NameGlossary,
     ProcessingJob,
     PublishedPost,
+    ReleaseStatement,
     ReviewRequest,
     Setting,
     Source,
     SourceHealth,
+    Story,
+    StoryClaim,
     SystemLog,
     TelegramUpdate,
     Translation,
@@ -381,6 +385,7 @@ class ArticleRepo:
             ArticleStatus.QUEUED,
             ArticleStatus.PUBLISHED,
             ArticleStatus.PREVIEWED,
+            ArticleStatus.MERGED,
         ]
         result = await self.s.scalar(
             sa.select(sa.func.count())
@@ -588,6 +593,13 @@ class PostRepo:
         if status is PostStatus.SENT:
             post.sent_at = now
         await self.s.flush()
+
+    async def message_of(self, article_id: int, channel_id: int, language: str) -> int | None:
+        """The message of an item in one channel, to reply to."""
+        post = await self.get(idempotency_key(article_id, channel_id, language))
+        if post is None or post.status != PostStatus.SENT.value or not post.message_ids:
+            return None
+        return int(post.message_ids[0])
 
     async def stale_claims(self, older_than: datetime) -> list[PublishedPost]:
         stmt = sa.select(PublishedPost).where(
@@ -855,23 +867,6 @@ class TextRepo:
         self.s.add(row)
         await self.s.flush()
         return row
-
-    async def releases(self, limit: int = 500) -> list[tuple[BaseTextRow, Article]]:
-        """Current base texts with a release date, newest news first; no rumours."""
-        stmt = (
-            sa.select(BaseTextRow, Article)
-            .join(Article, Article.base_text_id == BaseTextRow.id)
-            .where(
-                sa.cast(BaseTextRow.release, sa.Text) != "null",
-                BaseTextRow.release.is_not(None),
-                BaseTextRow.game.is_not(None),
-                Article.certainty != "rumor",
-                Article.status.in_([ArticleStatus.PUBLISHED.value, ArticleStatus.PREVIEWED.value]),
-            )
-            .order_by(Article.effective_at.desc())
-            .limit(limit)
-        )
-        return [(row[0], row[1]) for row in (await self.s.execute(stmt)).all()]
 
     async def forget_before(self, before: datetime) -> None:
         """Old translations go; a base text stays (a game's history) without its evidence."""
@@ -1161,6 +1156,16 @@ class ReviewRepo:
         )
         return list((await self.s.scalars(stmt)).all())
 
+    async def open_for_status(self, status: ArticleStatus) -> list[int]:
+        """Articles with an open card although they no longer wait for anyone."""
+        stmt = (
+            sa.select(ReviewRequest.article_id)
+            .join(Article, Article.id == ReviewRequest.article_id)
+            .where(ReviewRequest.status == "open", Article.status == status.value)
+            .distinct()
+        )
+        return [int(i) for i in (await self.s.scalars(stmt)).all()]
+
     async def edit_prompt(self, chat_id: int, message_id: int) -> ReviewRequest | None:
         return await self.s.scalar(
             sa.select(ReviewRequest).where(
@@ -1216,6 +1221,129 @@ class UpdateRepo:
         await self.s.execute(sa.delete(TelegramUpdate).where(TelegramUpdate.processed_at < before))
 
 
+class StoryRepo:
+    """``stories``, ``claims`` and ``claim_evidence``."""
+
+    def __init__(self, session: AsyncSession) -> None:
+        self.s = session
+
+    async def get(self, story_id: int | None) -> Story | None:
+        return None if story_id is None else await self.s.get(Story, story_id)
+
+    async def add(self, story: Story) -> Story:
+        self.s.add(story)
+        await self.s.flush()
+        return story
+
+    async def open_since(self, since: datetime, limit: int) -> list[Story]:
+        stmt = (
+            sa.select(Story)
+            .where(Story.last_at >= since, Story.archived.is_(False))
+            .order_by(Story.last_at.desc(), Story.id.desc())
+            .limit(limit)
+        )
+        return list((await self.s.scalars(stmt)).all())
+
+    async def remove(self, story: Story) -> None:
+        await self.s.execute(sa.delete(StoryClaim).where(StoryClaim.story_id == story.id))
+        await self.s.delete(story)
+        await self.s.flush()
+
+    async def claims(self, story_id: int) -> list[StoryClaim]:
+        stmt = sa.select(StoryClaim).where(StoryClaim.story_id == story_id).order_by(StoryClaim.id)
+        return list((await self.s.scalars(stmt)).all())
+
+    async def add_claim(self, claim: StoryClaim) -> StoryClaim:
+        self.s.add(claim)
+        await self.s.flush()
+        return claim
+
+    async def add_evidence(
+        self, claim_id: int, article_id: int, stance: str, excerpt: str, now: datetime
+    ) -> None:
+        stmt = _insert(self.s, ClaimEvidence).values(
+            claim_id=claim_id,
+            article_id=article_id,
+            stance=stance,
+            excerpt=excerpt[:1000],
+            created_at=now,
+        )
+        await self.s.execute(stmt.on_conflict_do_nothing())
+
+    async def evidence(self, claim_id: int) -> list[ClaimEvidence]:
+        stmt = (
+            sa.select(ClaimEvidence)
+            .where(ClaimEvidence.claim_id == claim_id)
+            .order_by(ClaimEvidence.id)
+        )
+        return list((await self.s.scalars(stmt)).all())
+
+    async def drop_article(self, article_id: int) -> None:
+        """Its claims, and what it said about the claims of others."""
+        own = sa.select(StoryClaim.id).where(StoryClaim.article_id == article_id)
+        await self.s.execute(
+            sa.delete(ClaimEvidence).where(
+                sa.or_(ClaimEvidence.article_id == article_id, ClaimEvidence.claim_id.in_(own))
+            )
+        )
+        await self.s.execute(sa.delete(StoryClaim).where(StoryClaim.article_id == article_id))
+
+    async def forget_before(self, before: datetime) -> None:
+        old = sa.select(StoryClaim.id).where(StoryClaim.created_at < before)
+        await self.s.execute(sa.delete(ClaimEvidence).where(ClaimEvidence.claim_id.in_(old)))
+        await self.s.execute(sa.delete(StoryClaim).where(StoryClaim.created_at < before))
+        stmt = sa.select(Story).where(Story.last_at < before, Story.archived.is_(False)).limit(1000)
+        for story in (await self.s.scalars(stmt)).all():
+            story.reports = [{**r, "text": ""} for r in story.reports]
+            story.archived = True
+        await self.s.flush()
+
+
+class ReleaseRepo:
+    """``release_statements``: kept for ever (small rows): they are a game's history."""
+
+    def __init__(self, session: AsyncSession) -> None:
+        self.s = session
+
+    async def forget(self, article_id: int) -> None:
+        await self.s.execute(
+            sa.delete(ReleaseStatement).where(ReleaseStatement.article_id == article_id)
+        )
+
+    async def replace(self, row: ReleaseStatement) -> None:
+        await self.forget(row.article_id)
+        self.s.add(row)
+        await self.s.flush()
+
+    async def of(self, game_keys: Sequence[str]) -> list[ReleaseStatement]:
+        stmt = (
+            sa.select(ReleaseStatement)
+            .where(ReleaseStatement.game_key.in_(list(game_keys)))
+            .order_by(ReleaseStatement.stated_at, ReleaseStatement.article_id)
+        )
+        return list((await self.s.scalars(stmt)).all())
+
+    async def like(self, key: str, limit: int = 20) -> list[str]:
+        """Games whose key contains these words."""
+        stmt = (
+            sa.select(ReleaseStatement.game_key)
+            .where(ReleaseStatement.game_key.like(f"%{_like(key)}%", escape="\\"))
+            .distinct()
+            .order_by(ReleaseStatement.game_key)
+            .limit(limit)
+        )
+        return [str(k) for k in (await self.s.scalars(stmt)).all()]
+
+    async def recent_games(self, since: datetime, limit: int = 1000) -> list[str]:
+        stmt = (
+            sa.select(ReleaseStatement.game_key)
+            .where(ReleaseStatement.stated_at >= since)
+            .distinct()
+            .limit(limit)
+        )
+        return [str(k) for k in (await self.s.scalars(stmt)).all()]
+
+
 class Repositories:
     """One unit of work: all repositories share one session (one transaction until commit)."""
 
@@ -1235,6 +1363,8 @@ class Repositories:
         self.ai_runs = AIRunRepo(session)
         self.reviews = ReviewRepo(session)
         self.updates = UpdateRepo(session)
+        self.stories = StoryRepo(session)
+        self.releases = ReleaseRepo(session)
 
     async def commit(self) -> None:
         await self.session.commit()
