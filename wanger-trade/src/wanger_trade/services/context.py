@@ -11,7 +11,8 @@ from typing import Any
 
 from wanger_trade.config.models import AppConfig
 from wanger_trade.db.repositories import Repositories
-from wanger_trade.ports import Clock
+from wanger_trade.domain.admin_state import AdminState
+from wanger_trade.ports import BotApi, Clock
 
 log = logging.getLogger("wanger_trade")
 
@@ -26,6 +27,12 @@ class RunContext:
     counters: Counter[str] = field(default_factory=Counter)
     errors: list[str] = field(default_factory=list)
     only_sources: frozenset[str] | None = None
+    #: who may decide (numeric ids from the environment) and the bot to ask them with
+    owner_id: int | None = None
+    admin_ids: frozenset[int] = frozenset()
+    bot: BotApi | None = None
+    #: the owner's switches (/pause, /markets), read after the inbox
+    admin: AdminState = field(default_factory=AdminState)
 
     def now(self) -> datetime:
         return self.clock.now()

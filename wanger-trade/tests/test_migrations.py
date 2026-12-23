@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -28,6 +29,14 @@ PHASE1_TABLES = {
     "system_logs",
     "settings",
 }
+PHASE2_TABLES = {
+    "ai_runs",
+    "summaries",
+    "review_requests",
+    "name_glossary",
+    "telegram_updates",
+}
+TABLES = PHASE1_TABLES | PHASE2_TABLES
 
 
 def alembic_config(url: str) -> Config:
@@ -68,21 +77,74 @@ def roundtrip(url: str) -> None:
     cfg = alembic_config(url)
     command.downgrade(cfg, "base")  # a clean start even after an interrupted earlier run
     command.upgrade(cfg, "head")
-    assert tables(url) == PHASE1_TABLES
+    assert tables(url) == TABLES
     assert drift(url) == []
     command.downgrade(cfg, "base")
     assert tables(url) == set()
     command.upgrade(cfg, "head")  # and up again: downgrade left nothing behind
-    assert tables(url) == PHASE1_TABLES
+    assert tables(url) == TABLES
     command.downgrade(cfg, "base")
 
 
-def test_metadata_has_only_phase1_tables() -> None:
-    assert set(Base.metadata.tables) == PHASE1_TABLES
+def test_metadata_has_only_known_tables() -> None:
+    assert set(Base.metadata.tables) == TABLES
 
 
 def test_sqlite_upgrade_downgrade(tmp_path: Path) -> None:
     roundtrip(f"sqlite+aiosqlite:///{tmp_path / 'm.db'}")
+
+
+def test_phase_1_items_survive_the_upgrade_and_the_way_back(tmp_path: Path) -> None:
+    url = f"sqlite+aiosqlite:///{tmp_path / 'm.db'}"
+    cfg = alembic_config(url)
+    command.upgrade(cfg, "0001")
+    engine = sa.create_engine(sync_url(url))
+    old = sa.Table("articles", sa.MetaData(), autoload_with=engine)
+    sources = sa.Table("sources", sa.MetaData(), autoload_with=engine)
+    jobs = sa.Table("processing_jobs", sa.MetaData(), autoload_with=engine)
+
+    def fill(table: sa.Table, **values: object) -> dict[str, object]:
+        for column in table.columns:
+            if column.name in values or column.nullable or column.server_default is not None:
+                continue
+            if column.name == "id" and isinstance(column.type, sa.Integer):
+                continue
+            kind = column.type
+            if isinstance(kind, sa.DateTime):
+                values[column.name] = datetime(2026, 12, 20, tzinfo=UTC)
+            elif isinstance(kind, sa.JSON):
+                values[column.name] = []
+            elif isinstance(kind, sa.Integer):
+                values[column.name] = 1
+            elif isinstance(kind, sa.Boolean):
+                values[column.name] = False
+            else:
+                values[column.name] = f"{column.name}-{values.get('id', 1)}"
+        return values
+
+    states = {1: "queued", 2: "held", 3: "published"}
+
+    def status() -> dict[int, str]:
+        with engine.connect() as conn:
+            return {
+                r.id: r.status for r in conn.execute(sa.text("SELECT id, status FROM articles"))
+            }
+
+    with engine.begin() as conn:
+        conn.execute(sources.insert().values(**fill(sources, id="s")))
+        for number, state in states.items():
+            conn.execute(old.insert().values(**fill(old, id=number, source_id="s", status=state)))
+        conn.execute(
+            jobs.insert().values(**fill(jobs, article_id=1, stage="publish", status="pending"))
+        )
+    command.upgrade(cfg, "head")
+    assert status() == {1: "new", 2: "held", 3: "published"}
+    with engine.begin() as conn:
+        assert conn.scalar(sa.text("SELECT count(*) FROM processing_jobs")) == 0
+        conn.execute(sa.text("UPDATE articles SET status = 'pending_review' WHERE id = 1"))
+    command.downgrade(cfg, "0001")
+    assert status() == {1: "held", 2: "held", 3: "published"}  # never back to "queued"
+    engine.dispose()
 
 
 @pytest.mark.postgres

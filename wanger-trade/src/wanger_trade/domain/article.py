@@ -11,7 +11,7 @@ from wanger_trade.domain.enums import Transport
 
 
 class ImageRef(BaseModel):
-    """An image the feed itself published. Phase 1 stores it and never posts it."""
+    """An image the feed itself published. Stored, never posted."""
 
     model_config = ConfigDict(frozen=True)
 

@@ -112,7 +112,7 @@ markets:
     price_move_min_percent: 5
     keywords:
       en: [fed, fomc, "federal reserve", ecb, "european central bank", "bank of england", boe, boj,
-           "bank of japan", pboc, rba, rbnz, snb, "bank of canada", boc, "central bank*",
+           "policy rate*", "bank of japan", pboc, rba, rbnz, snb, "bank of canada", boc, "central bank*",
            "monetary policy", "interest rate*", "rate hike*", "rate cut*", "rate decision",
            inflation, cpi, hicp, ppi, pce, "consumer price*", "producer price*", gdp, "gross domestic product",
            payroll*, "nonfarm", unemployment, "jobless claims", "jobless rate", "job vacancy", "job openings",

@@ -16,11 +16,13 @@ from wanger_trade.db.base import Base
 from wanger_trade.db.engine import create_engine
 from wanger_trade.db.repositories import Repositories
 from wanger_trade.db.tables import Article, PublishedPost
-from wanger_trade.domain.enums import ChannelRole, RunStatus, Stage
+from wanger_trade.domain.enums import ArticleStatus, ChannelRole, RunStatus, Stage
 
 from .conftest import (
+    HACK,
     MULTI_URL,
     NOW,
+    OWNER_ID,
     PUBLISHABLE,
     FakeClock,
     FakeTelegram,
@@ -31,6 +33,7 @@ from .conftest import (
     make_config,
     rss,
 )
+from .fake_ai import FakeAI
 
 URL = os.environ.get("WANGER_TRADE_TEST_POSTGRES_URL")
 pytestmark = [
@@ -157,3 +160,29 @@ async def test_only_one_of_many_concurrent_post_claims_wins(pg_harness: Harness)
 
     results = await asyncio.gather(*(claim(i) for i in range(8)))
     assert sum(results) == 1
+
+
+async def test_the_ai_and_review_flow_on_postgres(pg_harness: Harness) -> None:
+    h = pg_harness
+    h.ai, h.owner_id, h.admin_ids = FakeAI(), OWNER_ID, frozenset({OWNER_ID})
+    await h.run()
+    h.server.add(MULTI_URL, rss(later_multi_items()))
+    h.clock.advance(minutes=15)
+    assert (await h.run()).status is RunStatus.OK
+    async with h.repos() as repos:
+        waiting = await repos.articles.by_status(ArticleStatus.PENDING_REVIEW, 50)
+        hack = next(a for a in waiting if a.title_original == HACK)
+    before = [p for p in h.telegram.sent() if p["chat_id"] != OWNER_ID]
+    h.telegram.updates = [
+        {
+            "update_id": 1,
+            "callback_query": {"id": "1", "from": {"id": OWNER_ID}, "data": f"rv:p:{hack.id}"},
+        }
+    ]
+    h.clock.advance(minutes=15)
+    assert (await h.run()).status is RunStatus.OK
+    async with h.repos() as repos:
+        row = await repos.articles.get(hack.id)
+    assert row is not None and row.status == "published" and row.approved_by == OWNER_ID
+    after = [p for p in h.telegram.sent() if p["chat_id"] != OWNER_ID]
+    assert before and len(after) == len(before) + 1

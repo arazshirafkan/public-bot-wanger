@@ -28,18 +28,20 @@ class Transport(StrEnum):
 
 
 class ArticleStatus(StrEnum):
-    NEW = "new"  # stored, waiting for classification
-    QUEUED = "queued"  # classified, waiting for its publish job
+    NEW = "new"  # stored, passed the screening, waiting for the queue stage
+    AI_PENDING = "ai_pending"  # waiting for its Persian summary
+    PENDING_REVIEW = "pending_review"  # waiting for a human decision (a review card)
+    QUEUED = "queued"  # ready, waiting for its publish job
     PUBLISHED = "published"  # sent to a channel
     PREVIEWED = "previewed"  # a dry run showed it instead of sending it (never sent later)
     BASELINE = "baseline"  # first fetch of a source: stored and marked seen, never published
     DUPLICATE = "duplicate"
-    HELD = "held"  # sensitive: never published without a human (the review cards are Phase 2)
-    REJECTED = "rejected"  # promotion, technical analysis, small move, or not market news
+    HELD = "held"  # sensitive, just stored: on its way to a human (never to "queued" alone)
+    REJECTED = "rejected"  # advertising, small move, not market news … or a human said no
     THROTTLED = "throttled"  # the source produced an abnormal burst
     STALE = "stale"  # older than MAX_ARTICLE_AGE_HOURS when first seen
     EXPIRED = "expired"  # older than MAX_ARTICLE_AGE_HOURS when its turn to publish came
-    SKIPPED = "skipped"  # over MAX_POSTS_PER_RUN for too long, or publishing is not allowed
+    SKIPPED = "skipped"  # its market is switched off (/markets), or publishing is not allowed
     FAILED = "failed"  # publishing failed permanently
     UNCERTAIN = "uncertain"  # the send may or may not have happened: never re-sent automatically
 
@@ -75,7 +77,7 @@ class PublishMode(StrEnum):
 
     DRY_RUN = "dry_run"  # default: everything but the send; posts are printed
     TEST = "test"  # send to WANGER_TRADE_TELEGRAM_TEST_CHANNEL_ID only
-    MAIN = "main"  # refused until Phase 2 (translation) and the owner's go
+    MAIN = "main"  # the main channel: checked Persian posts only, switched on by the owner
 
 
 class JobStatus(StrEnum):
@@ -89,7 +91,22 @@ class JobStatus(StrEnum):
 class Stage(StrEnum):
     INGEST = "ingest"
     CLASSIFY = "classify"
+    AI = "ai"  # Persian summary + guards + scores
+    REVIEW = "review"  # human decisions
     PUBLISH = "publish"
+
+
+class SummaryOrigin(StrEnum):
+    AI = "ai"
+    REWRITE = "rewrite"
+    HUMAN = "human"
+
+
+class ReviewAction(StrEnum):
+    APPROVE = "approve"
+    PUBLISH = "publish"
+    EDIT = "edit"
+    REJECT = "reject"
 
 
 class RunStatus(StrEnum):

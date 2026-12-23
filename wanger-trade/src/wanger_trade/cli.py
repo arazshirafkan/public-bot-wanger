@@ -4,7 +4,8 @@ run-once [--dry-run]   one full pass: fetch → process → publish (the GitHub 
 sources list           the sources of config/sources.yaml (+ health from the database, if any)
 sources test [ids]     live-test feeds: robots.txt, fetch, parse, classify a sample (no database)
 seed                   write config/markets.yaml and config/sources.yaml into the database
-validate-config        load and validate config/*.yaml
+validate-config        load and validate config/*.yaml and prompts/*.md
+ai-check               one real Gemini call on a made-up item: key, model and quota
 migrate [upgrade|downgrade] [revision]   alembic (same as `alembic upgrade head`)
 serve                  the always-on server: a run every minute + heartbeat (deploy/)
 health                 exit 1 unless the server's heartbeat is fresh
@@ -302,13 +303,75 @@ async def _seed(settings: Settings, _args: argparse.Namespace) -> int:
 
 
 def _validate_config(settings: Settings, _args: argparse.Namespace) -> int:
+    from wanger_trade.ai.prompts import PromptError, PromptLibrary
+
     config = _load(settings)
+    try:
+        prompts = PromptLibrary.load(settings.prompts_dir)
+        for operation in ("summarize", "verify", "rewrite"):
+            prompts.get(operation, config.pipeline.ai.output_language)
+    except PromptError as exc:
+        _out(f"✖ prompts: {exc}")
+        return EXIT_SETUP
+    verified = sum(1 for n in config.glossary.names if n.verified)
     _out(
         f"✔ config OK: {len(config.markets.markets)} markets, "
         f"{len(config.markets.assets)} assets, {len(config.events.events)} event types, "
         f"{len(config.active_sources)}/{len(config.sources.sources)} sources active; "
+        f"glossary {len(config.glossary.names)} names ({verified} verified); "
+        f"prompts {', '.join(prompts.versions)}; "
+        f"AI {'on' if config.pipeline.ai.enabled else 'off'} "
+        f"(key {'set' if settings.gemini_api_key else 'not set'}); "
         f"publish mode {settings.publish_mode.value}"
     )
+    return EXIT_OK
+
+
+AI_CHECK_ITEM = {
+    "id": "check",
+    "language": "en",
+    "market": "macro",
+    "text": (
+        "Exampleland inflation rises to 2.1%\n\nConsumer prices in Exampleland rose 2.1% in "
+        "November from a year earlier, up from 1.9% in October, the statistics office said."
+    ),
+    "glossary": [],
+}
+
+
+async def _ai_check(settings: Settings, _args: argparse.Namespace) -> int:
+    """One real summarize call on a made-up report: is the key/model/quota working?
+    Nothing is stored or published. The key is never printed."""
+    import httpx
+
+    from wanger_trade.ai.gemini import GeminiProvider
+    from wanger_trade.ai.prompts import PromptLibrary
+    from wanger_trade.ai.provider import AIError
+
+    config = _load(settings)
+    if settings.gemini_api_key is None:
+        _out("✖ WANGER_TRADE_GEMINI_API_KEY is not set")
+        return EXIT_SETUP
+    ai = config.pipeline.ai
+    async with httpx.AsyncClient(timeout=ai.timeout_seconds) as http:
+        provider = GeminiProvider(
+            settings.gemini_api_key, http, ai, PromptLibrary.load(settings.prompts_dir)
+        )
+        try:
+            result = await provider.summarize(
+                [AI_CHECK_ITEM],
+                event_types=["economic_data", "other"],
+            )
+        except AIError as exc:
+            _out(f"✖ AI check failed ({exc.status}): {str(exc)[:300]}")
+            return EXIT_SETUP
+    article = result.data.articles[0] if result.data.articles else None
+    _out(
+        f"✔ AI works: model {result.usage.model}, prompt {result.usage.prompt_version}, "
+        f"{result.usage.input_tokens} in / {result.usage.output_tokens} out tokens"
+    )
+    if article is not None:
+        _out(f"  {article.title}\n  {article.summary}")
     return EXIT_OK
 
 
@@ -361,7 +424,8 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser("seed", help="write markets and sources into the database")
     sub.add_parser("serve", help="always-on server: a run every minute + heartbeat")
     sub.add_parser("health", help="is the always-on server's heartbeat fresh? (exit 0/1)")
-    sub.add_parser("validate-config", help="load and validate config/*.yaml")
+    sub.add_parser("validate-config", help="load and validate config/*.yaml and prompts/*.md")
+    sub.add_parser("ai-check", help="one real Gemini call on a made-up item (key/quota check)")
     sub.add_parser("db-check", help="is the database at the latest migration?")
     mig = sub.add_parser("migrate", help="alembic upgrade (default) or downgrade")
     mig.add_argument("direction", nargs="?", choices=["upgrade", "downgrade"], default="upgrade")
@@ -392,6 +456,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             return _run(_health(settings, args))
         if args.command == "validate-config":
             return _validate_config(settings, args)
+        if args.command == "ai-check":
+            return _run(_ai_check(settings, args))
         if args.command == "db-check":
             return _run(_db_check(settings, args))
         if args.command == "migrate":

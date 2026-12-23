@@ -1,18 +1,18 @@
-"""The Phase 1 channel post: the original headline with its assets, time, status and source.
+"""The channel post: headline, summary, assets, figures, time, status and source.
 
-Every value from a feed is escaped; the link is an ``<a>`` only for http(s) URLs. The last line
-(news, not advice), the source and its link are never cut: only the headline gives way.
-Phase 2 replaces the original headline with the checked Persian text and adds the summary and the
-"actual | forecast | previous" line.
+Every value from a feed or the AI is escaped; the link is an ``<a>`` only for http(s) URLs. The
+last line (news, not advice), the source and its link are never cut: the summary gives way first,
+then the headline. Without an AI there is no summary and the headline is the original one.
 """
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+import re
+from collections.abc import Mapping, Sequence
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
-from wanger_trade.domain.text import to_persian_digits
+from wanger_trade.domain.text import to_persian_digits, truncate
 from wanger_trade.formatting.telegram_html import esc, link, utf16_len
 
 MAX_HASHTAGS = 3
@@ -33,6 +33,22 @@ def local_time(when: datetime, tz: ZoneInfo) -> str:
     return to_persian_digits(when.astimezone(tz).strftime("%H:%M")) + " تهران"
 
 
+FIGURES_FA = (("actual", "واقعی"), ("forecast", "پیش‌بینی"), ("previous", "قبلی"))
+
+
+def figures_line(figures: Mapping[str, str]) -> str | None:
+    """``📊 واقعی: … | پیش‌بینی: … | قبلی: …`` with only the parts the source states."""
+    if not figures.get("actual"):
+        return None
+    parts = [f"{name}: {esc(figures[key])}" for key, name in FIGURES_FA if figures.get(key)]
+    return "📊 " + " | ".join(parts)
+
+
+def paragraphs(text: str) -> str:
+    parts = [p.strip() for p in re.split(r"\n\s*\n", text.strip()) if p.strip()]
+    return "\n\n".join(esc(p) for p in parts)
+
+
 def render_post(
     *,
     icon: str,
@@ -45,12 +61,17 @@ def render_post(
     url: str,
     hashtags: Sequence[str],
     tz: ZoneInfo,
+    summary: str = "",
+    figures: Mapping[str, str] | None = None,
     limit: int = 4096,
 ) -> str:
     """``dated=False``: the source gave no time, so the time we saw the item is named as such."""
     tail: list[str] = []
     if assets:
         tail.append(f"🏷 دارایی: {esc(', '.join(assets))}")
+    data = figures_line(figures or {})
+    if data:
+        tail.append(data)
     tail += [
         f"🕒 {'زمان' if dated else 'زمان دریافت'}: {local_time(when, tz)}",
         f"📌 وضعیت: {STATUS_OFFICIAL if official else STATUS_EARLY}",
@@ -61,12 +82,16 @@ def render_post(
         tail.append(tags)
     end = "\n".join(tail) + f"\n\n{DISCLAIMER}"
 
-    def build(headline: str) -> str:
-        return f"{icon or DEFAULT_ICON} <b>{esc(headline)}</b>\n\n{end}"
+    def build(headline: str, body: str) -> str:
+        blocks = [f"{icon or DEFAULT_ICON} <b>{esc(headline)}</b>", paragraphs(body), end]
+        return "\n\n".join(b for b in blocks if b)
 
-    text = build(title)
+    text = build(title, summary)
+    while utf16_len(text) > limit and len(summary) > 40:
+        summary = truncate(summary, int(len(summary) * 0.8))
+        text = build(title, summary)
     while utf16_len(text) > limit and len(title) > 1:
         over = utf16_len(text) - limit
         title = title[: max(1, len(title) - max(1, over // 5) - 1)].rstrip()
-        text = build(title + "…")
+        text = build(title + "…", summary)
     return text
