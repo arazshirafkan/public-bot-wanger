@@ -392,3 +392,19 @@ class ReleaseStatus(StrEnum):
     ANNOUNCED = "announced"
     RELEASED = "released"
     UNCONFIRMED = "unconfirmed"  # only rumours or unverified reports so far
+
+
+class DissKind(StrEnum):
+    """``disses.kind`` (Phase 4, D-41): what a source says happened between two artists."""
+
+    DISS = "diss"  # a diss track (or a diss in a song, an interview, a post)
+    DISS_RESPONSE = "diss_response"  # the text itself calls it an answer
+    BEEF = "beef"  # a feud, without one diss named
+
+
+class DissStatus(StrEnum):
+    """A diss is «تأییدشده» only on the claim's own sources (D-41); otherwise Unconfirmed —
+    never decided from similar texts or a guess (spec §11)."""
+
+    CONFIRMED = "confirmed"
+    UNCONFIRMED = "unconfirmed"

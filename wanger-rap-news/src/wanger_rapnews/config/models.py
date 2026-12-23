@@ -4,7 +4,7 @@
 from __future__ import annotations
 
 import re
-from typing import Literal
+from typing import Any, Literal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -448,6 +448,191 @@ class IntelligenceConfig(_Strict):
         return self
 
 
+def _category_keys(values: dict[str, Any], what: str) -> None:
+    known = {c.value for c in Category}
+    unknown = sorted(set(values) - known)
+    if unknown:
+        raise ValueError(f"{what}: unknown categories {', '.join(unknown)}")
+
+
+_LINES = {v.value for v in Verification}
+
+
+class ImportanceConfig(_Strict):
+    """Phase 4 (spec §11; docs/DECISIONS.md D-37): an event's importance, 0–100, as the
+    weighted mean of its signals (each 0–100). It orders news and gates breaking news; the
+    artist's ``news_priority_score`` is a news priority only, never a measure of artistic
+    worth. A signal that is missing (no AI score) leaves the mean instead of counting as 0."""
+
+    enabled: bool = True
+    weights: dict[str, float] = Field(
+        default_factory=lambda: {
+            "category": 30.0,
+            "artist": 25.0,
+            "sources": 15.0,
+            "verification": 15.0,
+            "source_priority": 5.0,
+            "ai": 10.0,
+        }
+    )
+    #: per rule category (0–100); an event takes its highest
+    category_scores: dict[str, int] = Field(default_factory=dict)
+    default_category_score: int = Field(20, ge=0, le=100)
+    #: when no verified, active artist is linked (a candidate never raises importance)
+    default_artist_priority: int = Field(30, ge=0, le=100)
+    #: this many independent origins give the full "sources" signal
+    sources_full: int = Field(4, ge=1, le=50)
+    verification_scores: dict[str, int] = Field(
+        default_factory=lambda: {
+            "official": 100,
+            "confirmed": 90,
+            "reported": 60,
+            "conflicting": 40,
+            "rumor": 20,
+            "unverified": 10,
+        }
+    )
+
+    @model_validator(mode="after")
+    def _check(self) -> ImportanceConfig:
+        allowed = {"category", "artist", "sources", "verification", "source_priority", "ai"}
+        unknown = sorted(set(self.weights) - allowed)
+        if unknown:
+            raise ValueError(f"importance.weights: unknown signals {', '.join(unknown)}")
+        if any(w < 0 for w in self.weights.values()) or not any(self.weights.values()):
+            raise ValueError("importance.weights: non-negative, and at least one above 0")
+        _category_keys(self.category_scores, "importance.category_scores")
+        if any(not 0 <= v <= 100 for v in self.category_scores.values()):
+            raise ValueError("importance.category_scores: 0–100")
+        if set(self.verification_scores) - _LINES or any(
+            not 0 <= v <= 100 for v in self.verification_scores.values()
+        ):
+            raise ValueError("importance.verification_scores: the six states, 0–100")
+        return self
+
+
+class BreakingConfig(_Strict):
+    """Phase 4 (D-38): «🚨 خبر فوری». Only an important, fresh event whose line is strong
+    enough (never a rumour or a single unconfirmed report: golden rule 1), at most so many an
+    hour and a day per channel language."""
+
+    enabled: bool = True
+    min_importance: int = Field(75, ge=0, le=100)
+    lines: list[Verification] = Field(
+        default_factory=lambda: [Verification.OFFICIAL, Verification.CONFIRMED]
+    )
+    #: empty: any category
+    categories: list[str] = Field(default_factory=list)
+    max_age_minutes: float = Field(180, gt=0)
+    max_per_hour: int = Field(2, ge=0)
+    max_per_day: int = Field(6, ge=0)
+    #: an event that becomes breaking after its post went out gets «🚨» in place (an edit)
+    edit_published: bool = True
+
+    @model_validator(mode="after")
+    def _check(self) -> BreakingConfig:
+        _category_keys(dict.fromkeys(self.categories, 0), "breaking.categories")
+        bad = {Verification.RUMOR, Verification.UNVERIFIED, Verification.CONFLICTING}
+        if bad & set(self.lines):
+            raise ValueError("breaking.lines: a rumour or an unverified / conflicting event")
+        return self
+
+
+class TrendingConfig(_Strict):
+    """Phase 4 (D-39): names (artists, works, labels) talked about much more in the window than
+    in the baseline before it. Counted in independent origins of the events naming them."""
+
+    enabled: bool = True
+    window_hours: float = Field(6, gt=0, le=168)
+    baseline_days: float = Field(7, gt=0, le=60)
+    min_mentions: int = Field(3, ge=1)
+    min_ratio: float = Field(2.0, ge=1)
+    max_topics: int = Field(10, ge=1, le=50)
+    #: the collector stores a snapshot (``trending_topics``) this often
+    snapshot_minutes: float = Field(60, ge=5)
+    keep_days: int = Field(30, ge=1)
+
+    @model_validator(mode="after")
+    def _check(self) -> TrendingConfig:
+        if self.window_hours >= self.baseline_days * 24:
+            raise ValueError("trending.window_hours must be shorter than baseline_days")
+        return self
+
+
+class ReleasesConfig(_Strict):
+    """Phase 4 (D-40): release intelligence. A field (date, featured artists, producers, label,
+    platforms) is taken only from a sentence of the source that names the work; its status
+    follows the same rules as a claim's. A link's host names a platform."""
+
+    enabled: bool = True
+    #: host (or its parent domain) of a link → platform
+    platform_hosts: dict[str, str] = Field(
+        default_factory=lambda: {
+            "spotify.com": "Spotify",
+            "music.apple.com": "Apple Music",
+            "itunes.apple.com": "Apple Music",
+            "youtube.com": "YouTube",
+            "youtu.be": "YouTube",
+            "music.youtube.com": "YouTube Music",
+            "soundcloud.com": "SoundCloud",
+            "radiojavan.com": "Radio Javan",
+            "rj.app": "Radio Javan",
+            "deezer.com": "Deezer",
+            "tidal.com": "Tidal",
+            "music.yandex.ru": "Yandex Music",
+            "music.yandex.com": "Yandex Music",
+            "vk.com": "VK",
+            "zvuk.com": "Zvuk",
+            "bandcamp.com": "Bandcamp",
+        }
+    )
+    #: a platform as written in a text (lower case) → its name
+    platform_names: dict[str, str] = Field(
+        default_factory=lambda: {
+            "spotify": "Spotify",
+            "اسپاتیفای": "Spotify",
+            "спотифай": "Spotify",
+            "apple music": "Apple Music",
+            "اپل موزیک": "Apple Music",
+            "youtube": "YouTube",
+            "یوتیوب": "YouTube",
+            "ютуб": "YouTube",
+            "soundcloud": "SoundCloud",
+            "ساندکلاد": "SoundCloud",
+            "radio javan": "Radio Javan",
+            "رادیو جوان": "Radio Javan",
+            "رادیوجوان": "Radio Javan",
+            "deezer": "Deezer",
+            "tidal": "Tidal",
+            "яндекс музыка": "Yandex Music",
+            "yandex music": "Yandex Music",
+            "вк": "VK",
+            "звук": "Zvuk",
+            "bandcamp": "Bandcamp",
+        }
+    )
+    releases_list_limit: int = Field(15, ge=1, le=50)
+
+
+class DissesConfig(_Strict):
+    """Phase 4 (D-41): a diss or a beef exists only where a source SAYS so (a claim of kind
+    diss / beef with its verbatim quote) — never from similar texts or a guess. It is «تأییدشده»
+    only when that claim's line is in ``confirm_lines``; otherwise «تأییدنشده» (Unconfirmed)."""
+
+    enabled: bool = True
+    confirm_lines: list[Verification] = Field(
+        default_factory=lambda: [Verification.OFFICIAL, Verification.CONFIRMED]
+    )
+    list_limit: int = Field(15, ge=1, le=50)
+
+    @model_validator(mode="after")
+    def _check(self) -> DissesConfig:
+        bad = {Verification.RUMOR, Verification.UNVERIFIED, Verification.CONFLICTING}
+        if bad & set(self.confirm_lines):
+            raise ValueError("disses.confirm_lines: only official / confirmed / reported")
+        return self
+
+
 class PipelineConfig(_Strict):
     telegram: TelegramConfig = Field(default_factory=TelegramConfig)
     albums: AlbumConfig = Field(default_factory=AlbumConfig)
@@ -465,6 +650,12 @@ class PipelineConfig(_Strict):
     articles: ArticlesConfig = Field(default_factory=ArticlesConfig)
     relevance: RelevanceConfig = Field(default_factory=RelevanceConfig)
     intelligence: IntelligenceConfig = Field(default_factory=IntelligenceConfig)
+    # ---- Phase 4 (spec §11): rap-specific
+    importance: ImportanceConfig = Field(default_factory=ImportanceConfig)
+    breaking: BreakingConfig = Field(default_factory=BreakingConfig)
+    trending: TrendingConfig = Field(default_factory=TrendingConfig)
+    releases: ReleasesConfig = Field(default_factory=ReleasesConfig)
+    disses: DissesConfig = Field(default_factory=DissesConfig)
 
 
 class SensitiveTopic(_Strict):

@@ -30,6 +30,8 @@ from wanger_rapnews.enums import (
     ChannelRole,
     ClaimKind,
     ClaimSlot,
+    DissKind,
+    DissStatus,
     EntityKind,
     EntityRole,
     EventState,
@@ -73,6 +75,8 @@ TRACK_KIND_VALUES = [k.value for k in WorkKind if not k.is_album]
 ALBUM_KIND_VALUES = [k.value for k in WorkKind if k.is_album]
 RELEASE_STATUS_VALUES = [s.value for s in ReleaseStatus]
 FACTS_STATUS_VALUES = ["pending", "done", "skipped", "failed"]
+DISS_KIND_VALUES = [k.value for k in DissKind]
+DISS_STATUS_VALUES = [s.value for s in DissStatus]
 #: exactly one of a post and an article (event members, embeddings)
 ONE_ITEM = "(telegram_post_id IS NULL) <> (article_id IS NULL)"
 
@@ -201,6 +205,8 @@ class TelegramPost(Base):
     source_deleted_at: Mapped[datetime | None] = mapped_column()
     processed_at: Mapped[datetime | None] = mapped_column()
     published_at: Mapped[datetime | None] = mapped_column()
+    #: Phase 4 (D-38): its event was breaking news when it went out (or became so): «🚨»
+    breaking_at: Mapped[datetime | None] = mapped_column()
     created_at: Mapped[datetime] = mapped_column(index=True)
     updated_at: Mapped[datetime] = mapped_column()
 
@@ -485,6 +491,8 @@ class Article(Base):
     fetched_at: Mapped[datetime] = mapped_column()
     processed_at: Mapped[datetime | None] = mapped_column()
     published_at: Mapped[datetime | None] = mapped_column()
+    #: Phase 4 (D-38): «🚨», as for posts
+    breaking_at: Mapped[datetime | None] = mapped_column()
     created_at: Mapped[datetime] = mapped_column(index=True)
     updated_at: Mapped[datetime] = mapped_column()
 
@@ -722,6 +730,8 @@ class Event(Base):
     #: Phase 4: importance (0–100) and the moment it was posted as breaking news
     importance: Mapped[int | None] = mapped_column(sa.Integer)
     breaking_at: Mapped[datetime | None] = mapped_column()
+    #: Phase 4 (D-37): the signals behind ``importance`` (shown in /event)
+    importance_details: Mapped[dict[str, Any] | None] = mapped_column(JSONType)
     first_seen_at: Mapped[datetime] = mapped_column()
     last_seen_at: Mapped[datetime] = mapped_column()
     created_at: Mapped[datetime] = mapped_column()
@@ -863,3 +873,63 @@ class Embedding(Base):
     text_hash: Mapped[str] = mapped_column(sa.String(64))
     vector: Mapped[list[float]] = mapped_column(EmbeddingType)
     created_at: Mapped[datetime] = mapped_column()
+
+
+# ---------------------------------------------------------------- Phase 4 (migration 0005)
+
+
+class TrendingTopic(Base):
+    """A snapshot of what is trending (spec §6 ``trending_topics``; D-39): one row per name and
+    snapshot, written by the collector every ``trending.snapshot_minutes``."""
+
+    __tablename__ = "trending_topics"
+    __table_args__ = (
+        sa.CheckConstraint(_in("entity_kind", ENTITY_KIND_VALUES), name="entity_kind"),
+        sa.Index("ix_trending_topics_scene_computed_at", "scene", "computed_at"),
+    )
+    id: Mapped[int] = mapped_column(BigId, primary_key=True, autoincrement=True)
+    scene: Mapped[str] = mapped_column(sa.String(8))
+    entity_kind: Mapped[str] = mapped_column(sa.String(16))
+    entity_id: Mapped[int] = mapped_column(BigId)
+    name: Mapped[str] = mapped_column(sa.String(300))
+    window_hours: Mapped[float] = mapped_column(sa.Float)
+    #: independent origins naming it in the window, and the baseline's rate for that length
+    mentions: Mapped[int] = mapped_column(sa.Integer)
+    baseline: Mapped[float] = mapped_column(sa.Float)
+    score: Mapped[float] = mapped_column(sa.Float)
+    rank: Mapped[int] = mapped_column(sa.Integer)
+    events: Mapped[list[int]] = mapped_column(JSONType)
+    computed_at: Mapped[datetime] = mapped_column()
+
+
+class Diss(Base):
+    """A diss or a beef a source reported (D-41): one row per event with a diss / beef claim.
+    ``status`` is «confirmed» only when that claim's line is official or confirmed; otherwise
+    «unconfirmed» — never decided from similar texts or a guess (spec §11)."""
+
+    __tablename__ = "disses"
+    __table_args__ = (
+        sa.UniqueConstraint("event_id"),
+        sa.CheckConstraint(_in("kind", DISS_KIND_VALUES), name="kind"),
+        sa.CheckConstraint(_in("status", DISS_STATUS_VALUES), name="status"),
+        sa.Index("ix_disses_scene_first_seen_at", "scene", "first_seen_at"),
+    )
+    id: Mapped[int] = mapped_column(BigId, primary_key=True, autoincrement=True)
+    scene: Mapped[str] = mapped_column(sa.String(8))
+    event_id: Mapped[int] = mapped_column(BigId, sa.ForeignKey("events.id"))
+    #: who dissed whom, as the claim and its quote say (None: the text does not name them)
+    from_artist_id: Mapped[int | None] = mapped_column(
+        BigId, sa.ForeignKey("artists.id"), index=True
+    )
+    to_artist_id: Mapped[int | None] = mapped_column(BigId, sa.ForeignKey("artists.id"), index=True)
+    kind: Mapped[str] = mapped_column(sa.String(16))
+    status: Mapped[str] = mapped_column(sa.String(16))
+    #: the claim it stands on and its line (official … unverified)
+    claim_id: Mapped[int | None] = mapped_column(BigId, sa.ForeignKey("claims.id"))
+    line: Mapped[str | None] = mapped_column(sa.String(16))
+    origins: Mapped[int] = mapped_column(sa.Integer, server_default="0")
+    #: the diss track, when the text names it
+    track_id: Mapped[int | None] = mapped_column(BigId, sa.ForeignKey("tracks.id"))
+    first_seen_at: Mapped[datetime] = mapped_column()
+    created_at: Mapped[datetime] = mapped_column()
+    updated_at: Mapped[datetime] = mapped_column()

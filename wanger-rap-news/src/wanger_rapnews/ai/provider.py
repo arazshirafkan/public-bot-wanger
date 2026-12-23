@@ -7,7 +7,7 @@ published (docs/DECISIONS.md D-07)."""
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Protocol
+from typing import Literal, Protocol
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -112,6 +112,15 @@ class FactWork(_Out):
     title: str = Field(min_length=1, max_length=300)
     kind: WorkKind
     artist: str | None = Field(None, max_length=100)
+    # ---- Phase 4 release intelligence (D-40): each only as the source writes it, and only
+    # when ``quote`` (copied word for word, and naming the work) holds it
+    status: Literal["released", "announced"] | None = None
+    release_date: str | None = Field(None, max_length=80)
+    featured: list[str] = Field(default_factory=list, max_length=10)
+    producers: list[str] = Field(default_factory=list, max_length=10)
+    label: str | None = Field(None, max_length=100)
+    platforms: list[str] = Field(default_factory=list, max_length=10)
+    quote: str | None = Field(None, max_length=600)
 
 
 class FactClaim(_Out):

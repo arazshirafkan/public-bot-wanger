@@ -227,3 +227,71 @@ intelligence:                    # Phase 3 (D-29 … D-36): events, semantic dup
   status_icons: true             # 🟢 🔵 🟡 🟠 🔴 ⚠️ after the status label
   events_list_limit: 15
   artists_list_limit: 25
+
+# ---- Phase 4 (spec §11): rap-specific -----------------------------------------------------
+importance:                      # D-37: 0–100 per event; orders news, gates breaking news
+  enabled: true
+  # the weighted mean of the signals (each 0–100); a missing signal (no AI score) is left out
+  weights: {category: 30, artist: 25, sources: 15, verification: 15, source_priority: 5, ai: 10}
+  category_scores:               # the event takes its highest category
+    death: 100
+    arrest: 90
+    release_from_custody: 85
+    album: 80
+    legal: 75
+    diss: 75
+    new_release: 70
+    diss_response: 70
+    beef: 70
+    injury: 70
+    ep: 65
+    single: 60
+    music_video: 60
+    collaboration: 60
+    award: 60
+    controversy: 55
+    contract: 55
+    label: 55
+    tour: 55
+    festival: 50
+    concert: 50
+    chart: 45
+    streaming: 40
+    documentary: 40
+    interview: 35
+    biography: 30
+    social_media: 25
+    other: 20
+  default_category_score: 20
+  default_artist_priority: 30    # no verified, active artist in the news (/artists priority)
+  sources_full: 4                # independent origins for the full "sources" signal
+  verification_scores: {official: 100, confirmed: 90, reported: 60, conflicting: 40, rumor: 20, unverified: 10}
+
+breaking:                        # D-38: «🚨 خبر فوری»
+  enabled: true                  # admins: /settings breaking off
+  min_importance: 75             # calibrate on real news (PLAN.md TODO)
+  lines: [official, confirmed]   # never a rumour or one unconfirmed report (golden rule 1)
+  categories: []                 # empty: any category
+  max_age_minutes: 180           # older news is not breaking
+  max_per_hour: 2                # per channel language
+  max_per_day: 6
+  edit_published: true           # became breaking after it went out: «🚨» added in place
+
+trending:                        # D-39: names talked about much more than usual
+  enabled: true
+  window_hours: 6
+  baseline_days: 7
+  min_mentions: 3                # independent origins in the window
+  min_ratio: 2.0                 # window vs. the baseline's rate for the same length of time
+  max_topics: 10
+  snapshot_minutes: 60           # the collector stores a snapshot in trending_topics
+  keep_days: 30
+
+releases:                        # D-40: release intelligence (platforms: defaults in config/models.py)
+  enabled: true
+  releases_list_limit: 15
+
+disses:                          # D-41: never from similarity or a guess; «تأییدنشده» without enough sources
+  enabled: true
+  confirm_lines: [official, confirmed]
+  list_limit: 15

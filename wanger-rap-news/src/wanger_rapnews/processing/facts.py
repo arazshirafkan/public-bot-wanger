@@ -8,6 +8,9 @@
 - The text's own rumour words (the rule classifier) make every claim of it a rumour, whatever
   the AI said (golden rule 1).
 - One claim per kind and slot per item (the first, or the one marked main); one main claim.
+- Phase 4 (D-40): a work's release details (status, date, featured artists, producers, label,
+  platforms) are kept only inside their own verbatim quote, and that quote must name the work
+  (unless the text names one work only) — the AI never ties a name to a work by itself.
 """
 
 from __future__ import annotations
@@ -15,7 +18,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 
-from wanger_rapnews.ai.provider import FactsOutput
+from wanger_rapnews.ai.provider import FactsOutput, FactWork
 from wanger_rapnews.config.models import IntelligenceConfig
 from wanger_rapnews.enums import ClaimKind, ClaimSlot, EntityRole, Stance, WorkKind
 from wanger_rapnews.processing.claims import claim_key, value_key
@@ -79,6 +82,32 @@ class CheckedClaim:
 
 
 @dataclass(frozen=True, slots=True)
+class CheckedRelease:
+    """What one item says about a work's release (Phase 4, D-40), every value verbatim."""
+
+    #: the work's title as kept in ``CheckedFacts.works``
+    title: str
+    status: str | None
+    release_date: str | None
+    featured: tuple[str, ...]
+    producers: tuple[str, ...]
+    label: str | None
+    platforms: tuple[str, ...]
+    quote: str
+    hedged: bool
+
+    def is_empty(self) -> bool:
+        return not (
+            self.status
+            or self.release_date
+            or self.featured
+            or self.producers
+            or self.label
+            or self.platforms
+        )
+
+
+@dataclass(frozen=True, slots=True)
 class CheckedFacts:
     artists: list[tuple[str, EntityRole]] = field(default_factory=list)
     labels: list[str] = field(default_factory=list)
@@ -87,6 +116,8 @@ class CheckedFacts:
     claims: list[CheckedClaim] = field(default_factory=list)
     #: what was dropped and why (kept in the job's details for the admins)
     dropped: list[str] = field(default_factory=list)
+    #: Phase 4: release details of the works above
+    releases: list[CheckedRelease] = field(default_factory=list)
 
     def summary(self) -> dict[str, object]:
         return {
@@ -94,6 +125,7 @@ class CheckedFacts:
             "labels": len(self.labels),
             "works": len(self.works),
             "claims": len(self.claims),
+            "releases": len(self.releases),
             "dropped": self.dropped[:20],
         }
 
@@ -118,6 +150,7 @@ def check_facts(
     labels = _names(output.labels, source, "label", dropped)
     events = _names(output.events, source, "event", dropped)
     works: list[tuple[str, WorkKind, str | None]] = []
+    kept_works = []
     for work in output.works:
         title = work.title.strip()
         if not source.has(title):
@@ -127,6 +160,18 @@ def check_facts(
         if artist_name and not source.has(artist_name):
             artist_name = None
         works.append((title, work.kind, artist_name))
+        kept_works.append((title, work))
+    releases = [
+        release
+        for title, work in kept_works
+        if (
+            release := _release(
+                title, work, source, single=len(kept_works) == 1, hedged=rumor_in_text,
+                dropped=dropped,
+            )
+        )
+        is not None
+    ]  # fmt: skip
     claims: list[CheckedClaim] = []
     keys: set[str] = set()
     has_main = False
@@ -176,7 +221,68 @@ def check_facts(
         events=events[:limit],
         claims=claims,
         dropped=dropped,
+        releases=releases[:limit],
     )
+
+
+def _release(
+    title: str,
+    work: FactWork,
+    source: _Text,
+    *,
+    single: bool,
+    hedged: bool,
+    dropped: list[str],
+) -> CheckedRelease | None:
+    """The release details of one work, each inside the work's own verbatim quote."""
+    asked = (
+        work.status
+        or work.release_date
+        or work.featured
+        or work.producers
+        or work.label
+        or work.platforms
+    )
+    if not asked:
+        return None
+    quote = (work.quote or "").strip()
+    if len(_words(quote)) < MIN_QUOTE_WORDS or not source.has(quote):
+        dropped.append(f"release quote not in text: {title[:40]}")
+        return None
+    said = _Text.of(quote)
+    if not single and not said.has(title):
+        dropped.append(f"release quote does not name the work: {title[:40]}")
+        return None
+
+    def inside(value: str | None, what: str) -> str | None:
+        value = (value or "").strip()
+        if not value:
+            return None
+        if said.has(value):
+            return value[:100]
+        dropped.append(f"{what} not in release quote: {value[:40]}")
+        return None
+
+    def names(values: Sequence[str], what: str) -> tuple[str, ...]:
+        out: list[str] = []
+        for value in values:
+            kept = inside(value, what)
+            if kept and kept not in out:
+                out.append(kept)
+        return tuple(out)
+
+    release = CheckedRelease(
+        title=title,
+        status=work.status,
+        release_date=inside(work.release_date, "release date"),
+        featured=names(work.featured, "featured"),
+        producers=names(work.producers, "producer"),
+        label=inside(work.label, "label"),
+        platforms=names(work.platforms, "platform"),
+        quote=quote[:600],
+        hedged=hedged,
+    )
+    return None if release.is_empty() else release
 
 
 def _names(names: Sequence[str], source: _Text, what: str, dropped: list[str]) -> list[str]:
