@@ -50,6 +50,17 @@ intel job (collector): extract_facts → names / quotes checked against the item
    edit the published message in place
 ```
 
+Phase 4, rap intelligence (D-37 … D-41), inside the same refresh and publisher hooks:
+
+```
+refresh (collector): event line ──▶ importance (weighted signals) ──▶ diss row (diss / beef claims
+   only) ──▶ release fields of its works (evidence → per-field verdicts → columns only when
+   official / confirmed) ──▶ already published and now breaking? → «🚨» edit (key breaking:<item>)
+publish: before_publish → importance + breaking checks → the ITEM gets breaking_at → «🚨» header;
+   after_publish → the event's importance and mark
+collector step (hourly): trending snapshot per channel language → trending_topics
+```
+
 Roles (D-05): **app** (HTTP + the one Telegram reader), **worker** (inbox → albums → jobs → review
 cards), **scheduler** (stale claims → `uncertain`, stuck jobs, webhook check, purge; Phase 2: the
 collector, D-22). One process (`serve`) or one each (`docker-compose.yml`). PostgreSQL is the store
@@ -62,13 +73,13 @@ of record; Redis is optional and only wakes processes and paces sends (D-03).
 | `core/` | copies of Wanger's shared core (D-01): Bot API client, Telegram types, safe HTML, text, SimHash, chat refs, heartbeat, JSON logs, DB base | client only |
 | `config/` | `pipeline.yaml`, `classification.yaml`, `languages.yaml` (D-26), `terminology.yaml` (D-23) → pydantic models; `settings.py`: env (`WANGER_RAPNEWS_*`) | files |
 | `ingestion/` | inbox + `TelegramIngestionAdapter` (polling, webhook), extract, links, album buffer, ingest guard | DB |
-| `processing/` | normalize, dedup, classify, verification, transform, pipeline, review, deletions; Phase 3 pure modules `similarity.py`, `independence.py`, `claims.py`, `facts.py` | pure + services |
+| `processing/` | normalize, dedup, classify, verification, transform, pipeline, review, deletions; Phase 3 pure modules `similarity.py`, `independence.py`, `claims.py`, `facts.py`; Phase 4 pure modules `importance.py`, `trending.py`, `releases.py`, `disses.py` | pure + services |
 | `ai/` | `AIProvider` port, `GeminiProvider` (Phase 2), `NoAIProvider`, `FakeAIProvider`, versioned prompts, post-check, `AIService` (retries, budget, `ai_runs`; Phase 3: the embedding budget), terminology | provider |
-| `intelligence/` | Phase 3: `items.py` (a post or an article as one shape), `events.py` (embedding, clustering, semantic duplicates), `facts.py` (the facts job: registry, claims, evidence), `status.py` (verdicts, the event line, conflicts, raised lines, publisher hooks) | DB, AI |
+| `intelligence/` | Phase 3: `items.py` (a post or an article as one shape), `events.py` (embedding, clustering, semantic duplicates), `facts.py` (the facts job: registry, claims, evidence), `status.py` (verdicts, the event line, conflicts, raised lines, publisher hooks); Phase 4 `rap.py` (importance, breaking news, disses, releases; `TrendService`) | DB, AI |
 | `sources/` | Phase 2: SSRF guard, safe fetcher, robots.txt, feed and page parsers, URL canonicalisation, the collector | web |
 | `publishing/` | entities → HTML, caption/text fitting, Jinja2 templates, send planner, publisher, edits | Telegram |
-| `storage/` | SQLAlchemy models (30 tables), repositories (all SQL: `repositories.py`, Phase 3 `repositories_intel.py`), `Database` | DB |
-| `bot/` | middleware chain (private only → admins only), router, commands (`channels.py`, Phase 2 `sources.py`, Phase 3 `intel.py`), keyboards, notices | Telegram |
+| `storage/` | SQLAlchemy models (32 tables), repositories (all SQL: `repositories.py`, Phase 3 `repositories_intel.py`), `Database` | DB |
+| `bot/` | middleware chain (private only → admins only), router, commands (`channels.py`, Phase 2 `sources.py`, Phase 3 `intel.py`, Phase 4 `rap.py`), keyboards, notices | Telegram |
 | `destinations.py` | Phase 2 (D-26): the channel of each language, the chat a post was published in | DB |
 | `workers/`, `scheduler/` | job runner (backoff + jitter, dead letters), worker loop, housekeeping | DB |
 | `api/` | FastAPI: `GET/HEAD /health`, `POST /telegram/webhook`; docs pages off | HTTP |
@@ -166,6 +177,24 @@ added, D-16).
   (`PublishGate`): `before_publish` (hold / raise) and `after_publish` (the event's first
   publication; a line raised during the send gets its edit job).
 
+### 3.3 Phase 4: importance, breaking news, trends, releases and disses
+
+- **Importance** (D-37): the weighted mean of an event's signals (category, verified artists'
+  news priority, independent sources, line, source priority, the AI's score); a missing signal
+  leaves the mean. Stored with its parts (`events.importance_details`).
+- **Breaking news** (D-38): high importance + an official / confirmed line + a fresh event + room
+  under the per-language caps. Decided in `before_publish` (only the item is written there: the
+  collector locks event → items, the publisher items → event) or, once published, in the refresh
+  that raised the line (an in-place edit under `breaking:<item>`). Only items with a «📌» line;
+  `/settings breaking off`.
+- **Trends** (D-39): independent origins across all events naming an entity, window against the
+  baseline rate; `/trending` live, an hourly snapshot from the collector's periodic steps.
+- **Releases** (D-40): the facts job stores each item's verbatim release details as evidence on
+  the work; the refresh turns them into per-field verdicts (the claims' rules and origins) and
+  writes a column only when official or confirmed.
+- **Disses** (D-41): a row per event whose claims say diss / beef; «تأییدنشده» unless that claim
+  is official or confirmed; sides only as the text names them.
+
 ## 4. Telegram Bot API limitations (and the legal way around each)
 
 Checked against the official Bot API documentation and Bot FAQ. Nothing here uses an unofficial
@@ -218,6 +247,16 @@ Gemini API documentation):
 | An edited message shows Telegram's "edited" mark | A raised status line is the only automatic edit after publishing; each value once (D-33) | `edit_status_on_upgrade: false` |
 | A post published before a conflict was known cannot be "unpublished" | The admins are told; the line is never lowered automatically | The admin corrects it (Phase 5 `/correct`) |
 
+**Phase 4: limits of breaking news, trends and release data:**
+
+| Limitation | What the bot does | Legal way forward |
+|---|---|---|
+| Adding «🚨» after publishing is an edit: Telegram shows "edited", and subscribers get no new notification | One edit per item (`breaking:<item>`), only when the line was raised by a second source; never a second message | `breaking.edit_published: false`; or a separate short alert post (Phase 6 routing) |
+| A bot cannot pin or notify louder than a normal post | «🚨» is a header only; pinning is not used | An admin pins by hand |
+| The Bot API gives no stream counts, chart positions or views (golden rule 10) | Trends come from news coverage (independent origins), never from streams; a stream / chart number exists only as a claim of a source, with its time | An official platform API with its terms (owner's decision) |
+| Release dates in news are often partial («جمعه»، «ماه آینده») | Only full dates are read; partial ones stay as written in the evidence, never completed | — |
+| Platform links are read from the post's text and text links only | Buttons (inline keyboards) of forwarded posts are not read | — |
+
 **`TelegramIngestionAdapter`** (`ingestion/adapter.py`): `BotApiPolling` and `BotApiWebhook` today. A
 Telegram Client (MTProto) adapter would be one more class writing into `telegram_updates`
 (`via="mtproto"`) and filling `views` / `forwards`; nothing after the inbox changes. It needs the
@@ -265,8 +304,14 @@ the `pgvector/pgvector` image have it):
 - `embeddings` (one per item and model, with the text's hash; `vector` on PostgreSQL, JSON on
   SQLite).
 
-**Phase 4+ (design only; spec §6):** `corrections` (edit / delete / «⚠️ اصلاح خبر» history),
-`trending_topics` (window, score).
+**Phase 4** (migration `0005`, additive): `trending_topics` (scene, entity kind / id, name, window,
+mentions, baseline, score, rank, event ids, computed_at; 30 days), `disses` (scene, event UNIQUE,
+from / to artist, kind diss / diss_response / beef, status confirmed / unconfirmed, the claim, its
+line and origins, the track, first seen), `events.importance_details`, `breaking_at` on
+`telegram_posts` and `articles`. Works keep their release evidence and per-field verdicts in
+`facts`.
+
+**Phase 5+ (design only; spec §6):** `corrections` (edit / delete / «⚠️ اصلاح خبر» history).
 
 ## 6. Reliability
 
@@ -329,9 +374,10 @@ the `pgvector/pgvector` image have it):
   `labels` / `tracks` / `albums`; embeddings in pgvector; events (= clusters) and semantic
   duplicates across channels and sites; multi-source verification through claims and evidence;
   the six-state status line; `/artists`, `/artist`, `/events`, `/event`.
-- **Phase 4 — rap-specific:** importance score (0–100, configurable weights), breaking news (🚨),
-  trending windows, artist timelines, release intelligence, diss / beef timelines (a diss is never
-  declared without sources: `Unconfirmed`).
+- **Phase 4 — rap-specific (built, §3.3, D-37 … D-41):** importance score (0–100, configurable
+  weights), breaking news (🚨), trending windows, artist timelines, release intelligence, diss /
+  beef timelines (a diss is never declared without sources: `Unconfirmed`); `/trending`,
+  `/timeline`, `/releases`, `/release`, `/disses`, `/beef`.
 - **Phase 5 — quality and reports:** review level per category (automatic / semi / manual), the
   correction system, daily brief «🎤 Wanger Persian Rap Daily», weekly report, analytics, source
   health.

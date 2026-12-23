@@ -7,7 +7,7 @@
 | ۱ | کانال‌های منبع دستی ← مقصد: COPY کامل، آلبوم، لینک‌ها، Attribution، تکراری، ویرایش، بازبینی، توقف، دستورهای ادمین، `/health`، Docker | ✅ ساخته شد و مالک تأیید کرد (۱۴۰۵/۰۹/۳۰) |
 | ۲ | منابع عمومی (RSS/وب)، فیلتر ارتباط با رپ هر زبان، ترجمه، خلاصه، REWRITE/SUMMARIZE/SMART واقعی (Gemini)، فرهنگ اصطلاحات؛ به درخواست مالک: هر زبان یک کانال (D-26) | ✅ ساخته شد و مالک تأیید کرد (۱۴۰۵/۱۰/۰۲) |
 | ۳ | استخراج موجودیت‌ها، Story Clustering با pgvector، تکراری معنایی، تأیید چندمنبعی، Claim/Evidence | ✅ ساخته شد (۱۴۰۵/۱۰/۰۲؛ مالک: «تا فاز آخر بسازش») |
-| ۴ | خبر فوری، امتیاز اهمیت، ترند، Timeline هنرمند، Release و Diss Intelligence | فقط طراحی |
+| ۴ | خبر فوری، امتیاز اهمیت، ترند، Timeline هنرمند، Release و Diss Intelligence | ✅ ساخته شد (۱۴۰۵/۱۰/۰۲؛ مالک: «تا فاز آخر بسازش») |
 | ۵ | بازبینی کامل با سطح هر دسته، سیستم اصلاحیه، گزارش روزانه/هفتگی، آمار، سلامت منابع | فقط طراحی |
 | ۶ | داشبورد وب، چند مقصد و مسیریابی، زبان‌های بیشتر (فاز ۲: یک کانال برای هر زبان)، اتصال به «بات مادر» | فقط طراحی |
 
@@ -69,6 +69,36 @@
 - **دستورها:** `/artists`، `/artist`، `/events`، `/event`.
 - **دیتابیس:** مهاجرت `0004` با ۱۱ جدول تازه (`artists`، `artist_aliases`، `labels`، `tracks`، `albums`، `events`،
   `event_members`، `event_entities`، `claims`، `evidence`، `embeddings`)؛ افزودنی؛ روی PostgreSQL به pgvector نیاز دارد.
+
+## فاز ۴ — چه ساخته شد
+
+- **امتیاز اهمیت** (D-37): ۰ تا ۱۰۰ برای هر رویداد. میانگین وزن‌دار دسته، اولویت خبری هنرمند، منبع‌های مستقل،
+  وضعیت، اولویت منبع و امتیاز AI. وزن‌ها در `pipeline.yaml`‌اند و نشانهٔ غایب از میانگین بیرون می‌ماند.
+- **خبر فوری «🚨»** (D-38): فقط برای خبر رسمی یا تأییدشده، مهم و تازه. با دو سقف (ساعتی و روزانه) و کلید ادمین
+  `/settings breaking off`. موقع انتشار روی همان پیام می‌آید، یا بعد از منبع دوم با یک بار ویرایش پیام منتشرشده.
+- **ترند** (D-39): منبع‌های مستقل پنجره در برابر نرخ معمول. `/trending` و یک عکس ساعتی در `trending_topics`.
+- **خط زمانی هنرمند:** `/timeline`، با وضعیت هر خبر، «🚨» و «⚔️».
+- **Release Intelligence** (D-40): جزئیات انتشار هر اثر از نقل‌قول عینی. هر فیلد وضعیت خودش را دارد و فقط فیلد
+  رسمی یا تأییدشده به ستون می‌رود. تاریخ شمسی تبدیل می‌شود و پلتفرم از لینک‌ها هم خوانده می‌شود. دستورها:
+  `/releases` و `/release`.
+- **دیس و بیف** (D-41): فقط از ادعای صریح منبع ثبت می‌شود. بدون منبع کافی «تأییدنشده (Unconfirmed)» است. دستورها:
+  `/disses` و `/beef`.
+- **دیتابیس:** مهاجرت `0005`، افزودنی: دو جدول تازه (`trending_topics` و `disses`)، به‌علاوهٔ
+  `events.importance_details` و `breaking_at` روی پست‌ها و خبرها.
+
+## معیارهای پذیرش فاز ۴ (مشخصات §۱۱)
+
+| # | نیاز فاز ۴ | چطور بررسی شد |
+|---|---|---|
+| ۱ | امتیاز اهمیت ۰–۱۰۰ با وزن قابل تنظیم | `test_importance_is_the_weighted_mean_of_the_signals_it_has`، `test_a_missing_signal_leaves_the_mean_it_never_counts_as_zero` |
+| ۲ | Artist News Priority فقط برای ترتیب خبر | `test_a_second_source_makes_it_breaking_and_the_published_post_gets_the_mark` (اولویت ۹۵ در جزئیات اهمیت) |
+| ۳ | خبر فوری 🚨؛ هرگز شایعه | `test_an_official_post_goes_out_breaking_and_a_rumour_never_does`، `test_breaking_needs_importance_a_strong_line_a_fresh_event_and_room` |
+| ۴ | سقف و کلید خاموش | `test_the_caps_and_the_admins_switch` |
+| ۵ | ترند با پنجرهٔ قابل تنظیم | `test_trends_compare_the_window_with_the_baseline_rate`، `test_trending_names_and_the_artist_timeline`، `test_the_collector_stores_a_trending_snapshot` |
+| ۶ | Timeline هنرمند | `test_trending_names_and_the_artist_timeline` |
+| ۷ | Release Intelligence با وضعیت هر فیلد | `test_release_fields_each_with_its_status`، `test_one_source_reports_a_release_two_independent_ones_confirm_it`، `test_only_a_full_date_is_read` |
+| ۸ | دیس بدون منبع کافی `Unconfirmed` | `test_a_diss_is_unconfirmed_until_a_second_source`، `test_a_diss_stands_only_on_a_diss_or_beef_claim_and_needs_a_strong_line` |
+| ۹ | AI چیزی نمی‌سازد (قاعدهٔ ۲) | `test_release_details_are_kept_only_inside_the_works_own_quote`، `test_a_release_quote_must_be_in_the_text_and_name_its_work` |
 
 ## معیارهای پذیرش فاز ۳ (مشخصات §۷، §۱۱)
 
@@ -201,6 +231,14 @@
   پست‌های منتظرِ رویداد ادغام‌شده را خودکار «تکراری» نمی‌کند (ادمین رد می‌کند).
 - **فاز ۳:** جدا کردن یک خبر از رویدادی که اشتباهی به آن پیوسته (split) دستور ندارد؛ فعلاً `/approve` همان خبر را
   منتشر می‌کند.
+- **فاز ۴:** آستانهٔ خبر فوری (`breaking.min_importance` ۷۵) و وزن‌های اهمیت روی خبرهای واقعی کالیبره نشده‌اند.
+  جزئیات هر امتیاز در `events.importance_details` و `/event` هست؛ بعد از چند هفته از روی آن‌ها تنظیم شود.
+- **فاز ۴:** ترند و خط زمانی فقط نام‌هایی را می‌بینند که AI در خبرها پیدا کرده؛ بدون کلید Gemini هر دو خالی‌اند.
+- **فاز ۴:** وضعیت انتشار (`released` یا `announced`) برداشت AI از یک نقل‌قول عینی است. فقط با منبع رسمی یا دو منبع
+  مستقل به ستون می‌رود، ولی یک بررسی واژه‌ای (مثل «به‌زودی» و «soon») می‌تواند آن را محکم‌تر کند.
+- **فاز ۴:** ادمین هنوز نمی‌تواند فیلدهای یک اثر را دستی درست کند (مثل `/release a12 date …`)؛ فعلاً فقط از
+  منبع‌ها پر می‌شوند.
+- **فاز ۴:** متن `/help` به ۳۰۰۷ نویسه از سقف ۴۰۹۶ رسیده؛ دستورهای فاز ۵ و ۶ راهنما را چندبخشی می‌کنند.
 - فرهنگ اصطلاحات فقط برای فارسی است؛ اگر کانال روسی هم فرهنگ بخواهد، یک فهرست برای هر زبان (D-23).
 - `/status` درخواست خودش را هم «پردازش‌نشده» می‌شمارد (فقط ظاهری).
 - `views` و `forwards` خالی می‌مانند تا یک Telegram Client (MTProto) اضافه شود (فقط با تصمیم مالک؛ §۴).

@@ -46,7 +46,7 @@ docker compose up -d --build && curl http://127.0.0.1:8080/health
 
 - Layers: `processing/`, `publishing/fit.py`, `planner.py`, `ingestion/extract.py`, `links.py` and
   `normalize.py` are pure (no I/O). Services get ports (`ports.py`) injected; `runtime.py` is the only
-  composition root. SQL only in `storage/repositories.py` (Phase 3 also `repositories_intel.py`).
+  composition root. SQL only in `storage/repositories.py` (Phase 3+ also `repositories_intel.py`).
 - `core/` is a copy of Wanger News' core (D-01): fix a bug there AND in the other copies.
 - Every threshold and limit lives in `config/pipeline.yaml` / `classification.yaml` (defaults in
   `config/models.py`) — no magic numbers. Templates in `templates/`, prompts in `prompts/`.
@@ -108,3 +108,19 @@ docker compose up -d --build && curl http://127.0.0.1:8080/health
   place under its own send key (`status:<item>:<line>:<n>`), never as a correction message.
 - Facts and status-edit jobs (`intel`, `article_intel`) run in the collector (scheduler role,
   D-36), never in the worker. Tests: `FakeAIProvider.vectors` decides which texts are one news.
+
+## Phase 4 rules (importance, breaking news, trends, releases, disses)
+
+- Rap-specific logic lives in `intelligence/rap.py` (RapIntel, TrendService) on top of the pure
+  `processing/importance.py`, `trending.py`, `releases.py`, `disses.py`; it runs inside the status
+  service's transactions. Weights, thresholds and caps: `pipeline.yaml` (`importance`, `breaking`,
+  `trending`, `releases`, `disses`).
+- **Breaking news «🚨» never for a rumour or a single unconfirmed report** (golden rule 1): only
+  official / confirmed lines, high importance, a fresh event, under the caps (D-38). The publish
+  transaction writes only the ITEM's `breaking_at` (never the event row: lock order); a published
+  item gets «🚨» by one edit under its own key `breaking:<item>`. Only items with a «📌» line.
+- Artist news priority orders news only, never artistic worth; a candidate never raises importance.
+- Trends count independent origins across events (one channel = one origin); never streams.
+- Release fields: verbatim inside the work's own quote; a column only when official / confirmed;
+  only full dates are parsed (D-40). A diss only from a diss / beef claim; «تأییدنشده» unless that
+  claim is official / confirmed; sides never guessed (D-41).
