@@ -107,8 +107,33 @@ scoring:                         # importance and confidence, 0-100, explainable
   secondary_source_score: 60
   guard_scores: {passed: 100, after_rewrite: 80, human: 90, failed: 0}
   single_source_cap: 69          # one source that is not the company itself
+  two_source_cap: 89             # two independent sources; three or more: no cap
+  bonus_per_source: 8            # per further independent source
+  max_source_bonus: 24
+  confirmed_floor: 90            # an official source reports the same
+  contradicted_cap: 49           # sources disagree: always a human
   rumor_cap: 49                  # a rumour always goes to a human
   guard_failed_cap: 49
+
+stories:                         # one event in several outlets = one post (domain/stories.py)
+  enabled: true
+  window_hours: 48
+  min_text_overlap: 0.5          # chosen on real headlines: tests/fixtures/story_pairs.yaml
+  min_text_overlap_same_event: 0.3   # both: date, cancellation, server shutdown or layoffs
+  min_title_jaccard: 0.45
+  merge_before_ai: true          # a plain repeat costs no AI request
+  min_text_overlap_before_ai: 0.6
+  copied_text_jaccard: 0.8       # nearly the same text = one origin
+  figure_tolerance: 0.15         # "800" and "about 830" do not contradict each other
+  max_open: 1000
+  max_sources_shown: 3
+  # Reports that name the same outlet repeat its news: one origin. Names in sources.yaml count too.
+  cited_outlets: [Bloomberg, Reuters, Insider Gaming, Windows Central, The Verge, Variety, Famitsu,
+                  Giant Bomb, Axios, "Wall Street Journal", "New York Times", "Financial Times",
+                  Digital Foundry, MP1st, Kiwi Talkz, Billbil-kun, Dealabs, Nikkei, Game File]
+  game_aliases: {gta: grand theft auto, cod: call of duty, ff: final fantasy, re: resident evil,
+                 mgs: metal gear solid, botw: breath of the wild, totk: tears of the kingdom,
+                 rdr: red dead redemption, kotor: knights of the old republic, wow: world of warcraft}
 
 publish:
   max_posts_per_run: 5           # items per language and run; env WANGER_GAMING_MAX_POSTS_PER_RUN overrides

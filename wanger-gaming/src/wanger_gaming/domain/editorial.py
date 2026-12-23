@@ -46,6 +46,7 @@ def route(
     sensitive: list[str],
     confidence: int,
     importance: int,
+    story_notes: Sequence[str] = (),
 ) -> Route:
     review = ArticleStatus.PENDING_REVIEW
     if not guard_passed:
@@ -54,6 +55,8 @@ def route(
         return Route(review, "insufficient_information")
     if sensitive:
         return Route(review, "sensitive:" + ",".join(sensitive))
+    if story_notes:  # sources disagree, or the story is known as a rumour
+        return Route(review, story_notes[0])
     if confidence < NEVER_AUTO_BELOW:
         return Route(review, "low_confidence")
     mode = editorial.mode_for(event)
@@ -76,6 +79,10 @@ REASONS_FA = {
     "below_auto_threshold": "زیر آستانهٔ انتشار خودکار",
     "human_edit": "ویرایش انسانی (نیاز به تأیید)",
     "being_edited": "در حال ویرایش",
+    "contradiction": "منابع با هم اختلاف دارند",
+    "known_rumor": "این ماجرا تا حالا شایعه بوده و منبع رسمی تأییدش نکرده",
+    "story_rejected": "همین ماجرا قبلاً رد شده",
+    "split": "جدا شده از یک ماجرای دیگر",
     "ai_failed": "AI متن مبنا را نساخت",
 }
 EVENT_FA = {

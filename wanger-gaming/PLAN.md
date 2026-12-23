@@ -4,7 +4,7 @@
 |---|---|---|
 | 1 | skeleton, database + migrations, tested sources, normalization, classification, dedup, publishing to the **test** channel, CLI, workflow, tests | **done** (2026-12-23) |
 | 2 | AI, verified English base text, multi-language engine, human review, glossary of game names | **done** (2026-12-23) |
-| 3 | story clustering, several sources, contradictions, claims/evidence, release-date history | not started |
+| 3 | story clustering, several sources, contradictions, claims/evidence, release-date history | **done** (2026-12-23) |
 | 4 | free games and big sales, release calendar (free, permitted APIs only) | not started |
 | 5 | breaking, trends, digests, editorial rules, statistics, dashboard, always-on server, mother bot | not started |
 
@@ -43,7 +43,32 @@ A phase starts only when the owner says so.
 A rewrite adds up to 2 requests to its batch. On 2026-12-23 the feeds had 105 items of the last 24 hours
 that need a text (93 `publish`, 12 `held`).
 
+## Phase 3 — what exists
+
+- **Stories:** reports of one event within 48 hours are one story and one post. Roles: lead, support
+  (merged), update (posted as a reply to the lead), contradiction (a human decides). A plain repeat in
+  English is merged before the AI and costs no request.
+- **Several sources:** outlets of one owner, copied texts and reports that cite the same outlet count as
+  one origin. Confidence: one source ≤ 69, two ≤ 89, an official source ≥ 90, contradicted ≤ 49. A
+  post names up to three independent sources if they reported before it went out.
+- **Contradictions:** release date, number of people laid off, copies sold, deal value, denial of a rumour.
+  A lead that is not out yet is held; an approved post says "Reports differ" with every side.
+- **Claims and evidence:** each claim keeps the excerpt of every report that supports or denies it.
+- **Release history:** first date, more precise, delayed, earlier, cancelled, disputed; per platform when
+  the reports name different ones. `/game`, `/releases`.
+- **Commands:** `/stories`, `/story N`, `/split N`.
+
+Thresholds: `config/pipeline.yaml` → `stories`, chosen on 17 real pairs in
+`tests/fixtures/story_pairs.yaml` and looked over on 430 live items of 2026-12-23.
+
 ## Known limits
+
+- Matching is lexical, on the English texts. Two outlets that describe one event with few common words
+  stay two stories (two posts); a wrong merge is undone with `/split N`.
+- Confirmation counts independent *outlets that repeat each other's facts*, not eyewitnesses: a mistake
+  copied without naming its source looks independent.
+- The release history starts with this phase; earlier news is not filled in. A post that is already out
+  is not edited when more sources or a contradiction arrive.
 
 - **No real AI answer has been seen yet:** the build machine has no key. The prompts must be judged on
   the test channel (`ai-check`, then `test` mode) before any public channel opens.
@@ -52,9 +77,7 @@ that need a text (93 `publish`, 12 `held`).
 - Word lists (doubt, months) of the 13 languages were not reviewed by native speakers. A missing word
   rejects a good translation; it does not let a bad one through.
 - The names in `config/glossary.yaml` are unverified proposals and are not used.
-- The same event from several outlets is posted once per outlet until Phase 3 (clustering).
-- `/releases` and `/game` know only what this bot has published or stored; the history of delays is
-  Phase 3.
+- `/releases` and `/game` know only what this bot has read since it started.
 - No Persian source: neither candidate could be reached from the build machine.
 
 ## Dedup thresholds (`tests/fixtures/dedup_pairs.yaml`)
@@ -68,6 +91,6 @@ title: rapidfuzz `ratio` ≥ 92 on normalized titles of ≥ 4 tokens, with the s
 | same headline, an article and commas differ | yes | 98 | ratio |
 | "- publisher" / "- CEO" added at the end | yes | 97 | ratio |
 | different sales figure, year or version number | no | 98 | the numbers differ |
-| different game, same sentence | no | 90 | below 92 |
+| different game, same sentence | no | 90–94 | a word is swapped for an unlike one |
 | launch trailer / gameplay trailer | no | 84 | below 92 |
 | buyer and seller swapped | no | 83 | word order matters |

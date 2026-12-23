@@ -39,6 +39,8 @@ Read `PLAN.md` (phases, status) and `ARCHITECTURE.md` (design + ADRs) first.
   row: old translations never belong to a new text. A translation without a passed check (numbers,
   dates, names, certainty, then the AI check) is never published; an unavailable check is not a pass.
 - Local names are used only after a human verified them. No AI run in tests: `tests/fake_ai.py`.
+- One story, one post. Sources that disagree go to a human; the bot never picks a side. Outlets of one
+  owner, copies and reports citing one outlet are one origin; a rumour never confirms anything.
 - Everything free. Secrets only in `.env` / GitHub Secrets / the server's env file, prefixed
   `WANGER_GAMING_`. The owner's id is an environment variable, never code or an example file.
 - No name, keyword or template of another bot's topic in this folder.

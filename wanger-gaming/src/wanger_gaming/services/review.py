@@ -33,19 +33,22 @@ from wanger_gaming.domain.enums import (
     ArticleStatus,
     DeliveryStatus,
     ReviewAction,
+    Stage,
 )
 from wanger_gaming.domain.freshness import too_old
 from wanger_gaming.domain.guard import GuardReport
 from wanger_gaming.domain.normalize import url_policy
-from wanger_gaming.domain.scoring import confidence
 from wanger_gaming.domain.text import to_persian_digits, truncate
 from wanger_gaming.domain.urls import clean_link
+from wanger_gaming.formatting.post import difference_line
 from wanger_gaming.formatting.telegram_html import esc, link
 from wanger_gaming.services.ai_stage import BaseTextStage, source_text
 from wanger_gaming.services.context import RunContext
 from wanger_gaming.services.deliver import DeliveryService
 from wanger_gaming.services.languages import Rules
 from wanger_gaming.services.publish import settle
+from wanger_gaming.services.releases import record
+from wanger_gaming.services.stories import SPLIT, lead_confidence
 
 log = logging.getLogger("wanger_gaming.review")
 
@@ -58,6 +61,8 @@ ACTION_CODES = {
 }
 CODES = {action: code for code, action in ACTION_CODES.items()}
 PUBLISH_NOW_PRIORITY = 1000
+SPLIT_PRIORITY = 100
+WAITING = {ArticleStatus.PENDING_REVIEW.value, ArticleStatus.HELD.value}
 DECIDABLE = {
     ArticleStatus.PENDING_REVIEW.value,
     ArticleStatus.HELD.value,
@@ -70,6 +75,8 @@ OUTCOME_FA: dict[str, str] = {
     ReviewAction.PUBLISH: "📤 جلوتر از همه ترجمه و منتشر می‌شود",
     ReviewAction.REJECT: "❌ رد شد",
     "edited": "✏️ ویرایش شد — کارت تازه می‌آید",
+    "merged": "🧩 در خبر دیگری از همین ماجرا ادغام شد",
+    "split": "🧩 جدا شد — کارت تازه می‌آید",
     "expired": "⌛ منقضی شد (خبر قدیمی شد)",
 }
 NOT_ALLOWED = "اجازهٔ این کار را ندارید."
@@ -162,6 +169,7 @@ class ReviewService:
         issues = guard.describe(GuardReport.from_dict(base.guard if base else None))
         if issues:
             lines += ["", "⚠️ <b>ایرادهای بررسی</b>", *(f"• {esc(i)}" for i in issues)]
+        lines += await self._story_lines(repos, article)
         url = clean_link(article.url, url_policy(self._cfg.pipeline.dedup))
         lines += [
             "",
@@ -177,8 +185,30 @@ class ReviewService:
             lines.append(f"بعد از تأیید برای این زبان‌ها ترجمه می‌شود: {esc(languages or '—')}")
         return "\n".join(lines), preview is not None
 
+    async def _story_lines(self, repos: Repositories, article: Article) -> list[str]:
+        story = await repos.stories.get(article.story_id)
+        if story is None or len(story.reports) < 2:
+            return []
+        fa = to_persian_digits
+        lines = [
+            "",
+            f"🧩 ماجرا #{story.id}: {fa(str(len(story.reports)))} گزارش، "
+            f"{fa(str(story.independent_sources))} منبع مستقل"
+            + (" · منبع رسمی هم گفته" if story.confirmed else ""),
+        ]
+        if story.lead_article_id != article.id:
+            lines.append(
+                f"خبر اصلی ماجرا: #{story.lead_article_id}: {esc(truncate(story.title, 120))}"
+            )
+        if line := difference_line(self._rules["fa"], story.contradictions):
+            lines.append(line)
+        return lines
+
     async def send_cards(self, repos: Repositories, ctx: RunContext) -> int:
         await self.expire(repos, ctx)
+        for article_id in await repos.reviews.open_for_status(ArticleStatus.MERGED):
+            await self._close_cards(repos, ctx, article_id, "merged", None)
+        await repos.commit()
         recipients = self.recipients(ctx)
         cap = self._cfg.editorial.review.max_cards_per_run
         if cap == 0 or (not recipients and not ctx.dry_run):
@@ -316,6 +346,8 @@ class ReviewService:
                 await self._close_cards(repos, ctx, article.id, action.value, admin_id)
                 await repos.commit()
                 return "در بعضی زبان‌ها منتشر شده بود؛ بقیهٔ زبان‌ها متوقف شدند."
+            await repos.releases.forget(article.id)
+            await self._base.stories.rejected(repos, article)
             article.review_reason = f"rejected by {admin_id}"
             await repos.articles.set_status(
                 article, ArticleStatus.REJECTED, now, article.review_reason
@@ -329,7 +361,8 @@ class ReviewService:
                 return NO_DOUBT
             urgent = action is ReviewAction.PUBLISH
             priority = PUBLISH_NOW_PRIORITY if urgent else (article.importance_score or 50)
-            self._rescore_human(article)
+            await self._rescore_human(repos, article)
+            await record(repos, self._cfg, article, base)
             article.approved_by, article.approved_at = admin_id, now
             article.review_reason = None
             await repos.articles.set_status(
@@ -351,15 +384,38 @@ class ReviewService:
             article.id
         )
 
-    def _rescore_human(self, article: Article) -> None:
-        source = self._cfg.source(article.source_id)
-        score = confidence(
-            reliability=source.reliability_score if source else 50,
-            official_source=source is not None and source.official,
-            guard_state="human",
-            certainty=Certainty(article.certainty or Certainty.REPORT.value),
-            cfg=self._cfg.pipeline.scoring,
-        )
+    async def split(
+        self, repos: Repositories, ctx: RunContext, article_id: int, admin_id: int
+    ) -> str:
+        """/split: an item that was put into the wrong story gets its own."""
+        article = await repos.articles.get(article_id)
+        if article is None:
+            return "خبری با این شماره پیدا نشد."
+        sent = await repos.deliveries.of(article_id)
+        if article.status not in WAITING | {ArticleStatus.MERGED.value} or sent:
+            return f"فقط خبر ادغام‌شده یا منتظر تصمیم جدا می‌شود (وضعیت: {article.status})."
+        if self._too_old(article, ctx):
+            return "این خبر قدیمی شده و دیگر منتشر نمی‌شود."
+        if not await self._base.stories.split(repos, ctx, article):
+            return "این خبر، خبر اصلی ماجراست یا در ماجرایی نیست."
+        now = ctx.now()
+        article.review_reason = SPLIT
+        if article.base_text_id is None:  # merged before the AI saw it
+            await repos.articles.set_status(article, ArticleStatus.AI_PENDING, now, SPLIT)
+            await repos.jobs.enqueue(article.id, Stage.AI, now, SPLIT_PRIORITY, reset=True)
+            answer = "🧩 جدا شد؛ حالا متن خودش ساخته می‌شود."
+        else:
+            await self._rescore_human(repos, article)
+            await repos.articles.set_status(article, ArticleStatus.PENDING_REVIEW, now, SPLIT)
+            await self._close_cards(repos, ctx, article.id, SPLIT, admin_id)
+            answer = "🧩 جدا شد؛ کارت خودش را می‌فرستم."
+        await ctx.event(repos, "info", "admin_split", article=article.id, by=admin_id)
+        await repos.commit()
+        return answer
+
+    async def _rescore_human(self, repos: Repositories, article: Article) -> None:
+        story = await repos.stories.get(article.story_id)
+        score = lead_confidence(self._cfg, article, story, "human")
         article.confidence_score = score.value
         article.scores = {**(article.scores or {}), "confidence": score.as_dict()}
 
@@ -371,6 +427,7 @@ class ReviewService:
             return "دست‌کم یک زبان این خبر را فرستاده است؛ ویرایش دیگر به همه نمی‌رسد."
         if article.status == ArticleStatus.QUEUED.value:  # out of every queue until approved again
             article.review_reason = "being_edited"
+            await repos.releases.forget(article.id)
             await repos.articles.set_status(
                 article, ArticleStatus.PENDING_REVIEW, ctx.now(), "being_edited"
             )
@@ -484,7 +541,7 @@ class ReviewService:
         article.base_text_id = base.id
         article.certainty = certainty.value
         article.review_reason = "human_edit"
-        self._rescore_human(article)
+        await self._rescore_human(repos, article)
         await repos.articles.set_status(
             article, ArticleStatus.PENDING_REVIEW, ctx.now(), "human_edit"
         )

@@ -4,7 +4,8 @@ Per batch of ``ai.articles_per_call`` items:
 1. ``draft`` (one request): the structured English text;
 2. guard layer 1 (deterministic, domain/guard.py) → layer 2 (one ``verify`` request) for what
    passed → ONE ``rewrite`` (+ verify) for any issue → still failing: a human;
-3. certainty by rules, importance and confidence, sensitivity → ``queued`` (its deliveries are
+3. the story of the report (services/stories.py): a repeat is merged, without a post of its own;
+4. certainty by rules, importance and confidence, sensitivity → ``queued`` (its deliveries are
    opened, one per active language), ``pending_review`` or ``held``.
 
 Quota gone or provider down: the jobs go back unchanged and the stage stops. An item that keeps
@@ -40,6 +41,8 @@ from wanger_gaming.domain.text import truncate
 from wanger_gaming.services.budget import AICaller
 from wanger_gaming.services.context import RunContext
 from wanger_gaming.services.languages import Rules
+from wanger_gaming.services.releases import record
+from wanger_gaming.services.stories import StoryService, lead_confidence
 
 log = logging.getLogger("wanger_gaming.ai")
 RETRY_AFTER = timedelta(minutes=10)
@@ -50,6 +53,7 @@ class BaseReport:
     prepared: int = 0
     failed: int = 0
     expired: int = 0
+    merged: int = 0  # plain repeats, without an AI request
     routed: dict[str, int] = field(default_factory=dict)
 
     def as_dict(self) -> dict[str, Any]:
@@ -57,6 +61,7 @@ class BaseReport:
             "prepared": self.prepared,
             "failed": self.failed,
             "expired": self.expired,
+            "merged_before_ai": self.merged,
             "routed": dict(self.routed),
         }
 
@@ -130,6 +135,7 @@ class BaseTextStage:
         self._ai = config.pipeline.ai
         self._rules = rules
         self.platforms = PlatformNames(config.gaming)
+        self.stories = StoryService(config)
         self._event_types = [e.value for e in EventType]
 
     async def run(
@@ -169,6 +175,10 @@ class BaseTextStage:
                 )
                 await repos.jobs.finish(job, JobStatus.SKIPPED, now, error="expired")
                 report.expired += 1
+                continue
+            if await self.stories.merge_repeat(repos, ctx, article):
+                await repos.jobs.finish(job, JobStatus.DONE, now, details={"route": "merged"})
+                report.merged += 1
                 continue
             text = source_text(article, self._ai.max_input_chars_per_article)
             items.append(Item(job, article, guard.Source(text, self._rules[article.language])))
@@ -403,30 +413,44 @@ class BaseTextStage:
             age_hours=max(0.0, (now - article.effective_at) / timedelta(hours=1)),
             cfg=cfg.pipeline.scoring,
         )
-        confidence = scoring.confidence(
-            reliability=source.reliability_score if source else 50,
-            official_source=source is not None and source.official,
-            guard_state=("after_rewrite" if item.rewritten else "passed") if passed else "failed",
-            certainty=certainty,
-            cfg=cfg.pipeline.scoring,
+        sensitive = sensitive_reasons(
+            cfg.editorial,
+            events=[by_rules, *item.events],
+            rules_reason=item.rules_reason,
+            rumor=item.rumor,
+            accusation=draft.accusation,
         )
+        placement = await self.stories.place(
+            repos,
+            ctx,
+            article,
+            base,
+            draft,
+            figures=guard.figures(draft, item.source, self._rules["en"], cfg.pipeline.guard),
+            sensitive=sensitive,
+            guard_passed=passed,
+        )
+        state = ("after_rewrite" if item.rewritten else "passed") if passed else "failed"
+        confidence = lead_confidence(cfg, article, placement.story if placement else None, state)
         article.importance_score, article.confidence_score = importance.value, confidence.value
         article.scores = {
             "importance": importance.as_dict(),
             "confidence": confidence.as_dict(),
         }
+        if article.status == ArticleStatus.MERGED.value:
+            report.routed["merged"] = report.routed.get("merged", 0) + 1
+            await repos.jobs.finish(
+                item.job, JobStatus.DONE, now, details={"route": "merged", "base": base.id}
+            )
+            report.prepared += 1
+            return
         decision = route(
             editorial=cfg.editorial,
             event=event,
             guard_passed=passed,
             insufficient=draft.insufficient_information,
-            sensitive=sensitive_reasons(
-                cfg.editorial,
-                events=[by_rules, *item.events],
-                rules_reason=item.rules_reason,
-                rumor=item.rumor,
-                accusation=draft.accusation,
-            ),
+            sensitive=sensitive,
+            story_notes=placement.notes if placement else (),
             confidence=confidence.value,
             importance=importance.value,
         )
@@ -434,6 +458,7 @@ class BaseTextStage:
         await self._route(repos, article, decision.status, ctx, report)
         if decision.status is ArticleStatus.QUEUED:
             await repos.deliveries.open(article, languages, now, importance.value)
+            await record(repos, cfg, article, base)
         await repos.jobs.finish(
             item.job, JobStatus.DONE, now, details={"route": decision.reason, "base": base.id}
         )
