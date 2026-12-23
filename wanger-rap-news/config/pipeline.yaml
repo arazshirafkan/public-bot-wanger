@@ -39,6 +39,18 @@ review:
   max_cards_per_cycle: 10
   preview_chars: 900
   pending_list_limit: 10
+  # Phase 5 (D-42): the review level of each category — automatic | semi | manual.
+  #   automatic: published at once when nothing else needs a human (the Phase 1–4 behaviour)
+  #   semi:      the admins get the card; published after semi_delay_minutes unless one rejects it
+  #   manual:    waits for an admin's ✅
+  # The strictest of an item's categories wins; sensitive news, low scores, the post-check …
+  # still wait for a human at any level. death, arrest, legal, release_from_custody and injury
+  # are always manual (golden rule 8). Admins change a level with /review <category> <level>.
+  default_level: automatic
+  levels:
+    controversy: semi
+  semi_delay_minutes: 30
+  ai_categories: true            # the AI's categories count too (only ever stricter)
 
 worker:
   idle_seconds: 30
@@ -295,3 +307,34 @@ disses:                          # D-41: never from similarity or a guess; «ت�
   enabled: true
   confirm_lines: [official, confirmed]
   list_limit: 15
+
+# ---- Phase 5 (D-43 … D-46)
+corrections:                     # D-43: /correct <id> edit <text> | delete [reason] | <text>
+  delete_max_hours: 48           # Telegram deletes only within 48 hours; older → a withdrawal note
+  max_text_chars: 3000
+  list_limit: 10
+
+daily:                           # D-44: «🎤 Wanger Persian Rap Daily» in every channel (no AI)
+  enabled: true                  # admins: /settings daily off
+  time: "21:00"                  # in the channel's time zone (languages.yaml timezone)
+  min_items: 3                   # fewer news since the last brief: no brief that day
+  max_items: 10
+  window_hours: 24
+  headline_chars: 90
+
+weekly:                          # D-45: the weekly report — to the admins only
+  enabled: true                  # admins: /settings weekly off
+  weekday: 5                     # ISO: 1 = Monday … 5 = Friday … 7 = Sunday
+  time: "20:00"                  # the admins' time zone: the default language's timezone
+  top: 5
+
+analytics:                       # D-46: /analytics [days]
+  default_days: 7
+  max_days: 90
+  top: 10
+
+source_health:                   # D-46: /sourcehealth
+  window_days: 7
+  failure_streak: 3              # failed reads of a site in a row → ⚠️
+  silent_days: 7                 # nothing new for this long → 💤
+  list_limit: 30

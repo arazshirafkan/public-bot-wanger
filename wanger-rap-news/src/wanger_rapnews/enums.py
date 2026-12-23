@@ -93,6 +93,7 @@ class SendKind(StrEnum):
     EDIT = "edit"
     CORRECTION = "correction"
     ARTICLE = "article"  # Phase 2: a public-source item (headline + summary + excerpt + link)
+    DAILY = "daily"  # Phase 5: the daily brief of one channel («🎤 Wanger Persian Rap Daily»)
 
 
 class JobKind(StrEnum):
@@ -408,3 +409,50 @@ class DissStatus(StrEnum):
 
     CONFIRMED = "confirmed"
     UNCONFIRMED = "unconfirmed"
+
+
+# ------------------------------------------------------------------ Phase 5: review and reports
+
+
+class ReviewLevel(StrEnum):
+    """How much a human looks at one category's news first (Phase 5, D-42). An item of several
+    categories gets the strictest level; every other reason to review (sensitive, low scores,
+    the post-check …) still applies at any level."""
+
+    AUTOMATIC = "automatic"  # published at once when nothing else needs a human
+    SEMI = "semi"  # the admins get the card; published after a delay unless one rejects it
+    MANUAL = "manual"  # waits for an admin's ✅
+
+    @property
+    def rank(self) -> int:
+        return {"automatic": 0, "semi": 1, "manual": 2}[self.value]
+
+
+#: categories that are sensitive by nature (golden rule 8): always ``manual``, never lowered —
+#: neither in pipeline.yaml nor with /review (``processing/review_levels.py``)
+SENSITIVE_CATEGORIES = frozenset(
+    {
+        Category.DEATH,
+        Category.ARREST,
+        Category.LEGAL,
+        Category.RELEASE_FROM_CUSTODY,
+        Category.INJURY,
+    }
+)
+
+
+class CorrectionKind(StrEnum):
+    """``corrections.kind`` (Phase 5, D-43)."""
+
+    EDIT = "edit"  # /correct <id> edit <text>: the published message gets the admin's text
+    DELETE = "delete"  # /correct <id> delete: removed from the channel (or a withdrawal note)
+    NOTE = "note"  # /correct <id> <text>: a «⚠️ اصلاح خبر» reply under the original
+    SOURCE_EDIT = "source_edit"  # the source edited its post (CREATE_CORRECTION, Phase 1)
+    EDIT_FALLBACK = "edit_fallback"  # an edit could not be applied: the correction message
+
+
+class CorrectionStatus(StrEnum):
+    PENDING = "pending"
+    DONE = "done"  # done as asked
+    FALLBACK = "fallback"  # not possible as asked: the configured fallback was used
+    FAILED = "failed"  # neither worked (the admins were told)

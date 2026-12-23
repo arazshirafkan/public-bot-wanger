@@ -30,6 +30,8 @@ from wanger_rapnews.enums import (
     ChannelRole,
     ClaimKind,
     ClaimSlot,
+    CorrectionKind,
+    CorrectionStatus,
     DissKind,
     DissStatus,
     EntityKind,
@@ -77,6 +79,8 @@ RELEASE_STATUS_VALUES = [s.value for s in ReleaseStatus]
 FACTS_STATUS_VALUES = ["pending", "done", "skipped", "failed"]
 DISS_KIND_VALUES = [k.value for k in DissKind]
 DISS_STATUS_VALUES = [s.value for s in DissStatus]
+CORRECTION_KIND_VALUES = [k.value for k in CorrectionKind]
+CORRECTION_STATUS_VALUES = [s.value for s in CorrectionStatus]
 #: exactly one of a post and an article (event members, embeddings)
 ONE_ITEM = "(telegram_post_id IS NULL) <> (article_id IS NULL)"
 
@@ -209,6 +213,10 @@ class TelegramPost(Base):
     breaking_at: Mapped[datetime | None] = mapped_column()
     created_at: Mapped[datetime] = mapped_column(index=True)
     updated_at: Mapped[datetime] = mapped_column()
+    #: Phase 5 (D-42): a semi-automatic item is published at this moment unless an admin
+    #: decides first; (D-43) /correct … delete withdrew it (never edited or listed again)
+    auto_approve_at: Mapped[datetime | None] = mapped_column()
+    withdrawn_at: Mapped[datetime | None] = mapped_column()
 
 
 class PublishedPost(Base):
@@ -495,6 +503,9 @@ class Article(Base):
     breaking_at: Mapped[datetime | None] = mapped_column()
     created_at: Mapped[datetime] = mapped_column(index=True)
     updated_at: Mapped[datetime] = mapped_column()
+    #: Phase 5 (D-42, D-43): as for posts
+    auto_approve_at: Mapped[datetime | None] = mapped_column()
+    withdrawn_at: Mapped[datetime | None] = mapped_column()
 
 
 class Translation(Base):
@@ -931,5 +942,41 @@ class Diss(Base):
     #: the diss track, when the text names it
     track_id: Mapped[int | None] = mapped_column(BigId, sa.ForeignKey("tracks.id"))
     first_seen_at: Mapped[datetime] = mapped_column()
+    created_at: Mapped[datetime] = mapped_column()
+    updated_at: Mapped[datetime] = mapped_column()
+
+
+# ------------------------------------------------------------------ Phase 5 (migration 0006)
+
+
+class Correction(Base):
+    """Spec §6 ``corrections`` (D-43): every correction of a published item — an admin's
+    /correct (edit, delete, note) and the correction messages of source edits. ``status``:
+    done as asked, the configured fallback, or failed (the admins are told)."""
+
+    __tablename__ = "corrections"
+    __table_args__ = (
+        sa.CheckConstraint(_in("kind", CORRECTION_KIND_VALUES), name="kind"),
+        sa.CheckConstraint(_in("status", CORRECTION_STATUS_VALUES), name="status"),
+        sa.CheckConstraint(ONE_ITEM, name="one_item"),
+        sa.Index("ix_corrections_created_at", "created_at"),
+    )
+    id: Mapped[int] = mapped_column(BigId, primary_key=True, autoincrement=True)
+    telegram_post_id: Mapped[uuid.UUID | None] = mapped_column(
+        sa.Uuid, sa.ForeignKey("telegram_posts.id"), index=True
+    )
+    article_id: Mapped[uuid.UUID | None] = mapped_column(
+        sa.Uuid, sa.ForeignKey("articles.id"), index=True
+    )
+    kind: Mapped[str] = mapped_column(sa.String(16))
+    status: Mapped[str] = mapped_column(sa.String(16))
+    #: the admin's text (an edit or a note) or the reason of a deletion
+    text: Mapped[str | None] = mapped_column(sa.Text)
+    #: who asked (None: the bot itself, for a source edit)
+    admin_id: Mapped[int | None] = mapped_column(sa.BigInteger)
+    destination_chat_id: Mapped[int | None] = mapped_column(sa.BigInteger)
+    #: what happened: the messages edited / deleted, the note's message, the fallback used
+    result: Mapped[dict[str, Any] | None] = mapped_column(JSONType)
+    error: Mapped[str | None] = mapped_column(sa.Text)
     created_at: Mapped[datetime] = mapped_column()
     updated_at: Mapped[datetime] = mapped_column()

@@ -40,6 +40,7 @@ TABLES = {
     "admins", "channels", "source_channel_settings", "destination_settings", "telegram_posts",
     "published_posts", "processing_jobs", "ai_runs", "settings", "system_logs",
     "telegram_updates", "bot_messages", "locks",
+    "corrections",  # Phase 5 (D-43)
 }  # fmt: skip
 
 

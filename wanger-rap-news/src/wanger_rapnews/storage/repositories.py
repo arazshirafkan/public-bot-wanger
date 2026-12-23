@@ -51,6 +51,7 @@ from wanger_rapnews.storage.repositories_intel import (
     RapRepo,
     WorkRepo,
 )
+from wanger_rapnews.storage.repositories_review import CorrectionRepo, ReportRepo
 
 #: posts a newer copy is compared with (a failed post never reached the destination)
 SEEN_STATUSES = (
@@ -455,6 +456,20 @@ class PostRepo:
             .order_by(TelegramPost.published_at.desc())
             .limit(1)
         )
+
+    async def due_auto_approve(self, now: datetime, limit: int) -> list[uuid.UUID]:
+        """Phase 5 (D-42): semi-automatic posts whose moment has come (still waiting)."""
+        stmt = (
+            sa.select(TelegramPost.id)
+            .where(
+                TelegramPost.processing_status == PostStatus.PENDING_REVIEW.value,
+                TelegramPost.auto_approve_at.is_not(None),
+                TelegramPost.auto_approve_at <= now,
+            )
+            .order_by(TelegramPost.auto_approve_at)
+            .limit(limit)
+        )
+        return list((await self.s.scalars(stmt)).all())
 
 
 class PublishedRepo:
@@ -1390,6 +1405,20 @@ class ArticleRepo:
             .limit(1)
         )
 
+    async def due_auto_approve(self, now: datetime, limit: int) -> list[uuid.UUID]:
+        """Phase 5 (D-42): semi-automatic articles whose moment has come (still waiting)."""
+        stmt = (
+            sa.select(Article.id)
+            .where(
+                Article.status == ArticleStatus.PENDING_REVIEW.value,
+                Article.auto_approve_at.is_not(None),
+                Article.auto_approve_at <= now,
+            )
+            .order_by(Article.auto_approve_at)
+            .limit(limit)
+        )
+        return list((await self.s.scalars(stmt)).all())
+
 
 class AITextRepo:
     """``translations`` and ``summaries``: every AI text with its model and prompt (D-24)."""
@@ -1500,6 +1529,9 @@ class Repos:
         self.embeddings = EmbeddingRepo(session)
         # Phase 4
         self.rap = RapRepo(session)
+        # Phase 5 (repositories_review.py)
+        self.corrections = CorrectionRepo(session)
+        self.reports = ReportRepo(session)
 
     async def flush(self) -> None:
         await self.session.flush()

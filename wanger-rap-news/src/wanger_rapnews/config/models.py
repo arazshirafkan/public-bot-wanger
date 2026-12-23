@@ -10,12 +10,14 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from wanger_rapnews.enums import (
+    SENSITIVE_CATEGORIES,
     CaptionOverflow,
     Category,
     EditBehavior,
     EditFallback,
     Mode,
     Reliability,
+    ReviewLevel,
     SourceScope,
     Verification,
 )
@@ -23,6 +25,24 @@ from wanger_rapnews.enums import (
 
 class _Strict(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
+
+
+#: a time of day, 24 hours (Phase 5: the daily brief, the weekly report)
+TIME_OF_DAY = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
+
+
+def time_of_day(value: str, what: str) -> str:
+    if not TIME_OF_DAY.match(value):
+        raise ValueError(f"{what}: a time is HH:MM (24 hours), not {value!r}")
+    return value
+
+
+def time_zone(value: str, what: str) -> str:
+    try:
+        ZoneInfo(value)
+    except (ZoneInfoNotFoundError, ValueError):
+        raise ValueError(f"{what}: unknown time zone {value!r}") from None
+    return value
 
 
 class TelegramConfig(_Strict):
@@ -104,6 +124,36 @@ class ReviewConfig(_Strict):
     max_cards_per_cycle: int = Field(10, ge=0)
     preview_chars: int = Field(900, ge=100, le=3500)
     pending_list_limit: int = Field(10, ge=1, le=50)
+    # ---- Phase 5 (D-42): the review level of each category
+    #: automatic: published at once when nothing else needs a human; semi: the admins get the
+    #: card and it is published after ``semi_delay_minutes`` unless one rejects it; manual:
+    #: waits for an admin's ✅. An item of several categories gets the strictest level, and
+    #: every other reason (sensitive, low scores, the post-check …) applies at any level.
+    #: /review changes a level at runtime (stored in ``settings``, which wins).
+    default_level: ReviewLevel = ReviewLevel.AUTOMATIC
+    levels: dict[Category, ReviewLevel] = Field(default_factory=dict)
+    semi_delay_minutes: int = Field(30, ge=1, le=1440)
+    #: how many due semi-automatic items one worker cycle approves
+    semi_per_cycle: int = Field(20, ge=1, le=200)
+    #: the AI's categories (its classify answer) count too: they can only make review stricter
+    ai_categories: bool = True
+
+    @field_validator("levels")
+    @classmethod
+    def _sensitive_stay_manual(
+        cls, value: dict[Category, ReviewLevel]
+    ) -> dict[Category, ReviewLevel]:
+        lowered = sorted(
+            c.value
+            for c, level in value.items()
+            if c in SENSITIVE_CATEGORIES and level is not ReviewLevel.MANUAL
+        )
+        if lowered:
+            raise ValueError(
+                f"review.levels: {', '.join(lowered)} are sensitive news (golden rule 8): "
+                "always manual"
+            )
+        return value
 
 
 class WorkerConfig(_Strict):
@@ -245,6 +295,8 @@ class TemplatesConfig(_Strict):
     #: attribution (📰 source, 🔗 link to the article, CTA)
     article: str = "article.fa.html.j2"
     article_attribution: str = "article_attribution.fa.html.j2"
+    #: Phase 5 (D-44): the daily brief
+    daily: str = "daily.fa.html.j2"
 
 
 # ------------------------------------------------------------------ Phase 2: public sources
@@ -633,6 +685,82 @@ class DissesConfig(_Strict):
         return self
 
 
+# ------------------------------------------------------------------ Phase 5 (D-43 … D-46)
+
+
+class CorrectionsConfig(_Strict):
+    """``/correct`` (D-43): edit, delete or a «⚠️ اصلاح خبر» note."""
+
+    #: Telegram deletes a message only within 48 hours of sending it (Bot API deleteMessage):
+    #: an older one gets a withdrawal note instead — never more than 48
+    delete_max_hours: float = Field(48, gt=0, le=48)
+    #: the admin's text (an edit or a note)
+    max_text_chars: int = Field(3000, ge=50, le=3500)
+    list_limit: int = Field(10, ge=1, le=50)
+
+
+class DailyConfig(_Strict):
+    """The daily brief «🎤 Wanger Persian Rap Daily» (D-44): one message a day in every
+    channel, at ``time`` in the channel's time zone (languages.yaml ``timezone``). Only news
+    the channel already published, with its status and source; no AI."""
+
+    enabled: bool = True
+    time: str = "21:00"
+    #: fewer news than this since the last brief: no brief that day
+    min_items: int = Field(3, ge=1, le=20)
+    max_items: int = Field(10, ge=1, le=20)
+    #: the brief lists what the channel published since its last brief, at most this far back
+    window_hours: float = Field(24, gt=0, le=48)
+    headline_chars: int = Field(90, ge=30, le=200)
+
+    @field_validator("time")
+    @classmethod
+    def _time(cls, value: str) -> str:
+        return time_of_day(value, "daily.time")
+
+    @model_validator(mode="after")
+    def _items(self) -> DailyConfig:
+        if self.min_items > self.max_items:
+            raise ValueError("daily.min_items must not exceed daily.max_items")
+        return self
+
+
+class WeeklyConfig(_Strict):
+    """The weekly report (D-45): to the admins only, never to a channel. Its day and time are in
+    the admins' time zone: the default language's ``timezone`` (languages.yaml)."""
+
+    enabled: bool = True
+    #: ISO weekday: 1 = Monday … 5 = Friday … 7 = Sunday
+    weekday: int = Field(5, ge=1, le=7)
+    time: str = "20:00"
+    #: how many events, artists and sources each list shows
+    top: int = Field(5, ge=1, le=20)
+
+    @field_validator("time")
+    @classmethod
+    def _time(cls, value: str) -> str:
+        return time_of_day(value, "weekly.time")
+
+
+class AnalyticsConfig(_Strict):
+    """``/analytics [days]`` (D-46)."""
+
+    default_days: int = Field(7, ge=1, le=365)
+    max_days: int = Field(90, ge=1, le=365)
+    top: int = Field(10, ge=1, le=30)
+
+
+class SourceHealthConfig(_Strict):
+    """``/sourcehealth`` (D-46): every source channel and site."""
+
+    window_days: int = Field(7, ge=1, le=90)
+    #: this many failed reads of a site in a row: «⚠️»
+    failure_streak: int = Field(3, ge=1, le=50)
+    #: nothing new for this many days: «💤»
+    silent_days: float = Field(7, gt=0, le=90)
+    list_limit: int = Field(30, ge=5, le=200)
+
+
 class PipelineConfig(_Strict):
     telegram: TelegramConfig = Field(default_factory=TelegramConfig)
     albums: AlbumConfig = Field(default_factory=AlbumConfig)
@@ -656,6 +784,12 @@ class PipelineConfig(_Strict):
     trending: TrendingConfig = Field(default_factory=TrendingConfig)
     releases: ReleasesConfig = Field(default_factory=ReleasesConfig)
     disses: DissesConfig = Field(default_factory=DissesConfig)
+    # ---- Phase 5 (spec §11): review, corrections, reports
+    corrections: CorrectionsConfig = Field(default_factory=CorrectionsConfig)
+    daily: DailyConfig = Field(default_factory=DailyConfig)
+    weekly: WeeklyConfig = Field(default_factory=WeeklyConfig)
+    analytics: AnalyticsConfig = Field(default_factory=AnalyticsConfig)
+    source_health: SourceHealthConfig = Field(default_factory=SourceHealthConfig)
 
 
 class SensitiveTopic(_Strict):
@@ -712,6 +846,29 @@ class LanguagePack(_Strict):
     #: stage names in any script; a match counts as topic AND context. Empty until the owner
     #: fills it: a common word as a name would let unrelated news through
     artists: list[str] = Field(default_factory=list)
+    # ---- Phase 5 (D-43, D-44)
+    #: the daily brief's title
+    daily_title: str = Field("🎤 Wanger Rap Daily", min_length=3, max_length=80)
+    #: the channel's time zone: the daily brief goes out at daily.time there
+    timezone: str = "UTC"
+    #: the brief's date: "jalali" (the Persian calendar, Persian digits) or "gregorian"
+    calendar: Literal["jalali", "gregorian"] = "gregorian"
+    #: the twelve month names of a gregorian date (none: 2026-12-23)
+    months: list[str] = Field(default_factory=list)
+    #: /correct <id> delete, when Telegram no longer deletes the message: the note's text
+    withdrawn: str | None = Field(None, min_length=3, max_length=300)
+
+    @field_validator("timezone")
+    @classmethod
+    def _zone(cls, value: str) -> str:
+        return time_zone(value, "languages: timezone")
+
+    @field_validator("months")
+    @classmethod
+    def _twelve(cls, value: list[str]) -> list[str]:
+        if value and (len(value) != 12 or any(not m.strip() or len(m) > 30 for m in value)):
+            raise ValueError("languages: months needs all twelve names (1–30 characters)")
+        return value
 
     @field_validator("status")
     @classmethod
@@ -738,6 +895,10 @@ def persian_pack() -> LanguagePack:
         test_message="🧪 پیام آزمایشی ربات اخبار رپ فارسی — این یک خبر واقعی نیست.",
         test_source="کانال منبع (آزمایشی)",
         context=list(PERSIAN_CONTEXT),
+        daily_title="🎤 Wanger Persian Rap Daily",
+        timezone="Asia/Tehran",
+        calendar="jalali",
+        withdrawn="این خبر از سوی کانال پس گرفته شد.",
     )
 
 
