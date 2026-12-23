@@ -1,0 +1,83 @@
+# Every threshold and limit of the pipeline. No magic numbers in code: defaults in
+# src/wanger_trade/config/models.py match the values below.
+timezone: Asia/Tehran          # display and schedules only; the database stores UTC
+
+http:
+  # Generic on purpose. Add a contact URL here if you want publishers to be able to reach you.
+  user_agent: "WangerTradeBot/0.1 (RSS reader)"
+  robots_user_agent: WangerTradeBot
+  timeout_seconds: 15
+  connect_timeout_seconds: 5
+  max_response_bytes: 5000000
+  max_redirects: 5
+  retries: 2                     # extra attempts for timeouts, connection errors, 429 and 5xx
+  backoff_base_seconds: 0.5      # exponential backoff with jitter
+  backoff_max_seconds: 8
+  retry_after_max_seconds: 20    # a longer Retry-After ends the attempt for this run
+  concurrency: 6
+  allowed_ports: [80, 443]
+  respect_robots_txt: true
+  robots_cache_hours: 24
+
+circuit_breaker:
+  failure_threshold: 4           # consecutive failed runs before the source is paused
+  cooldown_minutes: 30           # doubles on every failed half-open try
+  max_cooldown_minutes: 1440
+
+ingest:
+  max_entries_per_feed: 50
+  max_future_skew_minutes: 30
+  min_title_chars: 8
+  max_title_chars: 400
+  max_description_chars: 4000
+  max_content_chars: 20000
+
+dedup:
+  # Level 1: normalized URLs. Parameters dropped from every URL (case-insensitive):
+  tracking_params: [fbclid, gclid, dclid, msclkid, yclid, mc_cid, mc_eid, ocid, cmpid, cmp, ito,
+                    smid, s_cid, ref, ref_src, refsrc, src, source, feature, igshid, spm, rss,
+                    xtor, guccounter, __twitter_impression, _ga, _gl, mkt_tok, sh, sr_share, ex_cid]
+  tracking_param_prefixes: [utm_, at_, ns_, pk_, mtm_, hsa_, oly_]
+  strip_host_prefixes: ["www.", "m."]
+  # Level 2a (text): SimHash prefilter over 2-word shingles, then token-set Jaccard and the
+  # same numbers. Level 2b (title): rapidfuzz ratio (order-sensitive) and the same numbers.
+  # Chosen with the fixtures in tests/fixtures/dedup_pairs.yaml (PLAN.md §Dedup thresholds).
+  near_duplicate_max_hamming: 12
+  near_duplicate_min_jaccard: 0.8
+  near_duplicate_same_numbers: true
+  near_duplicate_min_tokens: 8   # shorter texts are only compared exactly / by title
+  title_min_ratio: 92
+  title_min_tokens: 4            # shorter titles ("Fed minutes") are only matched exactly
+  window_hours: 72
+  max_candidates: 5000
+  shingle_size: 2
+
+classification:                  # rule-based markets, assets, events (markets.yaml, events.yaml)
+  title_weight: 3
+  body_weight: 1
+  tag_weight: 2                  # the feed's own <category> tags
+  min_market_score: 2            # below this: not market news (rejected)
+  source_default_margin: 6       # a single-market feed keeps its market unless another leads by 6
+  max_assets: 5
+  max_hashtags: 3
+
+publish:
+  max_posts_per_run: 5           # env WANGER_TRADE_MAX_POSTS_PER_RUN overrides
+  max_article_age_hours: 3       # env WANGER_TRADE_MAX_ARTICLE_AGE_HOURS overrides
+  min_interval_seconds: 3        # between two posts in one channel (Telegram: ~20/min/channel)
+  max_attempts: 3
+  message_limit: 4096
+  link_preview: false
+  claim_ttl_minutes: 15          # a claim older than this = a crashed send → uncertain
+
+locks:
+  run_ttl_minutes: 20            # the run lease; a crashed run frees it after this
+
+telegram:
+  request_timeout_seconds: 20
+  rate_limit_max_wait_seconds: 30  # a longer 429 retry_after ends publishing for this run
+
+worker:                          # `serve` on the always-on server (deploy/)
+  interval_seconds: 60           # a run every minute; note: it keeps the database awake
+  heartbeat_seconds: 60
+  fallback_after_minutes: 5      # scheduled Actions runs stand by while the heartbeat is fresher

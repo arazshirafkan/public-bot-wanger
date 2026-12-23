@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom">
+<title>Example Central Bank</title>
+<id>https://bank.example/</id>
+<updated>2026-12-18T11:30:00Z</updated>
+<entry>
+  <title>Example Bank keeps rates unchanged at 3.75%</title>
+  <link href="https://bank.example/press/decision/"/>
+  <id>https://bank.example/press/decision/</id>
+  <updated>2026-12-18T11:30:00Z</updated>
+  <summary type="html">&lt;b&gt;The policy rate&lt;/b&gt; stays at 3.75%.</summary>
+</entry>
+<entry>
+  <title>Governor's speech on monetary policy</title>
+  <link href="https://bank.example/press/speech/"/>
+  <id>https://bank.example/press/speech/</id>
+  <updated>2026-12-18T09:00:00Z</updated>
+</entry>
+</feed>

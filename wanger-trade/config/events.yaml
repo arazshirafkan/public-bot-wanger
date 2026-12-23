@@ -1,0 +1,133 @@
+# Event types in order of PRECEDENCE: the first one with a keyword in the headline wins (then the
+# feed's own `default_event`, then the body). Sensitive types come first on purpose. Which types
+# need a human is in editorial.yaml. icon: only where it says more than the market's icon.
+version: 1
+events:
+  - id: hack_exploit
+    name_fa: هک و سوءاستفاده
+    icon: 🔓
+    keywords:
+      en: [hack, hacks, hacked, hacker, hackers, exploit, exploited, exploiter, "stolen funds", "wallet theft",
+           drained, phishing, "rug pull", "security breach", "private keys stolen", stole]
+      fa: [هک, هکر, هکرها, سرقت, اکسپلویت, فیشینگ, "نقض امنیتی", "حملهٔ سایبری", "حمله سایبری"]
+  - id: bankruptcy_insolvency
+    name_fa: ورشکستگی
+    keywords:
+      en: [bankruptcy, bankrupt, insolvency, insolvent, "chapter 11", "chapter 7", liquidators, receivership,
+           "debt default", "defaults on", "halts withdrawals", "suspends withdrawals"]
+      fa: [ورشکستگی, ورشکسته, ورشکست, "توقف برداشت"]
+  - id: lawsuit_enforcement
+    name_fa: شکایت و برخورد قانونی
+    keywords:
+      en: [lawsuit*, sues, sued, suing, indicted, indictment, charges, charged, "class action", settles, settled,
+           settlement, fined, "civil penalty", "enforcement action", subpoena*, "court orders", convicted,
+           sentenced, "pleads guilty", "pleaded guilty", probe, probes, investigation, arrested, "cease-and-desist"]
+      fa: [شکایت, دادگاه, جریمه, متهم, اتهام, بازداشت, دستگیر, محکوم, کیفرخواست, دادخواست, تحقیقات]
+  - id: sanctions_tariffs
+    name_fa: تحریم و تعرفه
+    keywords:
+      en: [sanction*, tariff*, "export control*", "export ban", embargo, "trade war", "chip curbs", "import duties"]
+      fa: [تحریم*, تعرفه*, "جنگ تجاری", "ممنوعیت صادرات", "محاصره دریایی", "محدودیت تراشه‌های"]
+  - id: rumor
+    name_fa: شایعه
+    keywords:
+      en: [rumor*, rumour*, reportedly, "sources say", "sources said", "said to be", "people familiar", unconfirmed,
+           "in talks", "is considering", "considering a sale", "exploring a sale", "report says", ": report", "report:"]
+      fa: [شایعه*, "گفته می‌شود", "منابع آگاه", "منابع مطلع", زمزمه‌های, "بنا بر گزارش‌های تأییدنشده"]
+  - id: exchange_outage
+    name_fa: اختلال صرافی یا بازار
+    keywords:
+      en: [outage, outages, "trading halted", "trading halt", "halts trading", "service disruption", "withdrawals paused",
+           "withdrawals resume", "network halt"]
+      fa: [اختلال, "توقف معاملات", "از دسترس خارج"]
+  - id: rate_decision
+    name_fa: تصمیم نرخ بهره
+    icon: 🏦
+    keywords:
+      en: ["fomc statement", "rate decision", "monetary policy decision*", "monetary policy statement",
+           "policy rate", "raises rates", "raises interest rates", "cuts rates", "cuts interest rates",
+           "holds rates", "keeps rates", "leaves rates", "hikes rates", "bank rate", "deposit facility",
+           "key interest rate*", "bank rate maintained", "basis point cut", "basis point hike"]
+      fa: ["نرخ بهره را", "تصمیم نرخ بهره", "افزایش نرخ بهره", "کاهش نرخ بهره", "تثبیت نرخ بهره"]
+  - id: analyst_opinion
+    name_fa: نظر تحلیلگر
+    keywords:
+      en: [analyst, analysts, strategist*, "price target*", forecast, forecasts, predicts, prediction*, bullish, bearish,
+           "outlook for", "turns bullish", "says goldman", "goldman sachs says", "jpmorgan says", "citi says",
+           "could reach", "could hit", "may hit", "could be", "expects bitcoin", "wall street banks", overvalued, undervalued,
+           opinion, "in 2027?", "should you", outperform, downgrade*, upgrades, sees, "what to expect"]
+      fa: [تحلیلگر, تحلیلگران, پیش‌بینی, صعودی, نزولی, چشم‌انداز, "هدف قیمتی", "ممکن است", گلدمن, "به گفته",
+           بازمی‌گردد؟, هشدار]
+  - id: economic_data
+    name_fa: دادهٔ اقتصادی
+    icon: 📊
+    keywords:
+      en: [cpi, hicp, ppi, "core pce", "pce price", gdp, "gross domestic product", payroll*, "nonfarm", "unemployment rate",
+           "jobless claims", "jobless rate", "job openings", "job vacancy", "retail sales", "industrial production",
+           "production in construction", "durable goods", "new home sales", "existing home sales", "housing starts",
+           "building permits", "manufacturing pmi", "services pmi", "composite pmi", pmi, "ism manufacturing", "ism services",
+           "consumer confidence", "consumer sentiment", "trade balance", "trade in goods", "current account",
+           "annual inflation", "inflation rate", "labour costs", "labor costs", "producer price*", "consumer price*", "import prices", "export prices", "retail trade",
+           "services production", "wage tracker",
+           "crude inventories", "oil inventories", "gas storage", "natural gas storage", "personal income",
+           "balance of payments", "interest rate statistics", "monetary developments", "oil stocks"]
+      fa: ["نرخ تورم", "تورم منطقه یورو", "نرخ بیکاری", "تولید ناخالص داخلی", "رشد اقتصادی", "شاخص قیمت", "ذخایر نفت"]
+  - id: central_bank_speech
+    name_fa: سخنرانی بانک مرکزی
+    icon: 🏦
+    keywords:
+      en: ["speech by", "fed chair", "fed's", "ecb's", "boe's", "boj's", "governor says", "powell says", "lagarde says", minutes,
+           "press conference", testimony, "monetary policy", fomc]
+      fa: ["رئیس فدرال رزرو", "رئیس بانک مرکزی", "صورت‌جلسه", "سیاست پولی"]
+  - id: opec_supply
+    name_fa: عرضهٔ نفت
+    keywords:
+      en: [opec, opec+, "oil output", "oil production", "production cut*", "output cut*", "output hike*", "production quota*",
+           "supply disruption*", "strategic petroleum reserve", "oil exports", "oil flows"]
+      fa: [اوپک, "تولید نفت", "صادرات نفت", "عرضهٔ نفت", "عرضه نفت"]
+  - id: etf_flow
+    name_fa: صندوق ETF
+    keywords:
+      en: [etf, etfs, inflow*, outflow*, "exchange-traded fund*"]
+      fa: [ETF, "صندوق قابل معامله", "صندوق‌های قابل معامله", "ورود سرمایه", "خروج سرمایه"]
+  - id: listing_delisting
+    name_fa: لیست یا حذف از بازار
+    keywords:
+      en: [delist*, "to list", lists, "listing of", "gets listed", "will list", "trading debut"]
+      fa: [لیست‌شدن, "لیست شد", "حذف از لیست", "لیست می‌کند"]
+  - id: ipo
+    name_fa: عرضهٔ اولیه
+    keywords:
+      en: [ipo, ipos, "initial public offering", "goes public", "go public", "files to go public"]
+      fa: ["عرضهٔ اولیه", "عرضه اولیه", "عرضهٔ عمومی", "عرضه عمومی"]
+  - id: merger_acquisition
+    name_fa: ادغام و تملک
+    keywords:
+      en: [acquires, acquire, acquisition, merger, merges, takeover, buyout, "to buy", "agrees to buy", "stake in"]
+      fa: [ادغام, تملک, تصاحب, "خرید شرکت"]
+  - id: earnings
+    name_fa: گزارش مالی شرکت
+    keywords:
+      en: [earnings, "quarterly results", "quarterly revenue", "q1 results", "q2 results", "q3 results", "q4 results", eps,
+           "net income", "revenue beats", "profit warning", guidance]
+      fa: ["گزارش مالی", "سود سه‌ماهه", "درآمد سه‌ماهه", "سود خالص"]
+  - id: regulation
+    name_fa: قانون‌گذاری
+    keywords:
+      en: [regulat*, legislation, bill, lawmakers, "sec approves", "sec adopts", "sec rescinds", "sec proposes", rulemaking, mica, cftc,
+           "clarity act", licence, license, licensed, "adopts amendments", prudential, rescinds]
+      fa: [قانون, قانون‌گذاری, مقررات, رگولاتوری, لایحه, مجوز, قانونگذاران]
+  - id: protocol_upgrade
+    name_fa: به‌روزرسانی شبکه
+    keywords:
+      en: ["hard fork", hardfork, "network upgrade", "protocol upgrade", mainnet, "consensus upgrade", testnet, halving, upgrade]
+      fa: [هاردفورک, "هارد فورک", فورک, "ارتقای شبکه", "به‌روزرسانی شبکه", هاوینگ]
+  - id: price_move
+    name_fa: حرکت قیمت
+    keywords:
+      en: [surge*, jump*, soar*, plunge*, tumble*, slump*, slide*, slip*, rall*, crash*, rise, rises, rising, rose, fall, falls,
+           falling, fell, gain, gains, drop, drops, dropped, climb*, sink*, tops, higher, lower, "record high", "all-time high",
+           rebound*, retrace*, "lowest level*", "highest level*", edges, down, up, reclaims]
+      fa: [رشد, سقوط, صعود, ریزش, جهش, افت, افزایش, کاهش, رکورد, "سقف تاریخی", بالاترین, پایین‌ترین]
+  - id: other
+    name_fa: سایر

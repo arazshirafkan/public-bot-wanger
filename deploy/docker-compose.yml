@@ -103,3 +103,38 @@ services:
       timeout: 30s
       start_period: 3m
       retries: 3
+
+  # ------------------------------------------------------------------ Wanger Trade News
+  # Off until the owner opts in, like Wanger Sports: fill /opt/wanger/env/wanger-trade.env, then
+  # add wanger-trade to COMPOSE_PROFILES in deploy/.env (wanger-trade/README.md). Check the server's
+  # free memory and the database's free limits first.
+  wanger-trade-migrate:
+    profiles: ["wanger-trade"]
+    image: wanger-trade:local
+    build: ../wanger-trade
+    command: ["migrate"]
+    env_file:
+      - path: "${WANGER_ENV_DIR:-/opt/wanger/env}/wanger-trade.env"
+        required: false
+    restart: "no"
+
+  wanger-trade:
+    <<: *bot
+    profiles: ["wanger-trade"]
+    image: wanger-trade:local
+    build: ../wanger-trade
+    command: ["serve"]
+    env_file:
+      - path: "${WANGER_ENV_DIR:-/opt/wanger/env}/wanger-trade.env"
+        required: false
+    ports:
+      - "127.0.0.1:8084:8080"   # reserved for the read-only dashboard (Phase 5); nothing listens yet
+    depends_on:
+      wanger-trade-migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "python", "-m", "wanger_trade", "health"]
+      interval: 2m
+      timeout: 30s
+      start_period: 3m
+      retries: 3
