@@ -49,6 +49,14 @@ from wanger_rapnews.processing.classify import Classification, Classifier
 from wanger_rapnews.processing.dedup import find_article_duplicate, fingerprint
 from wanger_rapnews.processing.pipeline import AUTO_PUBLISH_OFF
 from wanger_rapnews.processing.relevance import RelevanceFilter, RuleResult
+from wanger_rapnews.processing.review_levels import (
+    REVIEW_LEVELS_KEY,
+    apply_level,
+    auto_approve_moment,
+    item_categories,
+    level_for,
+    semi_review,
+)
 from wanger_rapnews.processing.transform import (
     AI_BUDGET,
     AI_FAILED,
@@ -509,15 +517,33 @@ class ArticlePipeline:
             article.excerpt = quote
             article.processed_at = now
             article.updated_at = now
+            # Phase 5 (D-42): the review level of its categories — not for an admin's own
+            # /publish (a human already chose it; the safety reasons above still apply)
+            semi = False
+            if not p.manual:
+                level, category = level_for(
+                    item_categories(article.classification, transformed.categories, cfg.review),
+                    cfg.review,
+                    await repos.settings.get(REVIEW_LEVELS_KEY, None),
+                )
+                reasons, semi = apply_level(reasons, level, category)
+            article.auto_approve_at = None
             if reasons:
                 article.status = ArticleStatus.PENDING_REVIEW.value
                 article.status_reason = ", ".join(reasons)
-                article.review = {
+                review: dict[str, Any] = {
                     "reasons": reasons,
                     "mode_requested": p.mode.value,
                     "since": now.isoformat(),
                 }
-                await repos.logs.add("pending_review", now, article_id=article.id, reasons=reasons)
+                if semi:  # published at this moment unless an admin decides first
+                    article.auto_approve_at = auto_approve_moment(now, cfg.review)
+                    review = semi_review(review, article.auto_approve_at)
+                article.review = review
+                await repos.logs.add(
+                    "pending_review", now, article_id=article.id, reasons=reasons,
+                    semi=semi or None,
+                )  # fmt: skip
                 return "pending_review"
             article.status = ArticleStatus.APPROVED.value
             article.status_reason = None

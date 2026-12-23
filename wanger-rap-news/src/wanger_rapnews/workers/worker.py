@@ -26,6 +26,9 @@ class ArticleCards(Protocol):
 
     async def send_cards(self) -> int: ...
 
+    #: Phase 5 (D-42): semi-automatic articles whose moment has come
+    async def approve_due(self) -> int: ...
+
 
 WORKER_LOCK = "worker"
 #: Phase 2 (D-22): article jobs (fetching, AI) belong to the collector in the scheduler role, so
@@ -84,6 +87,11 @@ class Worker:
                 self._db, self._clock.now(), limit=ALBUMS_PER_CYCLE,
                 attempts=cfg.publish.max_attempts,
             )  # fmt: skip
+            # Phase 5 (D-42): semi-automatic items nobody rejected in time — approved before
+            # the jobs run, so they are published in this cycle
+            out["semi"] = await self._review.approve_due()
+            if self._article_review is not None:
+                out["article_semi"] = await self._article_review.approve_due()
             out["jobs"] = await self._runner.run_due(
                 cfg.worker.jobs_per_cycle, before_each=self._extend, exclude=WORKER_EXCLUDES
             )

@@ -12,6 +12,7 @@ import logging
 import uuid
 from collections.abc import Sequence
 from datetime import datetime
+from typing import Any
 
 from wanger_rapnews.ai.terminology import TerminologyService
 from wanger_rapnews.channel_settings import DestinationConfig, SourceSettings, effective_mode
@@ -21,6 +22,14 @@ from wanger_rapnews.enums import JobKind, Mode, PostStatus
 from wanger_rapnews.ports import Clock, EventsPort
 from wanger_rapnews.processing.classify import Classification, Classifier
 from wanger_rapnews.processing.dedup import find_duplicate, fingerprint
+from wanger_rapnews.processing.review_levels import (
+    REVIEW_LEVELS_KEY,
+    apply_level,
+    auto_approve_moment,
+    item_categories,
+    level_for,
+    semi_review,
+)
 from wanger_rapnews.processing.transform import Transformed, Transformer
 from wanger_rapnews.processing.verification import STREAM_NUMBERS, cap_for, has_stream_numbers
 from wanger_rapnews.publishing.edits import post_text
@@ -206,16 +215,30 @@ class Pipeline:
             post.scores = transformed.scores
             post.processed_at = now
             post.updated_at = now
+            # Phase 5 (D-42): the review level of the post's categories (only ever stricter)
+            level, category = level_for(
+                item_categories(post.classification, transformed.categories, cfg.review),
+                cfg.review,
+                await repos.settings.get(REVIEW_LEVELS_KEY, None),
+            )
+            reasons, semi = apply_level(reasons, level, category)
+            post.auto_approve_at = None
             if reasons:
                 post.processing_status = PostStatus.PENDING_REVIEW.value
                 post.status_reason = ", ".join(reasons)
-                post.review = {
+                review: dict[str, Any] = {
                     "reasons": reasons,
                     "version": version,
                     "mode_requested": mode.value,
                     "since": now.isoformat(),
                 }
-                await repos.logs.add("pending_review", now, post_id=post.id, reasons=reasons)
+                if semi:  # published at this moment unless an admin decides first
+                    post.auto_approve_at = auto_approve_moment(now, cfg.review)
+                    review = semi_review(review, post.auto_approve_at)
+                post.review = review
+                await repos.logs.add(
+                    "pending_review", now, post_id=post.id, reasons=reasons, semi=semi or None
+                )
                 return "pending_review"
             post.processing_status = PostStatus.APPROVED.value
             post.status_reason = None

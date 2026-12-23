@@ -54,6 +54,9 @@ class Transformed:
     calls: list[CallMeta] = field(default_factory=list)
     #: Phase 2: the deterministic post-check's findings (empty = nothing found)
     postcheck: list[str] = field(default_factory=list)
+    #: Phase 5 (D-42): the AI's categories (its classify answer); they can only make the
+    #: review stricter, never let anything through
+    categories: list[str] | None = None
 
 
 #: why no AI text came back (``review_reasons``): the article pipeline waits or retries on the
@@ -142,6 +145,7 @@ class Transformer:
             steps.append(chosen.value)
             verdict: Verification | None = None
             scores: dict[str, int] | None = None
+            ai_categories: list[str] | None = None
             try:
                 verdict = (
                     await ask("verify", lambda: provider.verify(source_text, source=source))
@@ -150,6 +154,7 @@ class Transformer:
                     "classify", lambda: provider.classify(source_text, scene=language)
                 )
                 scores = {"importance": scored.importance, "confidence": scored.confidence}
+                ai_categories = [c.value for c in scored.categories]
             except AIBudgetExhausted:
                 raise
             except AIFailed:
@@ -187,4 +192,5 @@ class Transformer:
             scores=scores,
             calls=calls,
             postcheck=list(check.problems),
+            categories=ai_categories,
         )
