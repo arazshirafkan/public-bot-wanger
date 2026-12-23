@@ -2,7 +2,9 @@
 
 ```
 feeds → fetch (SSRF guard, robots, 304) → parse → normalize → classify → screen → dedup → articles
-articles(new) → queue → publish: claim → send → record → Telegram test channel
+articles(new, held) → queue → AI: summarize → guards → verify → (rewrite once) → scores → route
+route → queued → publish: claim → send → record → Telegram channel
+      → pending_review → card → the owner (getUpdates) → queued | rejected | edited
 ```
 
 All state is in PostgreSQL; a run is stateless and holds a lease lock, so it may be started by
@@ -10,16 +12,18 @@ GitHub's schedule, cron-job.org, a person or `serve`.
 
 | Layer | Contents |
 |---|---|
-| `domain/`, `formatting/` | pure rules: text, URLs, markets, screening, duplicates, freshness, the post |
-| `services/` | ingest, dedup, queue, publish, coordination (lock), health, server heartbeat |
+| `domain/`, `formatting/` | pure rules: text, URLs, markets, screening, duplicates, freshness, quantities, guards, editorial routing, the post and the card |
+| `ai/` | the AI port, Gemini adapter, prompt files, answer schemas |
+| `services/` | ingest, dedup, queue, AI stage, review, inbox, commands, publish, coordination (lock), health, server heartbeat |
 | `adapters/` | HTTP, feeds, Telegram |
 | `db/` | tables, repositories (the only SQL), engine |
 | `runtime.py`, `cli.py`, `serve.py` | composition root and entrypoints |
 
-Article statuses: `baseline`, `stale`, `throttled`, `duplicate`, `rejected`, `held`, `new`, `queued`,
+Article statuses: `baseline`, `stale`, `throttled`, `duplicate`, `rejected`, `held`, `new`, `ai_pending`,
+`pending_review`, `queued`,
 `published`, `previewed`, `uncertain`, `failed`, `expired`.
 
-Future ports (added to `ports.py` when built): AIProvider (Phase 2), EventMatcher (Phase 3),
+Future ports (added to `ports.py` when built): EventMatcher (Phase 3),
 MarketDataProvider and calendar (Phase 4). A failing data API must never stop the news.
 
 ## Decisions
@@ -29,7 +33,7 @@ MarketDataProvider and calendar (Phase 4). A failing data API must never stop th
   package until the shared core is in `main`.
 - **ADR-T02 — Screening already in Phase 1.** The rules "sensitive news waits for the owner" and
   "advertising is never published" also hold for the test channel, so `held` and `rejected` exist
-  from the start. The cards come with the AI in Phase 2.
+  from the start.
 - **ADR-T03 — A source is not evidence.** An item needs a market word or asset of its own; the
   source's market only breaks ties. Exception: feeds that hold nothing but market news
   (`evidence_required: false`: the Fed's monetary feed and BLS).
@@ -53,3 +57,25 @@ MarketDataProvider and calendar (Phase 4). A failing data API must never stop th
   `markets.yaml`, or a word such as "record high". Official institutions are exempt.
 - **ADR-T11 — Status line.** Official institutions: «رسمی»; everyone else: «گزارش اولیه». «تأییدشده»
   needs independent sources (Phase 3).
+- **ADR-T12 — One number reader.** Guards never compare digits: `domain/quantities.py` turns a
+  figure into value, scale, unit and sign by the notation of the text's language («1.250» is 1250 in
+  German). An unknown language fails the guard instead of being guessed.
+- **ADR-T13 — Strict guard, cheap mistakes.** A doubtful figure, direction, role or cause fails. A
+  false alarm costs one rewrite and at worst a card; a miss would publish a wrong number.
+  Percentage points and basis points are not converted into each other.
+- **ADR-T14 — Held items get a Persian text too**, so the card shows the finished post and one tap
+  publishes it. The hold reasons come from the source text and stay; the publish stage checks once
+  more that a held item was approved by a human.
+- **ADR-T15 — The AI's event type can only add caution.** It fills in "other" or adds a review
+  reason; it never replaces the rules' type. An institution's own rate decision or data stays
+  automatic when every check passes (the owner's exception).
+- **ADR-T16 — Status and confidence.** One outlet is capped at 69 («گزارش اولیه»); an official
+  institution speaking for itself is not («رسمی»).
+- **ADR-T17 — `other` is semi-automatic.** When neither rules nor AI can say what kind of news it
+  is, the owner approves it. Everything else that passes the checks is automatic (`editorial.yaml`).
+- **ADR-T18 — A switched-off market is skipped, not stored for later**: its news would be old when
+  the market is switched on again.
+- **ADR-T19 — The owner's edit is checked but not blocked.** The card of an edited text lists what
+  does not match the source; the owner decides.
+- **ADR-T20 — Left out of the copied commands:** everything about sports, stories, digests and
+  statistics. They belong to later phases.

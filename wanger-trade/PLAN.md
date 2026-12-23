@@ -4,8 +4,8 @@
 
 | Phase | Scope | Status |
 |---|---|---|
-| 1 | Skeleton, database, tested sources, normalization, classification, screening, dedup, the **test** channel, CLI, workflow, tests | ✅ built (2026-12-23), waiting for the owner's review |
-| 2 | AI (Gemini free tier), Persian summary, hallucination guard and financial guard, human review cards and admin commands, financial glossary | ⏳ |
+| 1 | Skeleton, database, tested sources, normalization, classification, screening, dedup, the **test** channel, CLI, workflow, tests | ✅ built (2026-12-23), approved |
+| 2 | AI (Gemini free tier), Persian summary, hallucination guard and financial guard, human review cards and admin commands, financial glossary | ✅ built (2026-12-23), waiting for the owner's review |
 | 3 | Story clustering, multi-source verification, contradictions, claim/evidence, comparing numbers between sources | ⏳ |
 | 4 | Economic calendar, market data from a free API whose terms allow it, separate channels and other languages | ⏳ |
 | 5 | Breaking, trending, daily and weekly digests, editorial rules, analytics, read-only dashboard, the server switched on, mother bot | ⏳ |
@@ -26,21 +26,38 @@
   and the "actual | forecast | previous" line (both need Phase 2).
 - **Server kit:** `serve`, `health`, heartbeat, standby of scheduled runs; behind an off profile.
 
-## Known limits of Phase 1
+## Phase 2 — what is built
 
-- Titles are in the source's language (mostly English) until Phase 2.
-- `held` items wait in the database; there are no review cards before Phase 2.
+- **AI:** `AIProvider` port, Gemini adapter (free tier; fallback model; budget per run and per day),
+  prompts `summarize_fa_v1`, `rewrite_fa_v1`, `verify_v1`; every call is an `ai_runs` row.
+- **Numbers:** `domain/quantities.py` — value, sign, scale and unit in 21 languages' notations.
+- **Guards:** `domain/guard.py` (names, quotations, evidence, glossary) and
+  `domain/finance_guard.py` (figures, direction, actual/forecast/previous, assets, causes, certainty,
+  forbidden wording). Words in `config/guard.yaml`.
+- **Routing:** `domain/editorial.py`: guard → sensitive → too thin → confidence < 50 → mode.
+- **Review:** cards ✅ 📤 ✏️ ❌, commands, `/panel`, `/markets`, `/asset`; strangers get no answer.
+- **Glossary:** 46 proposals in `config/glossary.yaml`, none verified yet; new names are proposed.
+- **Post:** summary and "actual | forecast | previous"; `main` possible, only with Persian texts.
+- **Database:** Alembic `0002`: `ai_runs`, `summaries`, `review_requests`, `name_glossary`,
+  `telegram_updates`, and new columns of `articles`.
+
+## Known limits
+
+- The guards compare words and figures, not meaning. The AI verifier covers part of the rest; a wrong
+  but plausible sentence without figures can still pass. Watch the test channel before `main`.
+- Unforeseen wording in a correct draft costs a rewrite or a card.
+- No real Gemini call was made while building (no key here): run `ai-check` first.
+- Buttons and commands are read at the next run (15 minutes on Actions, 1 minute on the server).
+- One outlet is never "confirmed" (confidence ≤ 69) before Phase 3.
 - The rules read words, not meaning: some news is held or dropped without need, and a sensitive item
-  worded in an unforeseen way can pass. That is why Phase 1 posts to the test channel only.
+  worded in an unforeseen way can pass.
 - Mostly official institutions, one English news feed and one Persian crypto feed: the other media
   forbid automated use, or their terms could not be read (`docs/SOURCES_CHECK.md`).
 
 ## TODO
 
-- Phase 2: AI provider and versioned prompts (random boundary, Pydantic JSON); guards; numbers per
-  language (`domain/text.normalize_numbers` knows English and Persian notation only); review cards;
-  `/markets`, `/asset`; the owner only, strangers get no answer; held items of Phase 1 older than the
-  age limit stay unpublished.
+- Dedup still reads numbers with `domain/text.normalize_numbers` (English and Persian notation): move
+  it to `domain/quantities.py` when a source in another language is switched on.
 - Phase 3: `owner_group` = one independent source; "⚠️ گزارش‌های متفاوت"; the "تأییدشده" status.
 - Phase 4: official release calendars or FRED, CoinGecko — report limits and publishing terms before
   building; US/EU daylight saving; `config/channels.yaml` (13 languages, off); `/calendar`; a fixed
@@ -51,5 +68,6 @@
 
 ## Waiting for the owner
 
-- Confirm `reliability_score`, `priority` and `owner_group` in `config/sources.yaml`.
-- The doubtful sources in `docs/SOURCES_CHECK.md` (permission or a decision).
+- Check the terms in `config/glossary.yaml` (or with `/names` in the bot).
+- When to switch to the main channel.
+- Doubtful sources stay off (owner's decision, 2026-12-23) unless a written permission arrives.

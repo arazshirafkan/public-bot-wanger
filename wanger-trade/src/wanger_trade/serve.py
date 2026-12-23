@@ -6,7 +6,7 @@ Loops in one process, for a small free VM (the same design as Wanger News):
 - **heartbeat** — ``settings["server.heartbeat"]`` every ``worker.heartbeat_seconds``. While it
   is fresh, scheduled GitHub Actions runs stand by; when the server stops or dies they take
   over, so the bot keeps working and Telegram is never read twice (the run lock as well);
-(The read-only dashboard is Phase 5; there is no Telegram reader before Phase 2.)
+(The read-only dashboard is Phase 5. Buttons and commands are read by every run.)
 
 A crash inside one iteration is logged and retried; a stop (SIGTERM from Docker) clears the
 heartbeat so Actions takes over at once.

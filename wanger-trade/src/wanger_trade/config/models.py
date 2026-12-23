@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -115,7 +115,7 @@ class MarketConfig(StrictModel):
     hashtag: str = Field(pattern=HASHTAG)
     icon: str = Field(min_length=1, max_length=4)
     active: bool = True
-    weight: int = Field(default=50, ge=0, le=100)  # base importance (Phase 2 scoring input)
+    weight: int = Field(default=50, ge=0, le=100)  # base importance (scoring input)
     #: a price_move below this (absolute percent) is a small move: not news
     price_move_min_percent: float = Field(gt=0, le=100)
     keywords: KeywordSet = KeywordSet()
@@ -190,6 +190,21 @@ class EventsFile(StrictModel):
         return next((e for e in self.events if e.id.value == event), None)
 
 
+#: confidence below this never goes out without a human
+NEVER_AUTO_BELOW = 50
+
+
+class AutoPublishConfig(StrictModel):
+    min_confidence: int = Field(default=50, ge=NEVER_AUTO_BELOW, le=100)
+    min_importance: int = Field(default=0, ge=0, le=100)
+
+
+class ReviewConfig(StrictModel):
+    max_cards_per_run: int = Field(default=5, ge=0, le=50)
+    send_to: Literal["owner", "all_admins"] = "all_admins"
+    preview_chars: int = Field(default=2500, ge=300, le=3500)
+
+
 class EditorialFile(StrictModel):
     version: int = 1
     #: event types that only a human may publish (the mandatory ones cannot be removed)
@@ -209,6 +224,15 @@ class EditorialFile(StrictModel):
     roundup_phrases: KeywordSet
     #: a price move without a stated percentage is news only with one of these ("record high")
     significant_move_words: KeywordSet
+    #: auto = published when every check passes | semi = the owner approves every item. The
+    #: safety reasons (review_events, guard, low confidence …) always come before the mode.
+    default_mode: Literal["auto", "semi"] = "semi"
+    modes: dict[EventType, Literal["auto", "semi"]] = {}
+    auto_publish: AutoPublishConfig = AutoPublishConfig()
+    review: ReviewConfig = ReviewConfig()
+
+    def mode_for(self, event: EventType) -> str:
+        return self.modes.get(event, self.default_mode)
 
     @field_validator("review_events")
     @classmethod
@@ -217,6 +241,52 @@ class EditorialFile(StrictModel):
         if missing:
             raise ValueError(f"review_events must include {sorted(missing)}")
         return events
+
+
+# --------------------------------------------------------------------------------------------
+# guard.yaml (words of the financial guard) and glossary.yaml (Persian names and terms)
+# --------------------------------------------------------------------------------------------
+
+
+class Directions(StrictModel):
+    up: KeywordSet
+    down: KeywordSet
+    #: comparisons ("above forecasts"): only their presence in the source is checked
+    above: KeywordSet
+    below: KeywordSet
+
+
+class OppositePair(StrictModel):
+    a: KeywordSet
+    b: KeywordSet
+
+
+class GuardFile(StrictModel):
+    version: int = 1
+    directions: Directions
+    opposites: list[OppositePair] = []
+    causes: KeywordSet
+    weak_causes: KeywordSet
+    hedges: KeywordSet
+    forecast_before: KeywordSet
+    forecast_after: KeywordSet
+    previous_before: KeywordSet
+    previous_after: KeywordSet
+    not_previous: KeywordSet
+
+
+class GlossaryEntry(StrictModel):
+    original: str = Field(min_length=2)
+    fa: str = Field(min_length=1)
+    kind: Literal["person", "organization", "company", "asset", "indicator", "place", "term"]
+    aliases: list[str] = []
+    #: True only when a human checked the Persian spelling (never set by the AI)
+    verified: bool = False
+
+
+class GlossaryFile(StrictModel):
+    version: int = 1
+    names: list[GlossaryEntry] = []
 
 
 # --------------------------------------------------------------------------------------------
@@ -314,6 +384,80 @@ class WorkerConfig(StrictModel):
     fallback_after_minutes: float = Field(default=5, gt=0)
 
 
+class AIConfig(StrictModel):
+    """The AI stage (Phase 2, Gemini free tier). Quota numbers are conservative: free-tier limits
+    are per Google project (AI Studio → rate limits) and can be raised here."""
+
+    enabled: bool = True
+    provider: Literal["gemini"] = "gemini"
+    model: str = "gemini-3.5-flash-lite"
+    verify_model: str | None = None  # None → same as model
+    fallback_models: list[str] = ["gemini-3.6-flash"]  # tried when the model is overloaded
+    api_base: str = "https://generativelanguage.googleapis.com/v1beta"
+    schema_mode: Literal["json_schema", "prompt_only"] = "json_schema"
+    thinking_level: str | None = "minimal"
+    temperature: float = Field(default=0.2, ge=0, le=2)
+    max_output_tokens: int = Field(default=8192, ge=256)
+    timeout_seconds: float = Field(default=90, gt=0)
+    articles_per_call: int = Field(default=4, ge=1, le=10)
+    requests_per_minute: float = Field(default=10, gt=0)  # spacing between calls of one run
+    max_input_chars_per_article: int = Field(default=4000, ge=500)
+    max_calls_per_run: int = Field(default=12, ge=0)
+    max_calls_per_day: int = Field(default=200, ge=0)  # assumed daily quota of the project
+    pace_daily_quota: bool = True  # spread the daily quota over the runs left today
+    run_interval_minutes: float = Field(default=15, gt=0)
+    dry_run_max_calls: int = Field(default=2, ge=0)
+    quota_reset_timezone: str = "America/Los_Angeles"  # Gemini's daily reset
+    max_attempts: int = Field(default=3, ge=1)
+    verify: bool = True  # guard layer 2: an AI check of each claim
+    rewrite_on_failure: bool = True
+    output_language: Literal["fa"] = "fa"
+    price_input_per_million: float = Field(default=0.10, ge=0)  # planning only (free tier = 0)
+    price_output_per_million: float = Field(default=0.40, ge=0)
+
+    @property
+    def verifier(self) -> str:
+        return self.verify_model or self.model
+
+
+class GuardConfig(StrictModel):
+    """Hallucination guard, layer 1 (deterministic)."""
+
+    quote_min_similarity: float = Field(default=0.85, gt=0, le=1)
+    evidence_min_similarity: float = Field(default=0.85, gt=0, le=1)
+    max_title_chars: int = Field(default=140, ge=20)
+    max_summary_chars: int = Field(default=900, ge=200)
+
+
+class ScoringConfig(StrictModel):
+    """Explainable importance and confidence (0–100). Weights are relative."""
+
+    importance_weights: dict[str, float] = {
+        "source_priority": 1.0,
+        "market_weight": 1.0,
+        "significance": 1.5,
+        "market_impact": 1.5,
+        "international_scope": 1.0,
+        "surprise": 0.5,
+        "recency": 0.5,
+    }
+    recency_full_hours: float = Field(default=1, ge=0)
+    recency_zero_hours: float = Field(default=6, gt=0)
+    confidence_weights: dict[str, float] = {
+        "reliability": 0.55,
+        "primary_source": 0.15,
+        "guard": 0.3,
+    }
+    primary_source_score: int = Field(default=100, ge=0, le=100)
+    secondary_source_score: int = Field(default=60, ge=0, le=100)
+    guard_scores: dict[str, int] = {"passed": 100, "after_rewrite": 80, "human": 90, "failed": 0}
+    #: one outlet is never "confirmed" (independent confirmation is Phase 3); an official
+    #: institution speaking for itself is not capped
+    single_source_cap: int = Field(default=69, ge=0, le=100)
+    guard_failed_cap: int = Field(default=49, ge=0, le=100)
+    label_thresholds: dict[str, int] = {"confirmed": 90, "likely": 70, "preliminary": 50}
+
+
 class PipelineConfig(StrictModel):
     timezone: str = "Asia/Tehran"
     http: HttpConfig = HttpConfig()
@@ -325,6 +469,9 @@ class PipelineConfig(StrictModel):
     locks: LockConfig = LockConfig()
     telegram: TelegramConfig = TelegramConfig()
     worker: WorkerConfig = WorkerConfig()
+    ai: AIConfig = AIConfig()
+    guard: GuardConfig = GuardConfig()
+    scoring: ScoringConfig = ScoringConfig()
 
 
 class AppConfig(StrictModel):
@@ -332,6 +479,8 @@ class AppConfig(StrictModel):
     markets: MarketsFile
     events: EventsFile
     editorial: EditorialFile
+    guard: GuardFile
+    glossary: GlossaryFile
     pipeline: PipelineConfig
 
     @model_validator(mode="after")
@@ -355,3 +504,11 @@ class AppConfig(StrictModel):
         publish = self.pipeline.publish.model_copy(update=changes)
         pipeline = self.pipeline.model_copy(update={"publish": publish})
         return self.model_copy(update={"pipeline": pipeline})
+
+    def with_ai(self, **changes: Any) -> AppConfig:
+        ai = self.pipeline.ai.model_copy(update=changes)
+        pipeline = self.pipeline.model_copy(update={"ai": ai})
+        return self.model_copy(update={"pipeline": pipeline})
+
+    def with_editorial(self, **changes: Any) -> AppConfig:
+        return self.model_copy(update={"editorial": self.editorial.model_copy(update=changes)})

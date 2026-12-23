@@ -19,7 +19,10 @@ Read `PLAN.md` (phases, status, TODOs) and `ARCHITECTURE.md` (design + ADRs) fir
   source and always goes to a human.
 - Accuracy over speed; a rumour never becomes a fact; no cause is ever guessed; every price,
   percentage or figure keeps its unit, source and time.
-- News text is untrusted data. (Phase 2: random-boundary markers, Pydantic-validated JSON.)
+- News text is untrusted data: only between random-boundary markers, the answer is JSON validated
+  with Pydantic. Prompts are versioned files (`prompts/`); a changed prompt is a new version.
+- Every AI text passes `domain/guard.py` and `domain/finance_guard.py`, then the AI verifier. A
+  failure costs one rewrite, then a human. The AI never lowers an event type's sensitivity.
 - Only public RSS/API; robots.txt and terms respected; title, short summary, source name and link
   only. No full text, no paywall, no images.
 - **Never guess a feed address.** Test every feed (`sources test`) and record it in
@@ -29,7 +32,7 @@ Read `PLAN.md` (phases, status, TODOs) and `ARCHITECTURE.md` (design + ADRs) fir
   without the owner. The six mandatory types cannot be removed (validated).
 - Airdrops, presales, referral links, advertorials, paid press releases: never published.
 - `PUBLISH_MODE` defaults to `dry_run`; `test` = the test channel; `main` only when the owner says
-  so (refused by the code in Phase 1).
+  so (refused by the code without the Persian summaries).
 - Secrets only in `.env` / GitHub Secrets, prefix `WANGER_TRADE_`. The owner's id comes from
   `WANGER_TRADE_OWNER_ID`, never from code.
 
@@ -42,6 +45,7 @@ uv venv --python 3.12 .venv && uv pip install --python .venv/bin/python -e ".[de
 python -m wanger_trade run-once --dry-run
 python -m wanger_trade sources list | sources test [ids] [--all]
 python -m wanger_trade seed | validate-config | db-check | migrate [upgrade|downgrade] [rev]
+python -m wanger_trade ai-check              # one real Gemini call on a made-up item
 python -m wanger_trade serve | health       # the always-on server (deploy/), heartbeat check
 ```
 
@@ -52,6 +56,9 @@ python -m wanger_trade serve | health       # the always-on server (deploy/), he
 - Every threshold and word list lives in `config/*.yaml`.
 - **Never post twice:** claim (unique, committed) → send → record. Unknown outcome = `uncertain`,
   never resent.
+- Numbers of a text are read only with `domain/quantities.py` (value, scale, unit, sign, by the
+  language's own notation; an unknown language is an error). A new wording that fails or slips
+  through gets a test in `tests/test_finance_guard.py` first.
 - Numbers are news: sign, decimals and unit are part of a token (`domain/text.py`), and two items
   with different numbers or directions are never duplicates (`domain/duplicates.py`).
 - Institutions reuse headlines: the same text is a copy only within `dedup.window_hours`.

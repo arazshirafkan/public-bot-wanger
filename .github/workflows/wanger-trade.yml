@@ -1,6 +1,6 @@
 name: Wanger Trade News
 
-# Wanger Trade News (wanger-trade/), Phase 1, free:
+# Wanger Trade News (wanger-trade/), free:
 # - test: on every push/PR touching wanger-trade/ — lint, types, offline tests (+ a PostgreSQL
 #   service for migrations and concurrency), a live dry run of the real feeds on an in-memory
 #   database, and a migrate + run-once smoke on the service database (dry run: nothing is sent).
@@ -9,7 +9,8 @@ name: Wanger Trade News
 #   optional external timer (cron-job.org → workflow_dispatch, trigger=cron), and on demand.
 #   Does nothing (apart from a read-only `sources test`) until the WANGER_TRADE_DATABASE_URL
 #   secret exists. Publishing is a dry run unless the repository variable
-#   WANGER_TRADE_PUBLISH_MODE is "test" (the test channel). "main" is refused in Phase 1.
+#   WANGER_TRADE_PUBLISH_MODE is "test" (the test channel) or "main" (the main channel; needs
+#   WANGER_TRADE_GEMINI_API_KEY). Without that key: original headlines, test channel only.
 
 on:
   push:
@@ -23,7 +24,7 @@ on:
       command:
         description: What to run
         type: choice
-        options: [run-once, run-once --dry-run, migrate, db-check, sources test]
+        options: [run-once, run-once --dry-run, migrate, db-check, ai-check, sources test]
         default: run-once
       trigger:
         description: Who started it (an external timer sends "cron")
@@ -103,6 +104,7 @@ jobs:
     env:
       WANGER_TRADE_BOT_TOKEN: ${{ secrets.WANGER_TRADE_BOT_TOKEN }}
       WANGER_TRADE_DATABASE_URL: ${{ secrets.WANGER_TRADE_DATABASE_URL }}
+      WANGER_TRADE_GEMINI_API_KEY: ${{ secrets.WANGER_TRADE_GEMINI_API_KEY }}
       # Public settings (not secrets): repository variables.
       WANGER_TRADE_OWNER_ID: ${{ vars.WANGER_TRADE_OWNER_ID }}
       WANGER_TRADE_ADMIN_IDS: ${{ vars.WANGER_TRADE_ADMIN_IDS }}
@@ -151,6 +153,7 @@ jobs:
             "run-once --dry-run") python -m wanger_trade run-once --dry-run --trigger "$TRIGGER" ;;
             "migrate")            python -m wanger_trade migrate ;;
             "db-check")           python -m wanger_trade db-check ;;
+            "ai-check")           python -m wanger_trade ai-check ;;
             "sources test")       python -m wanger_trade sources test ;;
             *) echo "unknown command: $COMMAND"; exit 1 ;;
           esac

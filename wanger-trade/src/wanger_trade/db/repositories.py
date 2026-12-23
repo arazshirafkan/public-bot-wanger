@@ -13,18 +13,23 @@ import sqlalchemy as sa
 from sqlalchemy.dialects import postgresql, sqlite
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from wanger_trade.config.models import MarketsFile, SourceConfig
+from wanger_trade.config.models import GlossaryEntry, MarketsFile, SourceConfig
 from wanger_trade.db.tables import (
+    AIRun,
     Article,
     Asset,
     Channel,
     Market,
+    NameGlossary,
     ProcessingJob,
     PublishedPost,
+    ReviewRequest,
     Setting,
     Source,
     SourceHealth,
+    Summary,
     SystemLog,
+    TelegramUpdate,
 )
 from wanger_trade.domain.article import ArticleDraft
 from wanger_trade.domain.enums import (
@@ -35,6 +40,7 @@ from wanger_trade.domain.enums import (
     PostStatus,
     Stage,
 )
+from wanger_trade.domain.text import normalize_for_match
 
 LOCK_PREFIX = "lock:"
 
@@ -394,6 +400,8 @@ class ArticleRepo:
         """Items counted against the source's hourly burst limit."""
         counted = [
             ArticleStatus.NEW,
+            ArticleStatus.AI_PENDING,
+            ArticleStatus.PENDING_REVIEW,
             ArticleStatus.HELD,
             ArticleStatus.QUEUED,
             ArticleStatus.PUBLISHED,
@@ -601,7 +609,26 @@ class JobRepo:
         )
         await self.s.execute(stmt)
 
-    async def enqueue(self, article_id: int, stage: Stage, now: datetime, priority: int) -> None:
+    async def enqueue(
+        self, article_id: int, stage: Stage, now: datetime, priority: int, *, reset: bool = False
+    ) -> None:
+        """Add a pending job. ``reset``: a finished job of the same stage is made pending again
+        (an approved item gets its publish job back); a running one is left alone."""
+        if reset:
+            existing = await self.s.scalar(
+                sa.select(ProcessingJob).where(
+                    ProcessingJob.article_id == article_id, ProcessingJob.stage == stage.value
+                )
+            )
+            if existing is not None:
+                if existing.status != JobStatus.RUNNING.value:
+                    existing.status = JobStatus.PENDING.value
+                    existing.priority = priority
+                    existing.available_at = now
+                    existing.updated_at = now
+                    existing.finished_at = None
+                    await self.s.flush()
+                return
         stmt = _insert(self.s, ProcessingJob).values(
             article_id=article_id,
             stage=stage.value,
@@ -729,6 +756,272 @@ class LogRepo:
         return list((await self.s.scalars(stmt)).all())
 
 
+# ------------------------------------------------------------------------------ Phase 2
+
+
+class AIRunRepo:
+    def __init__(self, session: AsyncSession) -> None:
+        self.s = session
+
+    async def add(self, run: AIRun) -> AIRun:
+        self.s.add(run)
+        await self.s.flush()
+        return run
+
+    async def count_since(self, since: datetime, *, charged_only: bool = True) -> int:
+        """Calls since ``since`` (the provider's quota day). Every request counts against the
+        provider's quota, failed ones too, except those our own budget refused."""
+        stmt = sa.select(sa.func.count()).select_from(AIRun).where(AIRun.started_at >= since)
+        if charged_only:
+            stmt = stmt.where(AIRun.status != "skipped")
+        return int(await self.s.scalar(stmt) or 0)
+
+    async def recent(self, limit: int = 20) -> list[AIRun]:
+        stmt = sa.select(AIRun).order_by(AIRun.id.desc()).limit(limit)
+        return list((await self.s.scalars(stmt)).all())
+
+
+class SummaryRepo:
+    def __init__(self, session: AsyncSession) -> None:
+        self.s = session
+
+    async def add(self, summary: Summary) -> Summary:
+        self.s.add(summary)
+        await self.s.flush()
+        return summary
+
+    async def get(self, summary_id: int | None) -> Summary | None:
+        return None if summary_id is None else await self.s.get(Summary, summary_id)
+
+    async def cached(self, source_hash: str, prompt_version: str) -> Summary | None:
+        """A valid AI summary of exactly the same source text and prompt (no second call)."""
+        return await self.s.scalar(
+            sa.select(Summary)
+            .where(
+                Summary.source_hash == source_hash,
+                Summary.prompt_version == prompt_version,
+                Summary.valid.is_(True),
+                Summary.origin != "human",
+            )
+            .order_by(Summary.id.desc())
+            .limit(1)
+        )
+
+
+class ReviewRepo:
+    def __init__(self, session: AsyncSession) -> None:
+        self.s = session
+
+    async def add(self, request: ReviewRequest) -> ReviewRequest:
+        self.s.add(request)
+        await self.s.flush()
+        return request
+
+    async def needing_cards(self, limit: int) -> list[Article]:
+        """Items waiting for a human that have no open card yet, most important first."""
+        has_card = (
+            sa.select(ReviewRequest.id)
+            .where(
+                ReviewRequest.article_id == Article.id,
+                ReviewRequest.kind == "card",
+                ReviewRequest.status == "open",
+            )
+            .exists()
+        )
+        stmt = (
+            sa.select(Article)
+            .where(Article.status == ArticleStatus.PENDING_REVIEW.value, ~has_card)
+            .order_by(sa.func.coalesce(Article.importance_score, 0).desc(), Article.id.asc())
+            .limit(limit)
+        )
+        return list((await self.s.scalars(stmt)).all())
+
+    async def open_for(self, article_id: int) -> list[ReviewRequest]:
+        stmt = sa.select(ReviewRequest).where(
+            ReviewRequest.article_id == article_id, ReviewRequest.status == "open"
+        )
+        return list((await self.s.scalars(stmt)).all())
+
+    async def edit_prompt(self, chat_id: int, message_id: int) -> ReviewRequest | None:
+        return await self.s.scalar(
+            sa.select(ReviewRequest).where(
+                ReviewRequest.kind == "edit_prompt",
+                ReviewRequest.status == "open",
+                ReviewRequest.chat_id == chat_id,
+                ReviewRequest.message_id == message_id,
+            )
+        )
+
+    async def close(
+        self, request: ReviewRequest, outcome: str, now: datetime, by: int | None
+    ) -> None:
+        request.status = "closed"
+        request.outcome = outcome[:32]
+        request.closed_at = now
+        request.closed_by = by
+        await self.s.flush()
+
+    async def waiting(self, statuses: Sequence[ArticleStatus], limit: int) -> list[Article]:
+        stmt = (
+            sa.select(Article)
+            .where(Article.status.in_([s.value for s in statuses]))
+            .order_by(sa.func.coalesce(Article.importance_score, 0).desc(), Article.id.asc())
+            .limit(limit)
+        )
+        return list((await self.s.scalars(stmt)).all())
+
+
+class GlossaryRepo:
+    """``name_glossary``. The config file's entries are synced in as origin=config;
+    the AI's new names are added as unverified proposals; only an admin verifies."""
+
+    def __init__(self, session: AsyncSession) -> None:
+        self.s = session
+
+    async def all(self) -> list[NameGlossary]:
+        return list((await self.s.scalars(sa.select(NameGlossary))).all())
+
+    async def get(self, entry_id: int) -> NameGlossary | None:
+        return await self.s.get(NameGlossary, entry_id)
+
+    async def by_key(self, key: str) -> NameGlossary | None:
+        return await self.s.scalar(sa.select(NameGlossary).where(NameGlossary.key == key))
+
+    async def sync_config(self, entries: Sequence[GlossaryEntry], now: datetime) -> int:
+        """Mirror glossary.yaml. The file wins for its own rows (the owner edits it); a row an
+        admin verified in the bot is never un-verified by the file."""
+        for entry in entries:
+            key = normalize_for_match(entry.original)
+            row = await self.by_key(key)
+            if row is None:
+                self.s.add(
+                    NameGlossary(
+                        key=key,
+                        original_name=entry.original,
+                        name_fa=entry.fa,
+                        kind=entry.kind,
+                        aliases=list(entry.aliases),
+                        verified_by_human=entry.verified,
+                        origin="config",
+                        seen_count=0,
+                        created_at=now,
+                        updated_at=now,
+                    )
+                )
+            elif row.origin in ("config", "ai") and row.verified_by is None:
+                changed = (
+                    row.name_fa != entry.fa
+                    or row.aliases != list(entry.aliases)
+                    or row.verified_by_human != entry.verified
+                    or row.origin != "config"
+                )
+                if changed:
+                    row.name_fa, row.aliases = entry.fa, list(entry.aliases)
+                    row.verified_by_human, row.origin = entry.verified, "config"
+                    row.kind, row.updated_at = entry.kind, now
+        await self.s.flush()
+        return len(entries)
+
+    async def propose(
+        self,
+        *,
+        key: str,
+        original: str,
+        fa: str,
+        kind: str,
+        article_id: int,
+        now: datetime,
+    ) -> bool:
+        """An AI proposal for a name the glossary does not know. True when it was new."""
+        row = await self.by_key(key)
+        if row is not None:
+            row.seen_count += 1
+            row.updated_at = now
+            await self.s.flush()
+            return False
+        self.s.add(
+            NameGlossary(
+                key=key,
+                original_name=original[:200],
+                name_fa=fa[:200],
+                kind=kind[:16],
+                aliases=[],
+                verified_by_human=False,
+                origin="ai",
+                seen_count=1,
+                first_article_id=article_id,
+                created_at=now,
+                updated_at=now,
+            )
+        )
+        await self.s.flush()
+        return True
+
+    async def unverified(self, limit: int) -> list[NameGlossary]:
+        stmt = (
+            sa.select(NameGlossary)
+            .where(NameGlossary.verified_by_human.is_(False))
+            .order_by(NameGlossary.seen_count.desc(), NameGlossary.id.asc())
+            .limit(limit)
+        )
+        return list((await self.s.scalars(stmt)).all())
+
+    async def verify(
+        self, row: NameGlossary, admin_id: int, now: datetime, fa: str | None = None
+    ) -> None:
+        if fa:
+            row.name_fa = fa[:200]
+        row.verified_by_human = True
+        row.verified_by = admin_id
+        row.updated_at = now
+        await self.s.flush()
+
+
+class UpdateRepo:
+    """``telegram_updates``: the inbox of getUpdates (stored before the offset moves)."""
+
+    def __init__(self, session: AsyncSession) -> None:
+        self.s = session
+
+    async def store(
+        self,
+        raw: Sequence[dict[str, Any]],
+        kinds: Sequence[tuple[str, int | None]],
+        now: datetime,
+    ) -> int:
+        stored = 0
+        for item, (kind, chat_id) in zip(raw, kinds, strict=True):
+            stmt = (
+                _insert(self.s, TelegramUpdate)
+                .values(
+                    update_id=int(item["update_id"]),
+                    kind=kind,
+                    chat_id=chat_id,
+                    payload=item,
+                    received_at=now,
+                )
+                .on_conflict_do_nothing()
+                .returning(TelegramUpdate.update_id)
+            )
+            if (await self.s.execute(stmt)).first() is not None:
+                stored += 1
+        return stored
+
+    async def pending(self, limit: int = 500) -> list[TelegramUpdate]:
+        stmt = (
+            sa.select(TelegramUpdate)
+            .where(TelegramUpdate.processed_at.is_(None))
+            .order_by(TelegramUpdate.update_id.asc())
+            .limit(limit)
+        )
+        return list((await self.s.scalars(stmt)).all())
+
+    async def mark(self, row: TelegramUpdate, outcome: str, now: datetime) -> None:
+        row.processed_at = now
+        row.outcome = outcome[:64]
+        await self.s.flush()
+
+
 class Repositories:
     """One unit of work: all repositories share one session (one transaction until commit)."""
 
@@ -743,6 +1036,11 @@ class Repositories:
         self.posts = PostRepo(session)
         self.jobs = JobRepo(session)
         self.logs = LogRepo(session)
+        self.ai_runs = AIRunRepo(session)
+        self.summaries = SummaryRepo(session)
+        self.reviews = ReviewRepo(session)
+        self.glossary = GlossaryRepo(session)
+        self.updates = UpdateRepo(session)
 
     async def commit(self) -> None:
         await self.session.commit()
