@@ -19,8 +19,15 @@ from wanger_rapnews.core.telegram_client import (
     TelegramUncertain,
 )
 from wanger_rapnews.core.telegram_html import esc
-from wanger_rapnews.destinations import active_destinations, destination_for
-from wanger_rapnews.enums import ArticleStatus, PostStatus, SendKind, SendStatus
+from wanger_rapnews.destinations import active_destinations, destination_for, destination_of_chat
+from wanger_rapnews.enums import (
+    ArticleStatus,
+    CorrectionKind,
+    CorrectionStatus,
+    PostStatus,
+    SendKind,
+    SendStatus,
+)
 from wanger_rapnews.ports import BotApi, Clock, PublishGate, SendThrottle
 from wanger_rapnews.publishing.compose import (
     article_plan_input,
@@ -32,6 +39,7 @@ from wanger_rapnews.publishing.fit import visible_text
 from wanger_rapnews.publishing.planner import Plan, SendOp, build_plan
 from wanger_rapnews.publishing.render import Attribution, Renderer
 from wanger_rapnews.storage.db import Database
+from wanger_rapnews.storage.models import Correction
 from wanger_rapnews.storage.repositories import short_id
 from wanger_rapnews.workers.errors import Deferred, RetryLater
 
@@ -387,8 +395,19 @@ class PublishService:
             return "busy"
         return done.status
 
-    async def send_correction(self, post_id: uuid.UUID, version: int, reason: str) -> str:
-        """A «⚠️ اصلاح خبر» reply with the current text (spec §5, edits)."""
+    async def send_correction(
+        self,
+        post_id: uuid.UUID,
+        version: int,
+        reason: str,
+        *,
+        key: str | None = None,
+        record: bool = True,
+    ) -> str:
+        """A «⚠️ اصلاح خبر» reply with the current text (spec §5, edits). Phase 5 (D-43):
+        ``key`` — an admin's /correct has its own send key (one correction message per
+        correction); ``record`` — the ``corrections`` row (the admin's own row is written by
+        CorrectionService)."""
         async with self._db.tx() as repos:
             post = await repos.posts.get(post_id)
             if post is None or self._api is None:
@@ -423,7 +442,7 @@ class PublishService:
             ops[0] = SendOp(first.method, payload, first.part, first.text_kind, first.shown)
         done = await self._execute(
             Plan("text", ops),
-            key=f"correction:{post_id}:v{version}",
+            key=key or f"correction:{post_id}:v{version}",
             kind=SendKind.CORRECTION,
             chat_id=chat_id,
             post_id=post_id,
@@ -431,8 +450,119 @@ class PublishService:
             version=version,
         )
         async with self._db.tx() as repos:
-            await repos.logs.add(f"correction_{done.status}", self._clock.now(), post_id=post_id)
+            now = self._clock.now()
+            await repos.logs.add(f"correction_{done.status}", now, post_id=post_id)
+            if record:  # Phase 5: spec §6 corrections
+                await repos.corrections.add(
+                    Correction(
+                        telegram_post_id=post_id,
+                        kind=(
+                            CorrectionKind.SOURCE_EDIT
+                            if reason == "source edit"
+                            else CorrectionKind.EDIT_FALLBACK
+                        ).value,
+                        status=(
+                            CorrectionStatus.DONE
+                            if done.status == "sent"
+                            else CorrectionStatus.FAILED
+                        ).value,
+                        text=reason,
+                        destination_chat_id=chat_id,
+                        result={"status": done.status, "messages": done.message_ids},
+                        error=done.error,
+                        created_at=now,
+                        updated_at=now,
+                    )
+                )
         return done.status
+
+    # ---------------------------------------------------------------- Phase 5: /correct (D-43)
+    async def send_article_correction(self, article_id: uuid.UUID, key: str) -> Executed:
+        """A «⚠️ اصلاح خبر» reply with an article's current text, in its channel."""
+        async with self._db.tx() as repos:
+            article = await repos.articles.get(article_id)
+            if article is None or self._api is None:
+                return Executed("failed", [], error="missing")
+            sent = [
+                r
+                for r in await repos.published.for_article(article_id)
+                if r.kind == SendKind.ARTICLE.value
+                and r.status == SendStatus.SENT.value
+                and r.destination_message_ids
+            ]
+            if not sent:
+                return Executed("failed", [], error="not_sent")
+            target = await destination_of_chat(repos, self._cfg, sent[0].destination_chat_id)
+            if target is None:
+                return Executed("failed", [], error="no_destination")
+            plan = build_plan(
+                article_plan_input(
+                    article,
+                    destination=target.channel,
+                    destination_settings=target.settings,
+                    renderer=self._renderer,
+                    cfg=self._cfg,
+                    correction=True,
+                    language=target.language,
+                ),
+                self._cfg.pipeline.publish,
+            )
+            reply_to = sent[0].destination_message_ids[0]
+        ops = list(plan.ops)
+        if ops:
+            first = ops[0]
+            payload = {
+                **first.payload,
+                "reply_parameters": {"message_id": reply_to, "allow_sending_without_reply": True},
+            }
+            ops[0] = SendOp(first.method, payload, first.part, first.text_kind, first.shown)
+        return await self._execute(
+            Plan("text", ops),
+            key=key,
+            kind=SendKind.CORRECTION,
+            chat_id=target.channel.chat_id,
+            post_id=None,
+            mode_used=None,
+            version=None,
+            article_id=article_id,
+        )
+
+    async def send_note(
+        self,
+        *,
+        key: str,
+        chat_id: int,
+        reply_to: int | None,
+        text_html: str,
+        post_id: uuid.UUID | None = None,
+        article_id: uuid.UUID | None = None,
+    ) -> Executed:
+        """One «⚠️ اصلاح خبر» text message under the original (an admin's note, a withdrawal):
+        claim → send → record under ``key``, like every send."""
+        if self._api is None:
+            return Executed("failed", [], error="no_bot_token")
+        payload: dict[str, Any] = {
+            "chat_id": chat_id,
+            "text": text_html,
+            "parse_mode": "HTML",
+            "link_preview_options": {"is_disabled": True},
+        }
+        if reply_to is not None:
+            payload["reply_parameters"] = {
+                "message_id": reply_to,
+                "allow_sending_without_reply": True,
+            }
+        op = SendOp("sendMessage", payload, "text", "text", text_html)
+        return await self._execute(
+            Plan("text", [op]),
+            key=key,
+            kind=SendKind.CORRECTION,
+            chat_id=chat_id,
+            post_id=post_id,
+            mode_used=None,
+            version=None,
+            article_id=article_id,
+        )
 
     # ---------------------------------------------------------------- execution
     async def _execute(

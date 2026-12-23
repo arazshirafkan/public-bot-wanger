@@ -142,10 +142,42 @@ def item_captions(post: TelegramPost) -> dict[int, str]:
     return out
 
 
+#: Phase 5 (D-43): the admin's text of ``/correct <id> edit`` — ``meta["correction"]``
+CORRECTION_META = "correction"
+#: the longest first line that counts as the corrected headline («headline», blank line, text)
+CORRECTED_HEADLINE_MAX = 150
+
+
+def split_correction(text: str) -> tuple[str | None, str]:
+    """(headline, body) of an admin's corrected text: a short first line followed by an empty
+    line is the headline; otherwise it is all body (the old headline stays)."""
+    head, sep, rest = text.strip().partition("\n\n")
+    if sep and rest.strip() and "\n" not in head and len(head.strip()) <= CORRECTED_HEADLINE_MAX:
+        return head.strip(), rest.strip()
+    return None, text.strip()
+
+
+def admin_correction(item: TelegramPost | Article) -> tuple[str | None, str] | None:
+    """The admin's corrected (headline, body) of a published item, None when there is none."""
+    correction = (item.meta or {}).get(CORRECTION_META)
+    if not isinstance(correction, dict) or not str(correction.get("text") or "").strip():
+        return None
+    return split_correction(str(correction["text"]))
+
+
 def news_html(
     post: TelegramPost, mode: Mode, pack: LanguagePack | None = None, *, icons: bool = False
 ) -> tuple[str, str | None, str | None]:
-    """(body HTML, headline, status label) for the mode the post is published in."""
+    """(body HTML, headline, status label) for the mode the post is published in. Phase 5: an
+    admin's correction (``/correct <id> edit``) replaces the text; the «📌» line stays."""
+    corrected = admin_correction(post)
+    if corrected is not None:
+        headline, text = corrected
+        ai = mode.uses_ai and bool(post.ai_output and post.ai_output.get("text"))
+        status = status_label(post.verification, pack, icons=icons) if ai else None
+        if headline is None and ai and post.ai_output:
+            headline = post.ai_output.get("headline")
+        return plain_to_html(text), headline, status
     if mode.uses_ai and post.ai_output and post.ai_output.get("text"):
         status = status_label(post.verification, pack, icons=icons)
         headline = post.ai_output.get("headline")
@@ -224,6 +256,14 @@ def article_parts(
     status = status_label(article.verification, pack, icons=icons)
     mode = Mode(article.mode_used or Mode.COPY.value)
     output = article.ai_output or {}
+    corrected = admin_correction(article)  # Phase 5 (D-43): the admin's text wins
+    if corrected is not None:
+        headline, text = corrected
+        if headline is None:
+            headline = (
+                str(output.get("headline") or "").strip() if mode.uses_ai else ""
+            ) or article.title
+        return headline, text, status
     if mode.uses_ai and output.get("text"):
         headline = str(output.get("headline") or "").strip() or article.title
         return headline, str(output["text"]), status
@@ -285,4 +325,24 @@ def article_plan_input(
         can_truncate=True,
         show_caption_above_media=False,
         link_preview=preview,
+    )
+
+
+def post_footer(post: TelegramPost, ctx: PostContext, renderer: Renderer) -> str:
+    """The attribution + CTA of a post (Phase 5: under a correction note, golden rule 4) — the
+    same block ``plan_input`` puts under the post."""
+    source_url = post.source_message_url if ctx.source_settings.add_source_link else None
+    username = post.chat_username or (ctx.source.username if ctx.source else None)
+    title = (ctx.source.title if ctx.source else None) or username or str(post.chat_id)
+    return renderer.footer(
+        Attribution(
+            source_username=username,
+            source_title=title,
+            source_url=source_url,
+            cta_text=ctx.destination_settings.cta_text,
+            destination_username=(
+                ctx.destination.username if ctx.source_settings.add_destination_link else None
+            ),
+        ),
+        language=ctx.language,
     )

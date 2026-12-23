@@ -275,6 +275,8 @@ class StatusService:
                 continue
             if item.breaking_at is not None or not _has_line(item, ref.kind):
                 continue
+            if item.withdrawn_at is not None:  # Phase 5 (D-43): withdrawn by /correct
+                continue
             item.breaking_at = now
             item.updated_at = now
             post_id, article_id = ref.ai_ids()

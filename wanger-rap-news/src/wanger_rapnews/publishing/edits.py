@@ -19,6 +19,7 @@ from wanger_rapnews.ports import Clock
 from wanger_rapnews.processing.classify import Classifier
 from wanger_rapnews.processing.transform import Transformer
 from wanger_rapnews.publishing.compose import (
+    admin_correction,
     article_plan_input,
     load_context,
     plan_input,
@@ -77,6 +78,26 @@ class EditService:
                 return "missing"
             if post.content_version != version:
                 return "stale"  # a newer edit has its own job
+            if post.withdrawn_at is not None:  # Phase 5 (D-43): /correct … delete
+                await repos.logs.add("edit_skipped", now, post_id=post_id, status="withdrawn")
+                return "skip:withdrawn"
+            corrected = admin_correction(post) is not None
+            if corrected:  # Phase 5 (D-43): the admin's corrected text stays the news
+                await repos.logs.add(
+                    "edit_skipped", now, post_id=post_id, status="corrected_by_admin"
+                )
+        if corrected:
+            sid = short_id(post_id)
+            await self._notifier.send(
+                f"✏️ منبع پست <code>{sid}</code> را ویرایش کرد، ولی متنِ اصلاح‌شدهٔ ادمین در کانال "
+                f"می‌ماند. متن تازهٔ منبع: /post {sid} · برای تغییر: "
+                f"<code>/correct {sid} edit &lt;متن&gt;</code>"
+            )
+            return "skip:corrected"
+        async with self._db.tx() as repos:
+            post = await repos.posts.get(post_id)
+            if post is None or post.content_version != version:
+                return "stale"
             if post.processing_status == PostStatus.APPROVED.value:
                 raise Deferred(30, "still publishing")
             if post.processing_status != PostStatus.PUBLISHED.value:
@@ -150,15 +171,33 @@ class EditService:
             post = await repos.posts.get(post_id)
             if post is None:
                 return "missing"
+            if post.withdrawn_at is not None:  # Phase 5: never edit a withdrawn news
+                return "withdrawn"
             version = post.content_version
         return await self._edit_in_place(post_id, version, key=key)
 
-    async def edit_article_status(self, article_id: uuid.UUID, key: str) -> str:
-        """The same for a public-source item (one text message, D-18)."""
+    async def refresh_post(self, post_id: uuid.UUID, key: str) -> str:
+        """Phase 5 (/correct <id> edit, D-43): the published messages get the post's current
+        text — the admin's — under the correction's own send keys. No fallback here: the
+        caller applies the channel's ``edit_fallback``."""
+        async with self._db.tx() as repos:
+            post = await repos.posts.get(post_id)
+            if post is None:
+                return "missing"
+            version = post.content_version
+        return await self._edit_in_place(post_id, version, key=key, purpose="correction")
+
+    async def edit_article_status(
+        self, article_id: uuid.UUID, key: str, *, purpose: str = "status"
+    ) -> str:
+        """The same for a public-source item (one text message, D-18). Phase 5: ``purpose``
+        "correction" — /correct <id> edit (its log names)."""
         async with self._db.tx() as repos:
             article = await repos.articles.get(article_id)
             if article is None:
                 return "missing"
+            if article.withdrawn_at is not None and purpose == "status":
+                return "withdrawn"  # Phase 5: never edit a withdrawn news
             rows = [
                 r
                 for r in await repos.published.for_article(article_id)
@@ -186,7 +225,7 @@ class EditService:
                 op.method != r.method for op, r in zip(plan.ops, rows, strict=False)
             ):
                 await repos.logs.add(
-                    "status_edit_skipped", self._clock.now(), level="warning",
+                    f"{purpose}_edit_skipped", self._clock.now(), level="warning",
                     article_id=article_id, reason="layout_changed",
                 )  # fmt: skip
                 return "layout_changed"
@@ -206,14 +245,14 @@ class EditService:
                 chat_id,
                 None,
                 None,
-                {"edits": row_id, "status": key},
+                {"edits": row_id, purpose: key},
                 ok_errors=NOT_MODIFIED,
                 article_id=article_id,
             )
             if result.status != "sent":
                 async with self._db.tx() as repos:
                     await repos.logs.add(
-                        "status_edit_" + result.status, self._clock.now(), level="warning",
+                        f"{purpose}_edit_" + result.status, self._clock.now(), level="warning",
                         article_id=article_id, error=result.error,
                     )  # fmt: skip
                 return result.status
@@ -223,15 +262,17 @@ class EditService:
         if changed:
             async with self._db.tx() as repos:
                 await repos.logs.add(
-                    "status_edited", self._clock.now(), article_id=article_id, messages=changed
-                )
+                    f"{purpose}_edited", self._clock.now(), article_id=article_id,
+                    messages=changed,
+                )  # fmt: skip
         return f"edited:{changed}"
 
     async def _edit_in_place(
-        self, post_id: uuid.UUID, version: int, *, key: str | None = None
+        self, post_id: uuid.UUID, version: int, *, key: str | None = None, purpose: str = "status"
     ) -> str:
         """``key`` (Phase 3): a status-line edit — its own send keys, no fallback message, and
-        nothing logged when nothing changed."""
+        nothing logged when nothing changed. ``purpose`` (Phase 5): "correction" for an admin's
+        /correct edit (its log names)."""
         now = self._clock.now()
         async with self._db.tx() as repos:
             post = await repos.posts.get(post_id)
@@ -276,7 +317,7 @@ class EditService:
         if key is not None and (media_changed or not same_layout):
             async with self._db.tx() as repos:
                 await repos.logs.add(
-                    "status_edit_skipped", now, level="warning", post_id=post_id,
+                    f"{purpose}_edit_skipped", now, level="warning", post_id=post_id,
                     reason="media_changed" if media_changed else "layout_changed",
                 )  # fmt: skip
             return "layout_changed"
@@ -298,13 +339,13 @@ class EditService:
                 chat_id,
                 post_id,
                 None,
-                {"edits": row_id, "version": version, **({"status": key} if key else {})},
+                {"edits": row_id, "version": version, **({purpose: key} if key else {})},
                 ok_errors=NOT_MODIFIED,
             )
             if result.status == "failed" and key is not None:
                 async with self._db.tx() as repos:
                     await repos.logs.add(
-                        "status_edit_failed", now, level="warning", post_id=post_id,
+                        f"{purpose}_edit_failed", now, level="warning", post_id=post_id,
                         error=result.error,
                     )  # fmt: skip
                 return "failed"
@@ -318,7 +359,7 @@ class EditService:
             return "edited:0"
         async with self._db.tx() as repos:
             await repos.logs.add(
-                ("status_" if key is not None else "")
+                (f"{purpose}_" if key is not None else "")
                 + ("edit_uncertain" if uncertain else "edit_applied"),
                 now,
                 level="warning" if uncertain else "info",
