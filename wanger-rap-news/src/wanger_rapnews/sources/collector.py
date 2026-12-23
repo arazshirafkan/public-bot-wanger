@@ -194,6 +194,9 @@ class Collector:
         self._sleep = sleep
         self._monotonic = monotonic
         self._policy = policy_of(cfg.pipeline.sources.url_policy)
+        #: Phase 4+: periodic steps of the scheduler role (trending snapshots, reports), each
+        #: due by its own clock; one failing never stops the cycle (set by runtime.py)
+        self.steps: list[tuple[str, Callable[[], Awaitable[Any]]]] = []
 
     # ---------------------------------------------------------------- the cycle
     async def _extend(self) -> bool:
@@ -212,6 +215,14 @@ class Collector:
             out["sources"] = await self.fetch_due(deadline)
             out["articles"] = await self.process_due(deadline)
             out["intel"] = await self.process_intel(deadline)
+            for name, step in self.steps:
+                if self._monotonic() >= deadline:
+                    break
+                try:
+                    out[name] = await step()
+                except Exception:  # a report or a snapshot never stops the collector
+                    log.exception("collector step %s failed", name)
+                    out[name] = "error"
         finally:
             async with self._db.tx() as repos:
                 await repos.locks.release(COLLECTOR_LOCK, self._id)

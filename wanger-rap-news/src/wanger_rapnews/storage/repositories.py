@@ -48,6 +48,7 @@ from wanger_rapnews.storage.repositories_intel import (
     EmbeddingRepo,
     EventRepo,
     LabelRepo,
+    RapRepo,
     WorkRepo,
 )
 
@@ -1497,6 +1498,8 @@ class Repos:
         self.works = WorkRepo(session)
         self.events = EventRepo(session)
         self.embeddings = EmbeddingRepo(session)
+        # Phase 4
+        self.rap = RapRepo(session)
 
     async def flush(self) -> None:
         await self.session.flush()

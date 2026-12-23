@@ -1,7 +1,8 @@
 """Phase 3 SQL (docs/DECISIONS.md D-29 … D-35): the entity registry, events, claims, evidence
-and embeddings. Same rules as ``repositories.py`` (ORM / parameterized statements only, ON
-CONFLICT for inserts that may race, ``RETURNING``, never ``rowcount``); a separate module only
-because that one is long. ``Repos`` (repositories.py) exposes them."""
+and embeddings; Phase 4 (``RapRepo``, D-37 … D-41): importance, breaking, trends, disses. Same
+rules as ``repositories.py`` (ORM / parameterized statements only, ON CONFLICT for inserts that
+may race, ``RETURNING``, never ``rowcount``); a separate module only because that one is long.
+``Repos`` (repositories.py) exposes them."""
 
 from __future__ import annotations
 
@@ -14,20 +15,27 @@ from typing import Any
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from wanger_rapnews.enums import EntityKind, EventState
+from wanger_rapnews.enums import EntityKind, EntityRole, EventState
 from wanger_rapnews.storage.insert import dialect_insert
 from wanger_rapnews.storage.models import (
     Album,
+    Article,
     Artist,
     ArtistAlias,
+    Channel,
     Claim,
+    Diss,
     Embedding,
     Event,
     EventEntity,
     EventMember,
     Evidence,
     Label,
+    Source,
+    SourceChannelSettings,
+    TelegramPost,
     Track,
+    TrendingTopic,
 )
 
 
@@ -520,3 +528,324 @@ class EmbeddingRepo:
             .values(**values)
             .on_conflict_do_update(index_elements=[column, "model"], set_=changed)
         )
+
+
+class RapRepo:
+    """Phase 4 SQL (docs/DECISIONS.md D-37 … D-41): importance signals, breaking caps, trending
+    counts and snapshots, disses, the artist timeline, recent releases."""
+
+    def __init__(self, session: AsyncSession) -> None:
+        self.s = session
+
+    # ---------------------------------------------------------------- importance
+    async def artist_priority(self, event_id: int) -> int | None:
+        """The highest news priority of the event's verified, active artists (a candidate the
+        AI found never counts, D-34; only the artists the news is about or features)."""
+        stmt = (
+            sa.select(sa.func.max(Artist.news_priority_score))
+            .join(EventEntity, EventEntity.entity_id == Artist.id)
+            .where(
+                EventEntity.event_id == event_id,
+                EventEntity.kind == EntityKind.ARTIST.value,
+                EventEntity.role.in_(
+                    [EntityRole.MAIN.value, EntityRole.FEATURED.value, EntityRole.TARGET.value]
+                ),
+                Artist.verified.is_(True),
+                Artist.active.is_(True),
+            )
+        )
+        value = (await self.s.execute(stmt)).scalar_one_or_none()
+        if value is not None:
+            return int(value)
+        # before its facts are read: the registry's verified artists whose own spelling the
+        # event's texts carry (``events.names``, found word for word, never guessed)
+        event = await self.s.get(Event, event_id)
+        if event is None or not event.names:
+            return None
+        by_name = sa.select(sa.func.max(Artist.news_priority_score)).where(
+            Artist.scene == event.scene,
+            Artist.name_key.in_(list(event.names)),
+            Artist.verified.is_(True),
+            Artist.active.is_(True),
+        )
+        value = (await self.s.execute(by_name)).scalar_one_or_none()
+        return int(value) if value is not None else None
+
+    async def source_priority(self, event_id: int) -> int | None:
+        """The highest priority among the event's sources (channel settings, public sources)."""
+        channels = (
+            sa.select(sa.func.max(SourceChannelSettings.priority))
+            .join(Channel, Channel.id == SourceChannelSettings.channel_id)
+            .join(TelegramPost, TelegramPost.chat_id == Channel.chat_id)
+            .join(EventMember, EventMember.telegram_post_id == TelegramPost.id)
+            .where(EventMember.event_id == event_id)
+        )
+        sites = (
+            sa.select(sa.func.max(Source.priority))
+            .join(Article, Article.source_id == Source.id)
+            .join(EventMember, EventMember.article_id == Article.id)
+            .where(EventMember.event_id == event_id)
+        )
+        found = [
+            v
+            for v in (
+                (await self.s.execute(channels)).scalar_one_or_none(),
+                (await self.s.execute(sites)).scalar_one_or_none(),
+            )
+            if v is not None
+        ]
+        return int(max(found)) if found else None
+
+    async def breaking_since(self, scene: str, since: datetime) -> int:
+        """Breaking events of ``scene`` since ``since`` — also those whose item went out with
+        «🚨» a moment ago and whose event is not marked yet (the publisher marks only items)."""
+        marked = set(
+            (
+                await self.s.scalars(
+                    sa.select(Event.id).where(
+                        Event.scene == scene,
+                        Event.breaking_at.is_not(None),
+                        Event.breaking_at >= since,
+                    )
+                )
+            ).all()
+        )
+        for item, column in (
+            (TelegramPost, EventMember.telegram_post_id),
+            (Article, EventMember.article_id),
+        ):
+            rows = await self.s.scalars(
+                sa.select(EventMember.event_id)
+                .join(item, item.id == column)
+                .join(Event, Event.id == EventMember.event_id)
+                .where(
+                    Event.scene == scene,
+                    Event.breaking_at.is_(None),
+                    item.breaking_at.is_not(None),
+                    item.breaking_at >= since,
+                )
+            )
+            marked |= set(rows.all())
+        return len(marked)
+
+    async def recent_breaking(self, scene: str | None, limit: int) -> list[Event]:
+        stmt = sa.select(Event).where(Event.breaking_at.is_not(None))
+        if scene is not None:
+            stmt = stmt.where(Event.scene == scene)
+        stmt = stmt.order_by(Event.breaking_at.desc(), Event.id.desc()).limit(limit)
+        return list((await self.s.scalars(stmt)).all())
+
+    # ---------------------------------------------------------------- trending
+    async def mentions(
+        self, scene: str, start: datetime, end: datetime, *, include_end: bool = False
+    ) -> list[tuple[str, int, int, list[int]]]:
+        """(entity kind, id, independent origins, event ids) of the entities named by the open
+        events of ``scene`` first seen in [start, end) — [start, end] with ``include_end`` (the
+        window that ends now). The origins are counted across all those events (D-39): one
+        channel naming an artist in three posts is ONE origin, not three."""
+        rows = (
+            await self.s.execute(
+                sa.select(
+                    EventEntity.kind,
+                    EventEntity.entity_id,
+                    Event.id,
+                    EventMember.source_key,
+                    EventMember.forwarded_from,
+                )
+                .join(Event, Event.id == EventEntity.event_id)
+                .join(EventMember, EventMember.event_id == Event.id)
+                .where(
+                    Event.scene == scene,
+                    Event.state == EventState.OPEN.value,
+                    Event.first_seen_at >= start,
+                    Event.first_seen_at <= end if include_end else Event.first_seen_at < end,
+                )
+            )
+        ).all()
+        found: dict[tuple[str, int], tuple[set[str], set[int]]] = {}
+        for kind, entity_id, event_id, source_key, forwarded in rows:
+            origins, events = found.setdefault((str(kind), int(entity_id)), (set(), set()))
+            # a forward of a channel is that channel (D-35)
+            origins.add(f"chat:{forwarded}" if forwarded is not None else str(source_key))
+            events.add(int(event_id))
+        return [
+            (kind, entity_id, len(origins), sorted(events))
+            for (kind, entity_id), (origins, events) in found.items()
+        ]
+
+    async def entity_names(self, keys: Sequence[tuple[str, int]]) -> dict[tuple[str, int], str]:
+        out: dict[tuple[str, int], str] = {}
+        tables: dict[str, Any] = {
+            EntityKind.ARTIST.value: (Artist, Artist.stage_name),
+            EntityKind.LABEL.value: (Label, Label.name),
+            EntityKind.TRACK.value: (Track, Track.title),
+            EntityKind.ALBUM.value: (Album, Album.title),
+        }
+        for kind, (table, column) in tables.items():
+            ids = sorted({i for k, i in keys if k == kind})
+            if not ids:
+                continue
+            for entity_id, name in (
+                await self.s.execute(sa.select(table.id, column).where(table.id.in_(ids)))
+            ).all():
+                out[(kind, int(entity_id))] = str(name)
+        return out
+
+    async def inactive_artists(self, ids: Sequence[int]) -> set[int]:
+        """Artists an admin removed (never trending, D-34)."""
+        if not ids:
+            return set()
+        rows = await self.s.scalars(
+            sa.select(Artist.id).where(Artist.id.in_(list(ids)), Artist.active.is_(False))
+        )
+        return {int(i) for i in rows}
+
+    async def add_trends(self, rows: Sequence[dict[str, Any]]) -> None:
+        if rows:
+            await self.s.execute(sa.insert(TrendingTopic), list(rows))
+
+    async def latest_trends(self, scene: str) -> list[TrendingTopic]:
+        last = (
+            await self.s.execute(
+                sa.select(sa.func.max(TrendingTopic.computed_at)).where(
+                    TrendingTopic.scene == scene
+                )
+            )
+        ).scalar_one_or_none()
+        if last is None:
+            return []
+        stmt = (
+            sa.select(TrendingTopic)
+            .where(TrendingTopic.scene == scene, TrendingTopic.computed_at == last)
+            .order_by(TrendingTopic.rank)
+        )
+        return list((await self.s.scalars(stmt)).all())
+
+    async def purge_trends(self, before: datetime) -> int:
+        stmt = (
+            sa.delete(TrendingTopic)
+            .where(TrendingTopic.computed_at < before)
+            .returning(TrendingTopic.id)
+        )
+        return len((await self.s.execute(stmt)).all())
+
+    # ---------------------------------------------------------------- disses
+    async def diss_of(self, event_id: int) -> Diss | None:
+        return (
+            await self.s.scalars(sa.select(Diss).where(Diss.event_id == event_id))
+        ).one_or_none()
+
+    async def put_diss(self, values: dict[str, Any]) -> None:
+        stmt = (
+            dialect_insert(self.s, Diss)
+            .values(**values)
+            .on_conflict_do_update(
+                index_elements=["event_id"],
+                set_={
+                    k: values[k]
+                    for k in (
+                        "from_artist_id",
+                        "to_artist_id",
+                        "kind",
+                        "status",
+                        "claim_id",
+                        "line",
+                        "origins",
+                        "track_id",
+                        "updated_at",
+                    )
+                },
+            )
+        )
+        await self.s.execute(stmt)
+
+    async def disses(
+        self, scene: str | None, artist_ids: Sequence[int] = (), limit: int = 50
+    ) -> list[Diss]:
+        """Newest first; with ``artist_ids``, the disses between them (either side)."""
+        stmt = sa.select(Diss)
+        if scene is not None:
+            stmt = stmt.where(Diss.scene == scene)
+        ids = list(artist_ids)
+        if len(ids) == 1:
+            stmt = stmt.where(sa.or_(Diss.from_artist_id == ids[0], Diss.to_artist_id == ids[0]))
+        elif len(ids) >= 2:
+            stmt = stmt.where(Diss.from_artist_id.in_(ids), Diss.to_artist_id.in_(ids))
+        stmt = stmt.order_by(Diss.first_seen_at.desc(), Diss.id.desc()).limit(limit)
+        return list((await self.s.scalars(stmt)).all())
+
+    async def move_disses(self, from_event: int, to_event: int) -> None:
+        """An event merged into another (/event merge): its diss row follows, unless the kept
+        event has one already (that one stays; the next refresh recomputes it)."""
+        if await self.diss_of(to_event) is not None:
+            await self.s.execute(sa.delete(Diss).where(Diss.event_id == from_event))
+            return
+        await self.s.execute(
+            sa.update(Diss).where(Diss.event_id == from_event).values(event_id=to_event)
+        )
+
+    async def artists(self, ids: Sequence[int]) -> dict[int, Artist]:
+        if not ids:
+            return {}
+        rows = await self.s.scalars(sa.select(Artist).where(Artist.id.in_(sorted(set(ids)))))
+        return {a.id: a for a in rows}
+
+    # ---------------------------------------------------------------- timeline, releases
+    async def timeline(
+        self, artist_id: int, since: datetime, limit: int
+    ) -> list[tuple[Event, str]]:
+        """The artist's events since ``since``, oldest first, with the artist's part."""
+        rows = (
+            await self.s.execute(
+                sa.select(Event, EventEntity.role)
+                .join(EventEntity, EventEntity.event_id == Event.id)
+                .where(
+                    EventEntity.kind == EntityKind.ARTIST.value,
+                    EventEntity.entity_id == artist_id,
+                    Event.state == EventState.OPEN.value,
+                    Event.first_seen_at >= since,
+                )
+                .order_by(Event.first_seen_at.desc(), Event.id.desc())
+                .limit(limit)
+            )
+        ).all()
+        return [(event, str(role)) for event, role in reversed(rows)]
+
+    async def works_for_update(self, event_id: int) -> list[Album | Track]:
+        """The works an event names (``event_entities``), locked for their release update."""
+        out: list[Album | Track] = []
+        tables: tuple[tuple[str, type[Album] | type[Track]], ...] = (
+            (EntityKind.ALBUM.value, Album),
+            (EntityKind.TRACK.value, Track),
+        )
+        for kind, table in tables:
+            ids = (
+                await self.s.scalars(
+                    sa.select(EventEntity.entity_id).where(
+                        EventEntity.event_id == event_id, EventEntity.kind == kind
+                    )
+                )
+            ).all()
+            if ids:
+                stmt = (
+                    sa.select(table)
+                    .where(table.id.in_(sorted(set(ids))))
+                    .order_by(table.id)
+                    .with_for_update()
+                )
+                out += [
+                    w for w in (await self.s.scalars(stmt)).all() if isinstance(w, Album | Track)
+                ]
+        return out
+
+    async def recent_works(self, scene: str | None, limit: int) -> list[Album | Track]:
+        out: list[Album | Track] = []
+        tables: tuple[type[Album] | type[Track], ...] = (Album, Track)
+        for table in tables:
+            stmt = sa.select(table)
+            if scene is not None:
+                stmt = stmt.where(table.scene == scene)
+            stmt = stmt.order_by(table.last_seen_at.desc(), table.id.desc()).limit(limit)
+            out += [w for w in (await self.s.scalars(stmt)).all() if isinstance(w, Album | Track)]
+        out.sort(key=lambda w: (w.last_seen_at, w.id), reverse=True)
+        return out[:limit]

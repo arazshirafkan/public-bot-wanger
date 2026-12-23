@@ -80,6 +80,13 @@ def status_label(
     return f"{label} {verification.icon}" if icons else label
 
 
+def shows_breaking(item: TelegramPost | Article, cfg: AppConfig) -> bool:
+    """«🚨 خبر فوری» on top (Phase 4, D-38): its event was breaking news when it went out.
+    Never on a COPY post (it is published as its source wrote it): status.py marks only items
+    that show a «📌» line."""
+    return item.breaking_at is not None and cfg.pipeline.breaking.enabled
+
+
 def status_icons(cfg: AppConfig) -> bool:
     intelligence = cfg.pipeline.intelligence
     return intelligence.enabled and intelligence.status_icons
@@ -170,6 +177,7 @@ def plan_input(
         status_label=status,
         correction=correction,
         language=ctx.language,
+        breaking=shows_breaking(post, cfg),
     )
     source_url = post.source_message_url if ctx.source_settings.add_source_link else None
     username = post.chat_username or (ctx.source.username if ctx.source else None)
@@ -251,6 +259,7 @@ def article_plan_input(
         status_label=status,
         correction=correction,
         language=code,
+        breaking=shows_breaking(article, cfg),
     )
     footer = renderer.article_footer(
         site_name=article_site(article),

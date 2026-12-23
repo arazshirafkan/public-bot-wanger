@@ -89,6 +89,7 @@ class Renderer:
         status_label: str | None = None,
         correction: bool = False,
         language: str | None = None,
+        breaking: bool = False,
     ) -> str:
         return (
             self._set(language)
@@ -97,6 +98,7 @@ class Renderer:
                 headline=headline,
                 status_label=status_label,
                 correction=correction,
+                breaking=breaking,
             )
             .strip()
         )
@@ -127,6 +129,7 @@ class Renderer:
         status_label: str | None,
         correction: bool = False,
         language: str | None = None,
+        breaking: bool = False,
     ) -> str:
         """A public-source item: every value is plain text (escaped by the template)."""
         return (
@@ -137,6 +140,7 @@ class Renderer:
                 excerpt=excerpt,
                 status_label=status_label,
                 correction=correction,
+                breaking=breaking,
             )
             .strip()
         )

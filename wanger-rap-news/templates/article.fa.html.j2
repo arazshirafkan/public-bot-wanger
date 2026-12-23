@@ -1,9 +1,12 @@
 {#- A public-source item (spec §11, docs/DECISIONS.md D-18): only the headline, a short summary,
     a limited verbatim excerpt of the source's own description and the status line — never the
     article itself. Autoescaped: every value is plain text here.
-    Variables: correction (bool), headline, summary (the AI's Persian summary; None in COPY),
+    Variables: correction (bool), breaking (bool, Phase 4: «🚨»), headline, summary (the AI's Persian summary; None in COPY),
     excerpt (verbatim from the source; None when not allowed), status_label. -#}
 {%- if correction %}⚠️ <b>اصلاح خبر</b>
+
+{% endif -%}
+{%- if breaking %}🚨 <b>خبر فوری</b>
 
 {% endif -%}
 🎤 <b>{{ headline }}</b>

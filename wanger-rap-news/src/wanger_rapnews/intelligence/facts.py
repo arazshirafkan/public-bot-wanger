@@ -30,12 +30,13 @@ from wanger_rapnews.enums import (
 )
 from wanger_rapnews.intelligence.events import merge_names
 from wanger_rapnews.intelligence.items import ItemRef, describe
+from wanger_rapnews.intelligence.rap import RapIntel
 from wanger_rapnews.intelligence.status import StatusService
 from wanger_rapnews.ports import Clock
 from wanger_rapnews.processing.facts import CheckedFacts, check_facts
 from wanger_rapnews.processing.similarity import name_key
 from wanger_rapnews.storage.db import Database
-from wanger_rapnews.storage.models import Album, Event, EventMember, Track
+from wanger_rapnews.storage.models import Album, Article, Event, EventMember, TelegramPost, Track
 from wanger_rapnews.storage.repositories import Repos
 from wanger_rapnews.workers.errors import Deferred, RetryLater
 
@@ -52,12 +53,15 @@ class FactsService:
         clock: Clock,
         ai: AIService,
         status: StatusService,
+        rap: RapIntel | None = None,
     ) -> None:
         self._db = db
         self._cfg = cfg
         self._clock = clock
         self._ai = ai
         self._status = status
+        #: Phase 4: release evidence of the works an item names (D-40)
+        self._rap = rap
 
     async def run(self, ref: ItemRef) -> str:
         """The ``intel`` / ``article_intel`` job of one member."""
@@ -114,7 +118,8 @@ class FactsService:
             event = await repos.events.get_for_update(member.event_id)
             if event is None:
                 return "no_event"
-            await self._store(repos, event, member, checked, now)
+            row = await (repos.posts.get(ref.id) if ref.is_post else repos.articles.get(ref.id))
+            await self._store(repos, event, member, checked, now, row)
             member.facts_status = "done"
             event_id = event.id
             post_id, article_id = ref.ai_ids()
@@ -142,6 +147,7 @@ class FactsService:
         member: EventMember,
         facts: CheckedFacts,
         now: datetime,
+        item: TelegramPost | Article | None = None,
     ) -> None:
         cfg = self._cfg.pipeline.intelligence
         scene = event.scene
@@ -191,6 +197,7 @@ class FactsService:
         main_artist = next(
             (artist_ids.get(k) for _, role, k in keyed if role is EntityRole.MAIN), None
         )
+        releases = {r.title: r for r in facts.releases}
         for title, kind, artist_name in facts.works:
             title_key = name_key(title)
             if not title_key:
@@ -226,6 +233,13 @@ class FactsService:
             await repos.events.add_entity(
                 event.id, entity.value, work_id, EntityRole.MAIN.value, now
             )
+            if self._rap is not None:  # Phase 4: what this item says about the release
+                entry = self._rap.release_evidence(
+                    member, event, releases.get(title), item, single_work=len(facts.works) == 1
+                )
+                work = await repos.works.get(table, work_id) if entry is not None else None
+                if work is not None and entry is not None:
+                    self._rap.add_evidence(work, entry)
         names += [name_key(name) for name in facts.events]
         event.names = merge_names(event.names or [], names)
         event.updated_at = now

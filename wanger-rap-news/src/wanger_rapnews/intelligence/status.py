@@ -42,6 +42,7 @@ from wanger_rapnews.enums import (
 )
 from wanger_rapnews.intelligence.events import ref_of, reports_of
 from wanger_rapnews.intelligence.items import ItemRef
+from wanger_rapnews.intelligence.rap import RapIntel
 from wanger_rapnews.ports import Clock
 from wanger_rapnews.processing.claims import Proof, event_line, raised, verdict
 from wanger_rapnews.processing.independence import origin_index, origins
@@ -53,6 +54,8 @@ log = logging.getLogger("wanger_rapnews.status")
 
 #: the review reason of a held post (Persian label in bot/texts.py)
 CONFLICTING = "conflicting"
+#: the edit job that adds «🚨» to a published item (Phase 4, D-38)
+BREAKING = "breaking"
 #: versions of one claim shown to the admins
 MAX_VERSIONS_SHOWN = 6
 
@@ -99,12 +102,15 @@ class StatusService:
         clock: Clock,
         notifier: Notifier,
         editor: StatusEditor | None = None,
+        rap: RapIntel | None = None,
     ) -> None:
         self._db = db
         self._cfg = cfg
         self._clock = clock
         self._notifier = notifier
         self._editor = editor
+        #: Phase 4 (D-37 … D-41): importance, breaking news, disses, releases
+        self._rap = rap
 
     @property
     def enabled(self) -> bool:
@@ -178,6 +184,8 @@ class StatusService:
             count = 0
             if line.line is not None and line.line is not Verification.CONFLICTING:
                 count = await self._raise_lines(repos, event, members, line.line, main_origins, now)
+            if self._rap is not None and await self._rap.on_refresh(repos, event, claims, now):
+                await self._mark_breaking(repos, event, members, now)
         if notice is not None:
             await self._notifier.send(notice)
         return Refreshed(line.line, line.conflicts, count, notice is not None)
@@ -253,6 +261,33 @@ class StatusService:
                 await self._enqueue_edit(repos, ref, member.id, better, now)
         return count
 
+    async def _mark_breaking(
+        self, repos: Repos, event: Event, members: list[Any], now: datetime
+    ) -> None:
+        """The event just became breaking news after it went out: its published items get
+        «🚨» by an in-place edit (D-38), each once (its own send key)."""
+        if not self._cfg.pipeline.breaking.edit_published:
+            return
+        for member in members:
+            ref = ref_of(member)
+            item = await self._item_for_update(repos, ref)
+            if item is None or _status_of(item) != PostStatus.PUBLISHED.value:
+                continue
+            if item.breaking_at is not None or not _has_line(item, ref.kind):
+                continue
+            item.breaking_at = now
+            item.updated_at = now
+            post_id, article_id = ref.ai_ids()
+            await repos.jobs.enqueue(
+                key=f"breaking:{member.id}",
+                kind=(JobKind.INTEL if ref.is_post else JobKind.ARTICLE_INTEL).value,
+                post_id=post_id,
+                article_id=article_id,
+                now=now,
+                max_attempts=self._cfg.pipeline.publish.max_attempts,
+                details={"sync": BREAKING, "member": member.id},
+            )
+
     async def _enqueue_edit(
         self, repos: Repos, ref: ItemRef, member_id: int, line: Verification, now: datetime
     ) -> None:
@@ -285,9 +320,12 @@ class StatusService:
                 return "missing"
             if _status_of(item) != PostStatus.PUBLISHED.value:
                 return f"skip:{_status_of(item)}"
-            if item.verification != line:
+            if line == BREAKING:
+                if item.breaking_at is None:
+                    return "stale"
+            elif item.verification != line:
                 return "stale"  # raised again meanwhile: that line has its own job
-        key = f"status:{ref.id}:{line}"
+        key = f"breaking:{ref.id}" if line == BREAKING else f"status:{ref.id}:{line}"
         if ref.is_post:
             return await self._editor.edit_post_status(ref.id, key)
         return await self._editor.edit_article_status(ref.id, key)
@@ -318,6 +356,10 @@ class StatusService:
                     before=item.verification, after=better.value,
                 )  # fmt: skip
                 item.verification = better.value
+        # Phase 4: «🚨» before the message is built (the item only), and only on an item that
+        # shows a «📌» line: a COPY post stays as its source wrote it (D-38)
+        if self._rap is not None and _has_line(item, ref.kind):
+            await self._rap.before_publish(repos, item, event, now)
         return None
 
     async def after_publish(self, kind: str, item_id: uuid.UUID, shown: str | None) -> None:
@@ -335,6 +377,8 @@ class StatusService:
             if event is not None and event.published_at is None:
                 event.published_at = now
             item = await (repos.posts.get(ref.id) if ref.is_post else repos.articles.get(ref.id))
+            if event is not None and self._rap is not None:
+                await self._rap.after_publish(repos, item, event)
             if (
                 item is not None
                 and item.verification != shown
