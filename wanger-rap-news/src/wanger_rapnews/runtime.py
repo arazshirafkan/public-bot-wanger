@@ -22,6 +22,7 @@ from wanger_rapnews.ai.provider import AIProvider, NoAIProvider
 from wanger_rapnews.ai.service import AIService
 from wanger_rapnews.ai.terminology import TerminologyService
 from wanger_rapnews.bot.channels import ChannelService
+from wanger_rapnews.bot.editorial import EditorialAdmin
 from wanger_rapnews.bot.intel import IntelAdmin
 from wanger_rapnews.bot.notify import Notifier
 from wanger_rapnews.bot.rap import RapAdmin
@@ -40,6 +41,7 @@ from wanger_rapnews.intelligence.items import ItemRef
 from wanger_rapnews.intelligence.rap import RapIntel, TrendService
 from wanger_rapnews.intelligence.status import StatusService
 from wanger_rapnews.observability.metrics import StatsService
+from wanger_rapnews.observability.reports import ReportService
 from wanger_rapnews.ports import (
     BotApi,
     Clock,
@@ -57,6 +59,8 @@ from wanger_rapnews.processing.pipeline import Pipeline
 from wanger_rapnews.processing.relevance import RelevanceFilter
 from wanger_rapnews.processing.review import ReviewService
 from wanger_rapnews.processing.transform import Transformer
+from wanger_rapnews.publishing.corrections import CorrectionService
+from wanger_rapnews.publishing.daily import DailyBriefService
 from wanger_rapnews.publishing.edits import EditService
 from wanger_rapnews.publishing.publisher import PublishService
 from wanger_rapnews.publishing.render import Renderer
@@ -154,6 +158,10 @@ class Runtime:
     # Phase 4
     rap: RapIntel | None = None
     trends: TrendService | None = None
+    # Phase 5
+    corrections: CorrectionService | None = None
+    daily: DailyBriefService | None = None
+    reports: ReportService | None = None
     _closers: list[Callable[[], Awaitable[Any]]] = field(default_factory=list)
 
     async def start(self) -> None:
@@ -273,6 +281,10 @@ def build(
     # Phase 2: the admins' review of articles and their commands for public sources
     article_review = ArticleReviewService(db, cfg, notifier, clock, wake, classifier.labels)
     source_admin = SourceAdmin(db, cfg, clock, terms, ai)
+    # Phase 5 (D-42 … D-46): corrections, the daily brief, the admins' reports
+    corrections = CorrectionService(db, cfg, api, publisher, edits, renderer, clock)
+    daily = DailyBriefService(db, cfg, renderer, publisher, clock)
+    reports = ReportService(db, cfg, clock, notifier)
     router = BotRouter(
         db=db,
         api=api,
@@ -290,6 +302,7 @@ def build(
         sources=source_admin,
         intel=IntelAdmin(db, cfg, clock, status),
         rap=RapAdmin(db, cfg, clock, trends),
+        editorial=EditorialAdmin(db, cfg, clock, corrections, daily, reports),
     )
     processor = UpdateProcessor(db, ingest, router, notifier, clock, wake)
 
@@ -365,6 +378,9 @@ def build(
     )  # fmt: skip
     collector.steps.append(("trending", trends.snapshot))  # Phase 4 (D-39)
     scheduler = Scheduler(db, api, settings, cfg, notifier, clock, worker_id)
+    # Phase 5: the daily brief (D-44) and the weekly report (D-45), each due by its own clock
+    scheduler.steps.append(("daily", daily.tick))
+    scheduler.steps.append(("weekly", reports.weekly_tick))
     webhook = BotApiWebhook(db, clock, wake)
     poller = Poller(db, api, tg, clock, wake) if api is not None else None
     return Runtime(
@@ -409,5 +425,8 @@ def build(
         status=status,
         rap=rap,
         trends=trends,
+        corrections=corrections,
+        daily=daily,
+        reports=reports,
         _closers=closers,
     )

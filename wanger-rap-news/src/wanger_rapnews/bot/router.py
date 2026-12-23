@@ -8,7 +8,10 @@ id of a channel post or of an article (``article_review.resolve``), and an artic
 has the buttons ``ar:a:<id>`` / ``ar:r:<id>``.
 
 Phase 3: the artist registry (``/artists``, ``/artist``) and events (``/events``, ``/event``) —
-``bot/intel.py``."""
+``bot/intel.py``.
+
+Phase 5: ``/review``, ``/correct``, ``/corrections``, ``/daily``, ``/weekly``, ``/analytics``,
+``/sourcehealth`` — ``bot/editorial.py``."""
 
 from __future__ import annotations
 
@@ -20,6 +23,7 @@ from typing import Any
 
 from wanger_rapnews.bot import texts
 from wanger_rapnews.bot.channels import ChannelError, ChannelService, Reply
+from wanger_rapnews.bot.editorial import EditorialAdmin
 from wanger_rapnews.bot.intel import IntelAdmin
 from wanger_rapnews.bot.middlewares import (
     AdminOnly,
@@ -84,8 +88,11 @@ class BotRouter:
         sources: SourceAdmin | None = None,
         intel: IntelAdmin | None = None,
         rap: RapAdmin | None = None,
+        editorial: EditorialAdmin | None = None,
     ) -> None:
         self._db = db
+        # Phase 5: review levels, corrections and reports
+        self._editorial = editorial
         # Phase 4: trends, timelines, releases and disses
         self._rap = rap
         # Phase 2: public sources and their articles
@@ -151,6 +158,14 @@ class BotRouter:
             "release": self._release,
             "disses": self._disses,
             "beef": self._beef,
+            # ---- Phase 5: review levels, corrections, reports (D-42 … D-46)
+            "review": self._review_levels,
+            "correct": self._correct,
+            "corrections": self._corrections,
+            "daily": self._daily,
+            "weekly": self._weekly,
+            "analytics": self._analytics,
+            "sourcehealth": self._source_health,
         }
 
     @property
@@ -622,6 +637,42 @@ class BotRouter:
         if self._rap is None:
             return Reply(NOT_AVAILABLE)
         return await self._rap.beef(cmd.args)
+
+    # ---------------------------------------------------------------- Phase 5
+    async def _review_levels(self, cmd: Command) -> Reply:
+        if self._editorial is None:
+            return Reply(NOT_AVAILABLE)
+        return await self._editorial.review(cmd.args, cmd.user_id)
+
+    async def _correct(self, cmd: Command) -> Reply:
+        if self._editorial is None:
+            return Reply(NOT_AVAILABLE)
+        return await self._editorial.correct(cmd.args, cmd.user_id)
+
+    async def _corrections(self, cmd: Command) -> Reply:
+        if self._editorial is None:
+            return Reply(NOT_AVAILABLE)
+        return await self._editorial.corrections()
+
+    async def _daily(self, cmd: Command) -> Reply:
+        if self._editorial is None:
+            return Reply(NOT_AVAILABLE)
+        return await self._editorial.daily(cmd.args)
+
+    async def _weekly(self, cmd: Command) -> Reply:
+        if self._editorial is None:
+            return Reply(NOT_AVAILABLE)
+        return await self._editorial.weekly(cmd.args)
+
+    async def _analytics(self, cmd: Command) -> Reply:
+        if self._editorial is None:
+            return Reply(NOT_AVAILABLE)
+        return await self._editorial.analytics(cmd.args)
+
+    async def _source_health(self, cmd: Command) -> Reply:
+        if self._editorial is None:
+            return Reply(NOT_AVAILABLE)
+        return await self._editorial.source_health()
 
     async def _settings(self, cmd: Command) -> Reply:
         if self._sources is None:
