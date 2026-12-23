@@ -43,6 +43,13 @@ from wanger_rapnews.storage.models import (
     TerminologyTerm,
     Translation,
 )
+from wanger_rapnews.storage.repositories_intel import (
+    ArtistRepo,
+    EmbeddingRepo,
+    EventRepo,
+    LabelRepo,
+    WorkRepo,
+)
 
 #: posts a newer copy is compared with (a failed post never reached the destination)
 SEEN_STATUSES = (
@@ -905,21 +912,31 @@ class AIRunRepo:
         self.s.add(run)
         await self.s.flush()
 
-    async def count_calls_since(self, since: datetime, provider: str) -> int:
+    async def count_calls_since(
+        self,
+        since: datetime,
+        provider: str,
+        *,
+        only: Sequence[str] = (),
+        exclude: Sequence[str] = (),
+    ) -> int:
         """Calls that reached the provider (the daily budget, D-21): not the ones refused
-        before an answer (``unavailable``, ``quota``)."""
-        return int(
-            await self.s.scalar(
-                sa.select(sa.func.count())
-                .select_from(AIRun)
-                .where(
-                    AIRun.created_at >= since,
-                    AIRun.provider == provider,
-                    AIRun.status.in_(["ok", "error", "blocked"]),
-                )
+        before an answer (``unavailable``, ``quota``). Phase 3: ``only`` / ``exclude`` count
+        some operations (the embedding model has a quota of its own)."""
+        stmt = (
+            sa.select(sa.func.count())
+            .select_from(AIRun)
+            .where(
+                AIRun.created_at >= since,
+                AIRun.provider == provider,
+                AIRun.status.in_(["ok", "error", "blocked"]),
             )
-            or 0
         )
+        if only:
+            stmt = stmt.where(AIRun.operation.in_(list(only)))
+        if exclude:
+            stmt = stmt.where(AIRun.operation.not_in(list(exclude)))
+        return int(await self.s.scalar(stmt) or 0)
 
     async def for_article(self, article_id: uuid.UUID, limit: int = 50) -> list[AIRun]:
         stmt = (
@@ -1474,6 +1491,12 @@ class Repos:
         self.articles = ArticleRepo(session)
         self.ai_texts = AITextRepo(session)
         self.terms = TerminologyRepo(session)
+        # Phase 3 (repositories_intel.py)
+        self.artists = ArtistRepo(session)
+        self.labels = LabelRepo(session)
+        self.works = WorkRepo(session)
+        self.events = EventRepo(session)
+        self.embeddings = EmbeddingRepo(session)
 
     async def flush(self) -> None:
         await self.session.flush()

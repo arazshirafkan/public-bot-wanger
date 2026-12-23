@@ -26,6 +26,7 @@ languages:
       reported: گزارش
       rumor: شایعه
       unverified: تأییدنشده
+      conflicting: متناقض
     # cta_text: the CTA of the channel (defaults.destination.cta_text in pipeline.yaml)
     test_message: 🧪 پیام آزمایشی ربات اخبار رپ فارسی — این یک خبر واقعی نیست.
     test_source: کانال منبع (آزمایشی)
@@ -50,6 +51,7 @@ languages:
       reported: Сообщается
       rumor: Слух
       unverified: Не подтверждено
+      conflicting: Противоречиво
     cta_text: 📢 Новости русского рэпа
     test_message: 🧪 Тестовое сообщение бота новостей русского рэпа — это не настоящая новость.
     test_source: Канал-источник (тест)

@@ -381,6 +381,73 @@ class RelevanceConfig(_Strict):
     unsure_without_ai: Literal["ignore", "review"] = "ignore"
 
 
+class IntelligenceConfig(_Strict):
+    """Phase 3 (spec §11; docs/DECISIONS.md D-29 … D-35): events (= story clusters), semantic
+    duplicates, entities, claims and the six-state status line. Conservative by design: a
+    wrong merge hides news, so a match needs meaning AND names or time AND (when both items
+    have rule categories) a shared category."""
+
+    enabled: bool = True
+    # ---- embeddings (the AI provider's embedding model, ``ai.embedding_model``)
+    embed: bool = True
+    #: smaller vectors keep a free-tier database small (Gemini supports 768 / 1536 / 3072)
+    embedding_dimensions: int = Field(768, ge=16, le=3072)
+    embedding_task: Literal["CLUSTERING", "SEMANTIC_SIMILARITY"] = "CLUSTERING"
+    #: the start of the item (headline + text) that is embedded, in its own language
+    embed_text_chars: int = Field(1500, ge=100)
+    #: the embedding model has its own quota: counted apart from ``ai.max_calls_per_day``
+    max_embeddings_per_day: int = Field(1000, ge=0)
+    # ---- same event (D-29): recent events of the item's scene are compared with it
+    window_hours: float = Field(72, gt=0)
+    max_candidates: int = Field(300, ge=10)
+    #: same event when cosine >= min_cosine AND (cosine >= strong_cosine OR shared names)
+    min_cosine: float = Field(0.86, gt=0, le=1)
+    strong_cosine: float = Field(0.93, gt=0, le=1)
+    min_name_overlap: float = Field(0.25, ge=0, le=1)
+    #: closer than this in time counts fully; farther, less, until window_hours
+    time_full_hours: float = Field(12, gt=0)
+    #: two items with rule categories but none in common are never one event
+    require_shared_category: bool = True
+    score_weights: dict[str, float] = Field(
+        default_factory=lambda: {"cosine": 0.7, "names": 0.2, "time": 0.1}
+    )
+    # ---- entities and claims (D-32, D-34): one AI call per item that joined an event
+    facts: bool = True
+    #: also for semantic duplicates (their claims confirm or contradict the lead's)
+    facts_for_duplicates: bool = True
+    facts_text_chars: int = Field(4000, ge=500)
+    max_claims: int = Field(12, ge=1, le=40)
+    max_entities: int = Field(15, ge=1, le=50)
+    facts_retry_minutes: float = Field(30, gt=0)
+    facts_max_attempts: int = Field(4, ge=1, le=20)
+    #: intel jobs (facts, status edits) the collector runs per cycle (scheduler role, D-22)
+    intel_jobs_per_tick: int = Field(10, ge=1, le=200)
+    #: AI-found names that are not in the registry become candidate artists / labels (shown in
+    #: /artists as «پیشنهادی»; never facts about a person, golden rule 9)
+    auto_candidates: bool = True
+    # ---- verification (D-33)
+    #: «تأییدشده»: this many independent origins of at least this reliability
+    confirm_min_origins: int = Field(2, ge=2, le=10)
+    confirm_min_reliability: Reliability = Reliability.MEDIUM
+    #: two texts this close (SimHash bits) are one origin (a copied / syndicated text)
+    syndication_max_distance: int = Field(3, ge=0, le=32)
+    #: a published line that became stronger (e.g. «گزارش» → «تأییدشده») is edited in place
+    edit_status_on_upgrade: bool = True
+    #: the six states' marks after the label (🟢 🔵 🟡 🟠 🔴 ⚠️)
+    status_icons: bool = True
+    # ---- admin views
+    events_list_limit: int = Field(15, ge=1, le=50)
+    artists_list_limit: int = Field(25, ge=1, le=100)
+
+    @model_validator(mode="after")
+    def _cosines(self) -> IntelligenceConfig:
+        if self.strong_cosine < self.min_cosine:
+            raise ValueError("intelligence.strong_cosine must be >= min_cosine")
+        if self.time_full_hours >= self.window_hours:
+            raise ValueError("intelligence.time_full_hours must be < window_hours")
+        return self
+
+
 class PipelineConfig(_Strict):
     telegram: TelegramConfig = Field(default_factory=TelegramConfig)
     albums: AlbumConfig = Field(default_factory=AlbumConfig)
@@ -397,6 +464,7 @@ class PipelineConfig(_Strict):
     sources: SourcesConfig = Field(default_factory=SourcesConfig)
     articles: ArticlesConfig = Field(default_factory=ArticlesConfig)
     relevance: RelevanceConfig = Field(default_factory=RelevanceConfig)
+    intelligence: IntelligenceConfig = Field(default_factory=IntelligenceConfig)
 
 
 class SensitiveTopic(_Strict):

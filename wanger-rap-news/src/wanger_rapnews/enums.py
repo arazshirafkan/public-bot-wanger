@@ -103,10 +103,18 @@ class JobKind(StrEnum):
     #: slow AI calls never delay channel posts; its publish job runs in the worker
     ARTICLE = "article"
     ARTICLE_PUBLISH = "article_publish"
+    #: Phase 3 (D-32): entities and claims of an item that joined an event (one AI call),
+    #: then the event's status; in the scheduler role with the article jobs (slow AI calls)
+    INTEL = "intel"
+    ARTICLE_INTEL = "article_intel"
 
 
 #: job kinds whose subject is an ``articles`` row (``processing_jobs.article_id``)
-ARTICLE_JOB_KINDS = frozenset({JobKind.ARTICLE.value, JobKind.ARTICLE_PUBLISH.value})
+ARTICLE_JOB_KINDS = frozenset(
+    {JobKind.ARTICLE.value, JobKind.ARTICLE_PUBLISH.value, JobKind.ARTICLE_INTEL.value}
+)
+#: Phase 3: the jobs the collector runs after the article jobs (never the worker)
+INTEL_JOB_KINDS = frozenset({JobKind.INTEL.value, JobKind.ARTICLE_INTEL.value})
 
 
 class JobStatus(StrEnum):
@@ -118,13 +126,16 @@ class JobStatus(StrEnum):
 
 
 class Verification(StrEnum):
-    """The «📌 وضعیت» line (spec §5), only in REWRITE / SUMMARIZE / SMART."""
+    """The «📌 وضعیت» line (spec §5), only in REWRITE / SUMMARIZE / SMART. Phase 3 (spec §11,
+    D-33) adds the sixth state, ``conflicting``: independent sources disagree — a human
+    decides, the bot never picks a winner."""
 
     OFFICIAL = "official"
     CONFIRMED = "confirmed"
     REPORTED = "reported"
     RUMOR = "rumor"
     UNVERIFIED = "unverified"
+    CONFLICTING = "conflicting"
 
     @property
     def label_fa(self) -> str:
@@ -134,6 +145,19 @@ class Verification(StrEnum):
             Verification.REPORTED: "گزارش",
             Verification.RUMOR: "شایعه",
             Verification.UNVERIFIED: "تأییدنشده",
+            Verification.CONFLICTING: "متناقض",
+        }[self]
+
+    @property
+    def icon(self) -> str:
+        """Spec §11 (Phase 3): the six states' marks."""
+        return {
+            Verification.OFFICIAL: "🟢",
+            Verification.CONFIRMED: "🔵",
+            Verification.REPORTED: "🟡",
+            Verification.RUMOR: "🟠",
+            Verification.UNVERIFIED: "🔴",
+            Verification.CONFLICTING: "⚠️",
         }[self]
 
 
@@ -239,3 +263,132 @@ class ArticleStatus(StrEnum):
             ArticleStatus.PENDING_REVIEW,
             ArticleStatus.APPROVED,
         )
+
+
+# ------------------------------------------------------------------ Phase 3: intelligence
+
+
+class ItemKind(StrEnum):
+    """What an event member is: a channel post or a public-source article."""
+
+    POST = "post"
+    ARTICLE = "article"
+
+
+class MemberRole(StrEnum):
+    """``event_members.role`` (D-29, D-31)."""
+
+    LEAD = "lead"  # the item that is (or will be) the event's post
+    DUPLICATE = "duplicate"  # the same news again: not published, counted as a source
+    ADMIN = "admin"  # an admin linked it (/event … merge)
+
+
+class LinkedBy(StrEnum):
+    """How an item joined its event."""
+
+    NEW = "new"  # it started the event
+    EXACT = "exact"  # an exact copy (content hash)
+    NEAR = "near"  # a near copy (SimHash)
+    SEMANTIC = "semantic"  # the same event by meaning (embedding + names + time)
+    ADMIN = "admin"
+
+
+class EventState(StrEnum):
+    OPEN = "open"
+    MERGED = "merged"  # merged into another event (``merged_into``)
+
+
+class ClaimKind(StrEnum):
+    """What a claim is about (D-32): a small fixed vocabulary, so claims of two sources of one
+    event can be compared without the AI deciding whether they agree."""
+
+    RELEASE = "release"  # a work came out
+    ANNOUNCEMENT = "announcement"  # a coming work / project was announced
+    COLLABORATION = "collaboration"
+    CONCERT = "concert"  # a concert, a festival appearance or a tour
+    DISS = "diss"  # a diss track or a diss response
+    BEEF = "beef"
+    LABEL = "label"  # signing, contract, leaving a label
+    LEGAL = "legal"
+    ARREST = "arrest"
+    RELEASE_FROM_CUSTODY = "release_from_custody"
+    DEATH = "death"
+    INJURY = "injury"
+    AWARD = "award"
+    CHART = "chart"
+    STREAMING = "streaming"
+    INTERVIEW = "interview"
+    SOCIAL_MEDIA = "social_media"
+    OTHER = "other"
+
+
+class ClaimSlot(StrEnum):
+    """Which part of the claim a value is (D-32)."""
+
+    HAPPENED = "happened"  # the event itself ("X released Y")
+    DATE = "date"
+    TITLE = "title"
+    ARTIST = "artist"
+    TARGET = "target"  # the other party: the dissed artist, the featured artist, the label
+    PLACE = "place"
+    NUMBER = "number"  # a stream count, a chart position, an amount
+    PLATFORM = "platform"
+
+
+class Stance(StrEnum):
+    SUPPORTS = "supports"
+    DENIES = "denies"  # the source says it did NOT happen (a denial)
+
+
+class ArtistCategory(StrEnum):
+    """``artists.category`` (spec §2: rappers, producers, beatmakers, DJs, groups, singers)."""
+
+    RAPPER = "rapper"
+    PRODUCER = "producer"
+    BEATMAKER = "beatmaker"
+    DJ = "dj"
+    GROUP = "group"
+    SINGER = "singer"
+    OTHER = "other"
+
+
+class EntityKind(StrEnum):
+    """``event_entities.kind``: which registry table ``entity_id`` points into."""
+
+    ARTIST = "artist"
+    LABEL = "label"
+    TRACK = "track"
+    ALBUM = "album"
+
+
+class EntityRole(StrEnum):
+    """An entity's part in an event (Phase 4 timelines use it)."""
+
+    MAIN = "main"
+    FEATURED = "featured"
+    PRODUCER = "producer"
+    TARGET = "target"  # the other side of a diss or a beef
+    MENTIONED = "mentioned"
+
+
+class WorkKind(StrEnum):
+    """Tracks (one work) and albums (a collection) — spec §6 ``tracks`` / ``albums``."""
+
+    SINGLE = "single"
+    TRACK = "track"
+    MUSIC_VIDEO = "music_video"
+    ALBUM = "album"
+    EP = "ep"
+    MIXTAPE = "mixtape"
+
+    @property
+    def is_album(self) -> bool:
+        return self in (WorkKind.ALBUM, WorkKind.EP, WorkKind.MIXTAPE)
+
+
+class ReleaseStatus(StrEnum):
+    """``tracks.status`` / ``albums.status`` (Phase 4 release intelligence)."""
+
+    ANNOUNCED = "announced"
+    RELEASED = "released"
+    UNCONFIRMED = "unconfirmed"  # only rumours or unverified reports so far

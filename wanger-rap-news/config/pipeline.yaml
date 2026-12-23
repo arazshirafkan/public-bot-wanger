@@ -191,3 +191,39 @@ articles:                        # D-18: headline + short summary + limited exce
 relevance:                       # D-19, words in classification.yaml
   ai_min_confidence: 60
   unsure_without_ai: ignore      # ignore | review
+
+intelligence:                    # Phase 3 (D-29 … D-35): events, semantic duplicates, claims
+  enabled: true
+  embed: true                    # embeddings with ai.embedding_model (no AI → no semantic match)
+  embedding_dimensions: 768      # smaller vectors, a free-tier database stays small
+  embedding_task: CLUSTERING
+  embed_text_chars: 1500         # headline + start of the text, in the item's own language
+  max_embeddings_per_day: 1000   # the embedding model's own quota (not ai.max_calls_per_day)
+  window_hours: 72               # an item is compared with the events of the last 72 hours
+  max_candidates: 300
+  # Same event = cosine >= min_cosine AND (cosine >= strong_cosine OR shared names), close
+  # enough in time, and a shared rule category when both have one. A wrong merge hides news;
+  # a missed one only shows the same news twice. NOT calibrated on real embeddings yet: see
+  # PLAN.md (watch /events and the "semantic" duplicates in /post).
+  min_cosine: 0.86
+  strong_cosine: 0.93
+  min_name_overlap: 0.25
+  time_full_hours: 12
+  require_shared_category: true
+  score_weights: {cosine: 0.7, names: 0.2, time: 0.1}
+  facts: true                    # entities + claims: one AI call per item of an event
+  facts_for_duplicates: true     # a duplicate's claims confirm (or contradict) the lead's
+  facts_text_chars: 4000
+  max_claims: 12
+  max_entities: 15
+  facts_retry_minutes: 30
+  facts_max_attempts: 4
+  intel_jobs_per_tick: 10        # facts / status-edit jobs per collector cycle (scheduler role)
+  auto_candidates: true          # names the AI found become candidates in /artists
+  confirm_min_origins: 2         # «تأییدشده»: two independent origins …
+  confirm_min_reliability: medium  # … each at least this reliable (official | high | medium | low)
+  syndication_max_distance: 3    # SimHash bits: a copied text is the same origin
+  edit_status_on_upgrade: true   # a published «گزارش» that became «تأییدشده» is edited in place
+  status_icons: true             # 🟢 🔵 🟡 🟠 🔴 ⚠️ after the status label
+  events_list_limit: 15
+  artists_list_limit: 25

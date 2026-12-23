@@ -6,28 +6,43 @@ stored before getUpdates confirms it; lease locks), and ``bot_messages`` makes t
 primary-key lookup (docs/DECISIONS.md D-10). Phase 2 (migration 0002): ``sources``,
 ``source_health``, ``articles``, ``translations``, ``summaries``, ``terminology`` and an
 ``article_id`` next to every ``telegram_post_id``; migration 0003 (D-26): a ``scene`` (the
-destination language) on source channels, sources, posts and articles. Later phases:
+destination language) on source channels, sources, posts and articles. Phase 3 (migration
+0004, D-29 … D-35): the entity registry (``artists`` + ``artist_aliases``, ``labels``,
+``tracks``, ``albums``), ``events`` (= story clusters) with ``event_members`` and
+``event_entities``, ``claims`` + ``evidence``, and ``embeddings`` (pgvector). Later phases:
 ARCHITECTURE.md §5.
 """
 
 from __future__ import annotations
 
 import uuid
-from datetime import datetime
+from datetime import date, datetime
 from typing import Any
 
 import sqlalchemy as sa
 from sqlalchemy.orm import Mapped, mapped_column
 
-from wanger_rapnews.core.db_base import Base, BigId, JSONType
+from wanger_rapnews.core.db_base import Base, BigId, EmbeddingType, JSONType
 from wanger_rapnews.enums import (
     ArticleOrigin,
     ArticleStatus,
+    ArtistCategory,
     ChannelRole,
+    ClaimKind,
+    ClaimSlot,
+    EntityKind,
+    EntityRole,
+    EventState,
+    LinkedBy,
+    MemberRole,
     PostStatus,
+    ReleaseStatus,
     Reliability,
     SourceKind,
     SourceScope,
+    Stance,
+    Verification,
+    WorkKind,
 )
 
 _now = sa.text("CURRENT_TIMESTAMP")
@@ -44,6 +59,22 @@ RELIABILITY_VALUES = [r.value for r in Reliability]
 SCOPE_VALUES = [s.value for s in SourceScope]
 ORIGIN_VALUES = [o.value for o in ArticleOrigin]
 ARTICLE_STATUS_VALUES = [s.value for s in ArticleStatus]
+ARTIST_CATEGORY_VALUES = [c.value for c in ArtistCategory]
+VERIFICATION_VALUES = [v.value for v in Verification]
+EVENT_STATE_VALUES = [s.value for s in EventState]
+MEMBER_ROLE_VALUES = [r.value for r in MemberRole]
+LINKED_BY_VALUES = [b.value for b in LinkedBy]
+ENTITY_KIND_VALUES = [k.value for k in EntityKind]
+ENTITY_ROLE_VALUES = [r.value for r in EntityRole]
+CLAIM_KIND_VALUES = [k.value for k in ClaimKind]
+CLAIM_SLOT_VALUES = [s.value for s in ClaimSlot]
+STANCE_VALUES = [s.value for s in Stance]
+TRACK_KIND_VALUES = [k.value for k in WorkKind if not k.is_album]
+ALBUM_KIND_VALUES = [k.value for k in WorkKind if k.is_album]
+RELEASE_STATUS_VALUES = [s.value for s in ReleaseStatus]
+FACTS_STATUS_VALUES = ["pending", "done", "skipped", "failed"]
+#: exactly one of a post and an article (event members, embeddings)
+ONE_ITEM = "(telegram_post_id IS NULL) <> (article_id IS NULL)"
 
 
 class Admin(Base):
@@ -516,3 +547,319 @@ class TerminologyTerm(Base):
     updated_by: Mapped[int | None] = mapped_column(sa.BigInteger)
     created_at: Mapped[datetime] = mapped_column()
     updated_at: Mapped[datetime] = mapped_column()
+
+
+# ------------------------------------------------------------------ Phase 3: intelligence
+
+
+class Artist(Base):
+    """The artist registry (spec §6 ``artists``; D-34), one per scene (a Persian and a Russian
+    rapper never collide). ``verified``: an admin's entry; otherwise a candidate the AI found
+    in a source (shown in /artists as «پیشنهادی», never used as a fact). ``original_name``,
+    ``country`` and ``city`` are written by admins only (golden rule 9: no unverified personal
+    information). ``news_priority_score`` orders news only (Phase 4), never artistic worth."""
+
+    __tablename__ = "artists"
+    __table_args__ = (
+        sa.UniqueConstraint("scene", "name_key"),
+        sa.CheckConstraint(_in("category", ARTIST_CATEGORY_VALUES), name="category"),
+        sa.CheckConstraint("news_priority_score BETWEEN 0 AND 100", name="news_priority"),
+    )
+    id: Mapped[int] = mapped_column(BigId, primary_key=True, autoincrement=True)
+    scene: Mapped[str] = mapped_column(sa.String(8))
+    stage_name: Mapped[str] = mapped_column(sa.String(100))
+    #: the stage name's comparison form (normalize.match_key)
+    name_key: Mapped[str] = mapped_column(sa.String(100))
+    original_name: Mapped[str | None] = mapped_column(sa.String(200))
+    #: other spellings, as admins wrote them (their keys are in ``artist_aliases``)
+    aliases: Mapped[list[str]] = mapped_column(JSONType)
+    category: Mapped[str] = mapped_column(sa.String(16))
+    country: Mapped[str | None] = mapped_column(sa.String(64))
+    city: Mapped[str | None] = mapped_column(sa.String(64))
+    active: Mapped[bool] = mapped_column(sa.Boolean)
+    official_links: Mapped[list[str]] = mapped_column(JSONType)
+    social_links: Mapped[list[str]] = mapped_column(JSONType)
+    news_priority_score: Mapped[int] = mapped_column(sa.Integer, server_default="50")
+    verified: Mapped[bool] = mapped_column(sa.Boolean)
+    #: items that named this artist (candidates with many mentions are worth a look)
+    mentions: Mapped[int] = mapped_column(sa.Integer, server_default="0")
+    first_seen_at: Mapped[datetime | None] = mapped_column()
+    last_seen_at: Mapped[datetime | None] = mapped_column()
+    added_by: Mapped[int | None] = mapped_column(sa.BigInteger)
+    updated_by: Mapped[int | None] = mapped_column(sa.BigInteger)
+    created_at: Mapped[datetime] = mapped_column()
+    updated_at: Mapped[datetime] = mapped_column()
+
+
+class ArtistAlias(Base):
+    """Every spelling that names an artist (the stage name included), one artist per spelling
+    and scene — a lookup is one indexed query, and one name can never mean two artists."""
+
+    __tablename__ = "artist_aliases"
+    __table_args__ = (sa.UniqueConstraint("scene", "alias_key"),)
+    id: Mapped[int] = mapped_column(BigId, primary_key=True, autoincrement=True)
+    artist_id: Mapped[int] = mapped_column(
+        BigId, sa.ForeignKey("artists.id", ondelete="CASCADE"), index=True
+    )
+    scene: Mapped[str] = mapped_column(sa.String(8))
+    alias: Mapped[str] = mapped_column(sa.String(100))
+    alias_key: Mapped[str] = mapped_column(sa.String(100))
+    created_at: Mapped[datetime] = mapped_column()
+
+
+class Label(Base):
+    """A record label (spec §6 ``labels``), registry rules as ``artists``."""
+
+    __tablename__ = "labels"
+    __table_args__ = (sa.UniqueConstraint("scene", "name_key"),)
+    id: Mapped[int] = mapped_column(BigId, primary_key=True, autoincrement=True)
+    scene: Mapped[str] = mapped_column(sa.String(8))
+    name: Mapped[str] = mapped_column(sa.String(100))
+    name_key: Mapped[str] = mapped_column(sa.String(100))
+    aliases: Mapped[list[str]] = mapped_column(JSONType)
+    official_links: Mapped[list[str]] = mapped_column(JSONType)
+    verified: Mapped[bool] = mapped_column(sa.Boolean)
+    mentions: Mapped[int] = mapped_column(sa.Integer, server_default="0")
+    first_seen_at: Mapped[datetime | None] = mapped_column()
+    last_seen_at: Mapped[datetime | None] = mapped_column()
+    created_at: Mapped[datetime] = mapped_column()
+    updated_at: Mapped[datetime] = mapped_column()
+
+
+class _Work:
+    """Columns of ``albums`` and ``tracks`` (Phase 4 release intelligence: artist, title, type,
+    release_date, label, producer, featured artists, platforms, official_url). ``facts`` keeps,
+    per field, the value with its claim status and sources (golden rule 9: a reported date is
+    shown as reported, never as a fact)."""
+
+    id: Mapped[int] = mapped_column(BigId, primary_key=True, autoincrement=True)
+    scene: Mapped[str] = mapped_column(sa.String(8))
+    title: Mapped[str] = mapped_column(sa.String(300))
+    title_key: Mapped[str] = mapped_column(sa.String(300))
+    #: the main artist's key + the title's key: one row per work and scene
+    work_key: Mapped[str] = mapped_column(sa.String(420))
+    kind: Mapped[str] = mapped_column(sa.String(16))
+    featured: Mapped[list[str]] = mapped_column(JSONType)
+    producers: Mapped[list[str]] = mapped_column(JSONType)
+    release_date: Mapped[date | None] = mapped_column(sa.Date)
+    platforms: Mapped[list[str]] = mapped_column(JSONType)
+    official_url: Mapped[str | None] = mapped_column(sa.String(2048))
+    status: Mapped[str] = mapped_column(sa.String(16))
+    facts: Mapped[dict[str, Any]] = mapped_column(JSONType)
+    first_seen_at: Mapped[datetime] = mapped_column()
+    last_seen_at: Mapped[datetime] = mapped_column()
+    created_at: Mapped[datetime] = mapped_column()
+    updated_at: Mapped[datetime] = mapped_column()
+
+
+class Album(_Work, Base):
+    """An album, EP or mixtape (spec §6 ``albums``)."""
+
+    __tablename__ = "albums"
+    __table_args__ = (
+        sa.UniqueConstraint("scene", "work_key"),
+        sa.CheckConstraint(_in("kind", ALBUM_KIND_VALUES), name="kind"),
+        sa.CheckConstraint(_in("status", RELEASE_STATUS_VALUES), name="status"),
+    )
+    artist_id: Mapped[int | None] = mapped_column(BigId, sa.ForeignKey("artists.id"), index=True)
+    label_id: Mapped[int | None] = mapped_column(BigId, sa.ForeignKey("labels.id"))
+    event_id: Mapped[int | None] = mapped_column(BigId, sa.ForeignKey("events.id"))
+
+
+class Track(_Work, Base):
+    """A single, a track or a music video (spec §6 ``tracks``)."""
+
+    __tablename__ = "tracks"
+    __table_args__ = (
+        sa.UniqueConstraint("scene", "work_key"),
+        sa.CheckConstraint(_in("kind", TRACK_KIND_VALUES), name="kind"),
+        sa.CheckConstraint(_in("status", RELEASE_STATUS_VALUES), name="status"),
+    )
+    artist_id: Mapped[int | None] = mapped_column(BigId, sa.ForeignKey("artists.id"), index=True)
+    label_id: Mapped[int | None] = mapped_column(BigId, sa.ForeignKey("labels.id"))
+    event_id: Mapped[int | None] = mapped_column(BigId, sa.ForeignKey("events.id"))
+    album_id: Mapped[int | None] = mapped_column(BigId, sa.ForeignKey("albums.id"))
+
+
+class Event(Base):
+    """A real-world happening (a release, a concert, an arrest, a diss) — and the story cluster
+    of the items about it: ``events`` and ``story_clusters`` are ONE concept (spec §6, D-29).
+    One per scene (the channel of a language posts its own news). Merging keeps the older
+    event and points the other at it (``merged_into``)."""
+
+    __tablename__ = "events"
+    __table_args__ = (
+        sa.CheckConstraint(_in("state", EVENT_STATE_VALUES), name="state"),
+        sa.CheckConstraint(_in("verification", VERIFICATION_VALUES), name="verification"),
+        sa.Index("ix_events_scene_last_seen_at", "scene", "last_seen_at"),
+    )
+    id: Mapped[int] = mapped_column(BigId, primary_key=True, autoincrement=True)
+    scene: Mapped[str] = mapped_column(sa.String(8))
+    state: Mapped[str] = mapped_column(sa.String(16))
+    #: what admins see (the lead's headline or title)
+    title: Mapped[str] = mapped_column(sa.Text)
+    #: rule categories of its items (a new item must share one, D-29)
+    categories: Mapped[list[str]] = mapped_column(JSONType)
+    #: normalized names of its items (artists, works, labels): the "shared names" signal
+    names: Mapped[list[str]] = mapped_column(JSONType)
+    lead_post_id: Mapped[uuid.UUID | None] = mapped_column(
+        sa.Uuid, sa.ForeignKey("telegram_posts.id")
+    )
+    lead_article_id: Mapped[uuid.UUID | None] = mapped_column(sa.Uuid, sa.ForeignKey("articles.id"))
+    #: the normalized mean of its members' embeddings (pgvector on PostgreSQL)
+    centroid: Mapped[list[float] | None] = mapped_column(EmbeddingType)
+    embedded_members: Mapped[int] = mapped_column(sa.Integer, server_default="0")
+    member_count: Mapped[int] = mapped_column(sa.Integer, server_default="0")
+    #: independent origins among its members (D-35)
+    origin_count: Mapped[int] = mapped_column(sa.Integer, server_default="0")
+    #: the six-state line computed from its claims (D-33); None until claims exist
+    verification: Mapped[str | None] = mapped_column(sa.String(16))
+    verification_details: Mapped[dict[str, Any] | None] = mapped_column(JSONType)
+    #: the conflict the admins were last told about (claim keys), so they hear it once
+    conflict_notified: Mapped[list[str] | None] = mapped_column(JSONType)
+    published_at: Mapped[datetime | None] = mapped_column()
+    merged_into: Mapped[int | None] = mapped_column(BigId, sa.ForeignKey("events.id"))
+    #: Phase 4: importance (0–100) and the moment it was posted as breaking news
+    importance: Mapped[int | None] = mapped_column(sa.Integer)
+    breaking_at: Mapped[datetime | None] = mapped_column()
+    first_seen_at: Mapped[datetime] = mapped_column()
+    last_seen_at: Mapped[datetime] = mapped_column()
+    created_at: Mapped[datetime] = mapped_column()
+    updated_at: Mapped[datetime] = mapped_column()
+
+
+class EventMember(Base):
+    """An item of an event (``cluster_members``): a channel post or an article — each item
+    belongs to at most one event. ``source_key`` names its source (``channel:<id>``,
+    ``source:<id>``, ``site:<host>``) for independence (D-35)."""
+
+    __tablename__ = "event_members"
+    __table_args__ = (
+        sa.UniqueConstraint("telegram_post_id"),
+        sa.UniqueConstraint("article_id"),
+        sa.CheckConstraint(ONE_ITEM, name="one_item"),
+        sa.CheckConstraint(_in("role", MEMBER_ROLE_VALUES), name="role"),
+        sa.CheckConstraint(_in("linked_by", LINKED_BY_VALUES), name="linked_by"),
+        sa.CheckConstraint(_in("reliability", RELIABILITY_VALUES), name="reliability"),
+        sa.CheckConstraint(_in("facts_status", FACTS_STATUS_VALUES), name="facts_status"),
+    )
+    id: Mapped[int] = mapped_column(BigId, primary_key=True, autoincrement=True)
+    event_id: Mapped[int] = mapped_column(BigId, sa.ForeignKey("events.id"), index=True)
+    telegram_post_id: Mapped[uuid.UUID | None] = mapped_column(
+        sa.Uuid, sa.ForeignKey("telegram_posts.id")
+    )
+    article_id: Mapped[uuid.UUID | None] = mapped_column(sa.Uuid, sa.ForeignKey("articles.id"))
+    role: Mapped[str] = mapped_column(sa.String(16))
+    linked_by: Mapped[str] = mapped_column(sa.String(16))
+    #: the match that linked it: cosine, names, time, score
+    similarity: Mapped[dict[str, Any] | None] = mapped_column(JSONType)
+    source_key: Mapped[str] = mapped_column(sa.String(300))
+    #: the source's name for admins (@channel, the site)
+    source_name: Mapped[str] = mapped_column(sa.String(200))
+    reliability: Mapped[str] = mapped_column(sa.String(16))
+    #: the text's SimHash (a copied text is the same origin, D-35)
+    simhash: Mapped[int | None] = mapped_column(sa.BigInteger)
+    #: the chat a forwarded post came from (a forward of another source is its origin)
+    forwarded_from: Mapped[int | None] = mapped_column(sa.BigInteger)
+    #: pending → done | skipped | failed: its entities and claims (JobKind.INTEL)
+    facts_status: Mapped[str] = mapped_column(sa.String(16))
+    joined_at: Mapped[datetime] = mapped_column()
+
+
+class EventEntity(Base):
+    """Which artists / labels / works an event is about, and as what (Phase 4 timelines)."""
+
+    __tablename__ = "event_entities"
+    __table_args__ = (
+        sa.UniqueConstraint("event_id", "kind", "entity_id", "role"),
+        sa.CheckConstraint(_in("kind", ENTITY_KIND_VALUES), name="kind"),
+        sa.CheckConstraint(_in("role", ENTITY_ROLE_VALUES), name="role"),
+        sa.Index("ix_event_entities_kind_entity_id", "kind", "entity_id"),
+    )
+    id: Mapped[int] = mapped_column(BigId, primary_key=True, autoincrement=True)
+    event_id: Mapped[int] = mapped_column(
+        BigId, sa.ForeignKey("events.id", ondelete="CASCADE"), index=True
+    )
+    kind: Mapped[str] = mapped_column(sa.String(16))
+    entity_id: Mapped[int] = mapped_column(sa.BigInteger)
+    role: Mapped[str] = mapped_column(sa.String(16))
+    created_at: Mapped[datetime] = mapped_column()
+
+
+class Claim(Base):
+    """One checkable statement about an event (spec §11: Claim → Evidence → Source →
+    Confidence): its kind and slot (``release`` / ``date``), the status its evidence gives it
+    and the values its sources gave (D-32). ``main``: the lead's headline fact."""
+
+    __tablename__ = "claims"
+    __table_args__ = (
+        sa.UniqueConstraint("event_id", "claim_key"),
+        sa.CheckConstraint(_in("kind", CLAIM_KIND_VALUES), name="kind"),
+        sa.CheckConstraint(_in("slot", CLAIM_SLOT_VALUES), name="slot"),
+        sa.CheckConstraint(_in("status", VERIFICATION_VALUES), name="status"),
+    )
+    id: Mapped[int] = mapped_column(BigId, primary_key=True, autoincrement=True)
+    event_id: Mapped[int] = mapped_column(
+        BigId, sa.ForeignKey("events.id", ondelete="CASCADE"), index=True
+    )
+    claim_key: Mapped[str] = mapped_column(sa.String(48))
+    kind: Mapped[str] = mapped_column(sa.String(24))
+    slot: Mapped[str] = mapped_column(sa.String(16))
+    main: Mapped[bool] = mapped_column(sa.Boolean)
+    status: Mapped[str] = mapped_column(sa.String(16))
+    confidence: Mapped[int] = mapped_column(sa.Integer)
+    origins: Mapped[int] = mapped_column(sa.Integer, server_default="0")
+    #: the versions its sources gave: [{value, key, origins, members}] (two versions of one
+    #: slot from independent origins = «متناقض»)
+    versions: Mapped[list[dict[str, Any]]] = mapped_column(JSONType)
+    created_at: Mapped[datetime] = mapped_column()
+    updated_at: Mapped[datetime] = mapped_column()
+
+
+class Evidence(Base):
+    """A verbatim quote of one item that supports (or denies) a claim — checked against THAT
+    item's text before it is stored (golden rule 2)."""
+
+    __tablename__ = "evidence"
+    __table_args__ = (
+        sa.UniqueConstraint("claim_id", "member_id"),
+        sa.CheckConstraint(_in("stance", STANCE_VALUES), name="stance"),
+    )
+    id: Mapped[int] = mapped_column(BigId, primary_key=True, autoincrement=True)
+    claim_id: Mapped[int] = mapped_column(
+        BigId, sa.ForeignKey("claims.id", ondelete="CASCADE"), index=True
+    )
+    member_id: Mapped[int] = mapped_column(
+        BigId, sa.ForeignKey("event_members.id", ondelete="CASCADE"), index=True
+    )
+    stance: Mapped[str] = mapped_column(sa.String(16))
+    #: the value as the source wrote it, and its comparison form
+    value: Mapped[str | None] = mapped_column(sa.Text)
+    value_key: Mapped[str | None] = mapped_column(sa.String(300))
+    quote: Mapped[str] = mapped_column(sa.Text)
+    #: the source itself calls it a rumour / unconfirmed / "reportedly"
+    hedged: Mapped[bool] = mapped_column(sa.Boolean)
+    attributed_to: Mapped[str | None] = mapped_column(sa.String(200))
+    created_at: Mapped[datetime] = mapped_column()
+
+
+class Embedding(Base):
+    """One embedding per item and model (spec §6 ``embeddings``, pgvector on PostgreSQL, a JSON
+    list on SQLite). ``text_hash``: an edited text gets a new vector, an unchanged one none."""
+
+    __tablename__ = "embeddings"
+    __table_args__ = (
+        sa.UniqueConstraint("telegram_post_id", "model"),
+        sa.UniqueConstraint("article_id", "model"),
+        sa.CheckConstraint(ONE_ITEM, name="one_item"),
+    )
+    id: Mapped[int] = mapped_column(BigId, primary_key=True, autoincrement=True)
+    telegram_post_id: Mapped[uuid.UUID | None] = mapped_column(
+        sa.Uuid, sa.ForeignKey("telegram_posts.id")
+    )
+    article_id: Mapped[uuid.UUID | None] = mapped_column(sa.Uuid, sa.ForeignKey("articles.id"))
+    model: Mapped[str] = mapped_column(sa.String(64))
+    dimensions: Mapped[int] = mapped_column(sa.Integer)
+    text_hash: Mapped[str] = mapped_column(sa.String(64))
+    vector: Mapped[list[float]] = mapped_column(EmbeddingType)
+    created_at: Mapped[datetime] = mapped_column()
