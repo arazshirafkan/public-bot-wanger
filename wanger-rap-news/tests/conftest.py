@@ -77,6 +77,9 @@ async def _postgres() -> Database:
     async with database.engine.begin() as conn:
         await conn.execute(sa.text("DROP TABLE IF EXISTS alembic_version"))
         await conn.run_sync(Base.metadata.drop_all)
+        # the embeddings' ``vector`` type (Phase 3); migration 0004 requires it the same way, so
+        # a fresh CI database must not depend on a migration test having run first
+        await conn.execute(sa.text("CREATE EXTENSION IF NOT EXISTS vector"))
         await conn.run_sync(Base.metadata.create_all)
     return database
 
