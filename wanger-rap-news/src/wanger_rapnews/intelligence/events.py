@@ -145,8 +145,8 @@ class EventService:
             return None
         async with self._db.tx() as repos:
             existing = await repos.events.member_for(**ref.ids())
-            if existing is not None:
-                return await self._clustered(repos, existing)
+            if existing is not None:  # processed again (a source edit before publishing)
+                return await self._again(repos, ref, existing)
             item = await describe(repos, self._cfg, ref)
             if item is None:
                 return None
@@ -157,7 +157,7 @@ class EventService:
             await repos.events.lock_scene(item.scene)
             existing = await repos.events.member_for(**ref.ids())
             if existing is not None:
-                return await self._clustered(repos, existing)
+                return await self._again(repos, ref, existing)
             names = await self.names_in(repos, item)
             found = None
             if vector is not None:
@@ -384,6 +384,36 @@ class EventService:
             return post is not None and alive(ref, post.processing_status)
         article = await repos.articles.get(ref.id)
         return article is not None and alive(ref, article.status)
+
+    async def _again(self, repos: Repos, ref: ItemRef, member: EventMember) -> Clustered:
+        """An item that is already a member: a duplicate stays one (marked again — the
+        pipeline set it back to ``processing``) unless its lead failed meanwhile, then it
+        takes the lead's place."""
+        if member.role != MemberRole.DUPLICATE.value:
+            return await self._clustered(repos, member)
+        event = await repos.events.get_for_update(member.event_id)
+        item = await describe(repos, self._cfg, ref)
+        if event is None or item is None:
+            return await self._clustered(repos, member)
+        now = self._clock.now()
+        lead = lead_of(event)
+        if lead is None or lead == ref or not await self._alive(repos, lead):
+            member.role = MemberRole.LEAD.value
+            event.lead_post_id = ref.id if ref.is_post else None
+            event.lead_article_id = None if ref.is_post else ref.id
+            event.title = item.title
+            event.updated_at = now
+            await repos.logs.add("event_lead_changed", now, event_id=event.id, **ref.ids())
+            return Clustered(event.id, member.id, MemberRole.LEAD, LinkedBy(member.linked_by))
+        await self._mark_duplicate(repos, item, event, lead, member.similarity, now)
+        return Clustered(
+            event.id,
+            member.id,
+            MemberRole.DUPLICATE,
+            LinkedBy(member.linked_by),
+            lead,
+            member.similarity,
+        )
 
     async def _clustered(self, repos: Repos, member: EventMember) -> Clustered:
         event = await repos.events.get(member.event_id)

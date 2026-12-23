@@ -145,6 +145,11 @@ def check_facts(
         elif not _Text.of(quote).has(value):
             dropped.append(f"value not in quote: {claim.kind.value}:{claim.slot.value}")
             continue
+        # an attribution is a name too: kept only when the text has it (golden rule 2)
+        attributed = (claim.attributed_to or "").strip()[:200] or None
+        if attributed and not source.has(attributed):
+            dropped.append(f"attribution not in text: {attributed[:40]}")
+            attributed = None
         checked = CheckedClaim(
             kind=claim.kind,
             slot=claim.slot,
@@ -153,7 +158,7 @@ def check_facts(
             quote=quote,
             stance=claim.stance,
             hedged=claim.rumor or rumor_in_text,
-            attributed_to=(claim.attributed_to or "").strip()[:200] or None,
+            attributed_to=attributed,
             main=claim.main and not has_main,
         )
         if checked.key in keys:
