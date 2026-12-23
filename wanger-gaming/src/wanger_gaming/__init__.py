@@ -1,0 +1,6 @@
+"""Wanger Gaming News Bot: collect, verify, summarise and publish gaming news to Telegram."""
+
+__version__ = "0.1.0"
+
+#: The phase this code base implements. The language channels open only from phase 2.
+PHASE = 1

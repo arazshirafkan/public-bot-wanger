@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0" xmlns:media="http://search.yahoo.com/mrss/">
+  <channel>
+    <title>Example Games</title>
+    <link>https://www.games.example/</link>
+    <language>en-gb</language>
+    <item>
+      <title>Hollow Knight: Silksong gets free DLC Steelslayer in 2027</title>
+      <description><![CDATA[<p>Team Cherry announced a <b>free</b> expansion &amp; a new area.</p><script>alert(1)</script>]]></description>
+      <link>https://www.games.example/news/silksong-dlc?utm_source=rss&amp;utm_medium=feed&amp;ref=x</link>
+      <guid isPermaLink="false">g-1</guid>
+      <pubDate>Fri, 18 Dec 2026 11:00:00 GMT</pubDate>
+      <category>PC</category>
+      <media:content url="https://img.games.example/silksong.jpg" medium="image" width="1024" height="576"/>
+    </item>
+    <item>
+      <title>Studio says &lt;b&gt;"the game is done"&lt;/b&gt; &amp; more about Mega Man</title>
+      <description>The director spoke before the launch.</description>
+      <link>https://www.games.example/news/mega-man-done</link>
+      <guid isPermaLink="false">g-2</guid>
+      <pubDate>Fri, 18 Dec 2026 10:30:00 GMT</pubDate>
+    </item>
+    <item>
+      <title>An old game story that must never be published</title>
+      <description>More than three days old.</description>
+      <link>https://www.games.example/news/old</link>
+      <guid isPermaLink="false">g-old</guid>
+      <pubDate>Tue, 15 Dec 2026 08:00:00 GMT</pubDate>
+    </item>
+  </channel>
+</rss>

@@ -103,3 +103,37 @@ services:
       timeout: 30s
       start_period: 3m
       retries: 3
+
+  # ------------------------------------------------------------------ Wanger Gaming News
+  # Off until the owner opts in, like Wanger Sports: fill /opt/wanger/env/wanger-gaming.env,
+  # then add wanger-gaming to COMPOSE_PROFILES in deploy/.env (wanger-gaming/README.md).
+  wanger-gaming-migrate:
+    profiles: ["wanger-gaming"]
+    image: wanger-gaming:local
+    build: ../wanger-gaming
+    command: ["migrate"]
+    env_file:
+      - path: "${WANGER_ENV_DIR:-/opt/wanger/env}/wanger-gaming.env"
+        required: false
+    restart: "no"
+
+  wanger-gaming:
+    <<: *bot
+    profiles: ["wanger-gaming"]
+    image: wanger-gaming:local
+    build: ../wanger-gaming
+    command: ["serve"]
+    env_file:
+      - path: "${WANGER_ENV_DIR:-/opt/wanger/env}/wanger-gaming.env"
+        required: false
+    ports:
+      - "127.0.0.1:8083:8080"   # reserved for the read-only dashboard (Phase 5); unused until then
+    depends_on:
+      wanger-gaming-migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "python", "-m", "wanger_gaming", "health"]
+      interval: 2m
+      timeout: 30s
+      start_period: 3m
+      retries: 3

@@ -1,0 +1,458 @@
+# The gaming taxonomy and every rule of the rule-based classification (Phase 1, no AI).
+# Keywords match whole words on normalized text (case and Arabic/Persian letters and digits are
+# unified); a trailing * matches any ending. For an item, only the keywords of its source's
+# language and the English ones are used. An active source needs a language listed in `languages`:
+# without keywords the bot could not see that an item is sensitive.
+# Names (games, studios, platforms) are official names and are never translated.
+version: 1
+languages: [en, fr, de, es, ru, fa]
+
+# ------------------------------------------------------------------ what is a gaming item
+# `game_terms` in a title mean "about a game / the games industry". `offtopic` words (film, TV,
+# phones, general tech) reject an item unless its title also has a game term outside them:
+# a film based on a game is a film; "video game movie" is an off-topic phrase as a whole.
+game_terms:
+  en: [game, games, gaming, gamer*, videogame*, gameplay, dlc, multiplayer, co-op, "early access", playtest*,
+       rpg, rpgs, jrpg*, mmo, mmos, mmorpg*, fps, shooter, roguelike*, roguelite*, soulslike*, metroidvania*,
+       platformer, "visual novel", "battle royale", "live service", live-service, esports, speedrun*,
+       "patch notes", "season pass", "battle pass", expansion, indie, indies, "indie dev*", modder*, remaster*, "tech test"]
+  fr: [jeu, jeux, joueur*, joueuse*, jouable*, "jeu vidéo", "jeux vidéo", manette*, extension]
+  de: [spiel, spiele, spielen, spieler, spielerin, spielern, videospiel*, controller, konsole*, erweiterung, spielstudio]
+  es: [juego, juegos, videojuego*, juegazo*, jugador*, jugabilidad, jugable*, expansión, mando, consola*]
+  ru: [игра, игры, игре, игру, игрой, игр, играх, игроки, игроков, игрокам, игровой, игровая, игровые, геймплей*,
+       мультиплеер*, шутер*, метроидвани*, геймер*, видеоигр*, ремастер*, консол*, дополнени*, расширение]
+  fa: [بازی, بازی‌ها, بازی‌های, گیم, گیمر*, گیمینگ, گیم‌پلی, کنسول, "بازی ویدیویی", "بسته الحاقی"]
+offtopic:
+  en: [movie*, film, films, filming, "live action", live-action, cinema, cinemas, "box office", actor*, actress*, "tv show*", "tv series",
+       "tv adaptation", anime, manga, netflix, hbo, disney, "prime video", hollywood, "video game movie*", "game movie*",
+       avengers, marvel studios, mcu, superhero, "magic: the gathering", "dungeons & dragons", fanfiction, "adapted for tv", skydance, "comedy based on",
+       iphone*, smartphone*, "windows 11", wallpaper*, "power bank", "smart home", "apple watch", airpods, laptop*,
+       "3d printer", "mac classic", "electric car*", cryptocurrenc*]
+  fr: [film, films, cinéma, série tv, "série télé", acteur*, actrice*, animé, manga, smartphone*]
+  de: [film, films, kinofilm*, kino, serie, tv-adaption, tv-serie, live-action*, schauspieler*, darsteller*, anime, smartphone*]
+  es: [película*, cine, "serie de tv", "serie de televisión", actor, actores, actriz, anime, manga, streaming, hollywood, smartphone*, móviles]
+  ru: [фильм*, кино, сериал*, аниме, актёр*, актер*, актрис*, смартфон*, мстител*]
+  fa: [فیلم, سریال, سینما*, انیمه, بازیگر, بازیگران, گوشی, "گوشی هوشمند", موبایل‌های, نتفلیکس]
+# A title with one of these is about the film or the series itself, even when it also says "game".
+offtopic_always:
+  en: ["the movie", "movie trailer", "movie adaptation", "film adaptation", "tv adaptation", "movie cast", "live action series", "live-action series", "netflix series", "video game movie*"]
+  fr: ["le film", "du film", "au cinéma", "la série tv"]
+  de: ["im film", "der film", "zum film", "verfilmung*", "im kino"]
+  es: ["película de", "la película", "en el cine", "la serie de"]
+  ru: ["в фильме", "фильма по", "фильм по", "экранизаци*", "сериал по", "сериала по"]
+  fa: ["فیلم سینمایی", "فیلم بازی", "سریال بازی", "اقتباس سینمایی", "لایو اکشن"]
+
+# ------------------------------------------------------------------ platforms
+# hashtag: Latin (official names). models: the exact names shown in the post («🕹 پلتفرم»),
+# only when the source's title or tags say them.
+platforms:
+  - id: pc
+    name: PC
+    hashtag: PC
+    keywords: {en: [pc, steam, "steam deck", "epic games store", gog, windows pc]}
+  - id: playstation
+    name: PlayStation
+    hashtag: PlayStation
+    keywords: {en: [playstation*, psn, "ps plus", "ps store", dualsense]}
+    models:
+      - {name: PS6, keywords: [ps6, "playstation 6"]}
+      - {name: PS5, keywords: [ps5, "playstation 5"]}
+      - {name: PS4, keywords: [ps4, "playstation 4"]}
+  - id: xbox
+    name: Xbox
+    hashtag: Xbox
+    keywords: {en: [xbox, "game pass"]}
+    models:
+      - {name: Xbox Series X|S, keywords: ["xbox series", "xbox series x", "xbox series s", "series x|s", "series x/s"]}
+      - {name: Xbox One, keywords: ["xbox one"]}
+  - id: nintendo
+    name: Nintendo
+    hashtag: Nintendo
+    keywords: {en: [nintendo, "nintendo switch", eshop]}
+    models:
+      - {name: Switch 2, keywords: ["switch 2", switch2]}
+      - {name: Switch, keywords: ["nintendo switch"]}
+  - id: mobile
+    name: Mobile
+    hashtag: MobileGaming
+    keywords: {en: ["mobile game*", "mobile version*"], ru: [мобильных версий, "мобильная игра"], fa: ["بازی موبایل"]}
+    models:
+      - {name: iOS, keywords: [ios]}
+      - {name: Android, keywords: [android]}
+  - id: vr
+    name: VR
+    hashtag: VR
+    keywords: {en: [vr, "virtual reality", "meta quest", psvr*, "ps vr2", steamvr]}
+
+# ------------------------------------------------------------------ publishers and studios
+publishers:
+  - {id: sony, name: Sony Interactive Entertainment, keywords: ["sony interactive", "playstation studios"]}
+  - {id: microsoft_gaming, name: Xbox Game Studios, keywords: ["xbox game studios", "microsoft gaming"]}
+  - {id: valve, name: Valve, keywords: [valve]}
+  - {id: epic_games, name: Epic Games, keywords: ["epic games", "tim sweeney"]}
+  - {id: rockstar, name: Rockstar Games, keywords: [rockstar, "rockstar games", "take-two"]}
+  - {id: ubisoft, name: Ubisoft, keywords: [ubisoft]}
+  - {id: ea, name: Electronic Arts, keywords: ["electronic arts", "ea sports", bioware]}
+  - {id: activision_blizzard, name: Activision Blizzard, keywords: [activision, blizzard]}
+  - {id: bethesda, name: Bethesda, keywords: [bethesda, zenimax, "id software"]}
+  - {id: capcom, name: Capcom, keywords: [capcom]}
+  - {id: square_enix, name: Square Enix, keywords: ["square enix"]}
+  - {id: bandai_namco, name: Bandai Namco, keywords: ["bandai namco"]}
+  - {id: fromsoftware, name: FromSoftware, keywords: [fromsoftware]}
+  - {id: konami, name: Konami, keywords: [konami]}
+  - {id: sega, name: SEGA, keywords: [sega, atlus]}
+  - {id: koei_tecmo, name: Koei Tecmo, keywords: ["koei tecmo"]}
+  - {id: cd_projekt, name: CD PROJEKT RED, keywords: ["cd projekt*"]}
+  - {id: larian, name: Larian Studios, keywords: [larian]}
+  - {id: embracer, name: Embracer Group, keywords: [embracer]}
+  - {id: saber, name: Saber Interactive, keywords: ["saber interactive", "saber ceo"]}
+  - {id: thq_nordic, name: THQ Nordic, keywords: ["thq nordic"]}
+  - {id: devolver, name: Devolver Digital, keywords: [devolver*]}
+  - {id: tencent_games, name: Tencent Games, keywords: [tencent]}
+  - {id: netease_games, name: NetEase Games, keywords: [netease]}
+  - {id: hoyoverse, name: HoYoverse, keywords: [hoyoverse, mihoyo]}
+  - {id: krafton, name: KRAFTON, keywords: [krafton]}
+  - {id: pearl_abyss, name: Pearl Abyss, keywords: ["pearl abyss"]}
+  - {id: riot, name: Riot Games, keywords: ["riot games"]}
+  - {id: bungie, name: Bungie, keywords: [bungie]}
+  - {id: io_interactive, name: IO Interactive, keywords: ["io interactive"]}
+  - {id: remedy, name: Remedy Entertainment, keywords: ["remedy entertainment"]}
+  - {id: platinumgames, name: PlatinumGames, keywords: [platinumgames]}
+  - {id: team_cherry, name: Team Cherry, keywords: ["team cherry"]}
+  - {id: paradox, name: Paradox Interactive, keywords: ["paradox interactive"]}
+  - {id: level5, name: LEVEL-5, keywords: ["level-5"]}
+
+# ------------------------------------------------------------------ game series
+franchises:
+  - {id: gta, name: Grand Theft Auto, hashtag: GTA, keywords: ["grand theft auto", gta, "gta vi"]}
+  - {id: red_dead, name: Red Dead Redemption, hashtag: RedDeadRedemption, keywords: ["red dead"]}
+  - {id: call_of_duty, name: Call of Duty, hashtag: CallOfDuty, keywords: ["call of duty", warzone]}
+  - {id: battlefield, name: Battlefield, hashtag: Battlefield, keywords: ["battlefield 6", "battlefield 2042", "battlefield labs"]}
+  - {id: halo, name: Halo, hashtag: Halo, keywords: [halo]}
+  - {id: gears, name: Gears of War, hashtag: GearsOfWar, keywords: ["gears of war"]}
+  - {id: forza, name: Forza, hashtag: Forza, keywords: [forza]}
+  - {id: fable, name: Fable, hashtag: Fable, keywords: [fable]}
+  - {id: god_of_war, name: God of War, hashtag: GodOfWar, keywords: ["god of war"]}
+  - {id: last_of_us, name: The Last of Us, hashtag: TheLastOfUs, keywords: ["the last of us", "last of us"]}
+  - {id: horizon, name: Horizon, hashtag: Horizon, keywords: ["horizon zero dawn", "horizon forbidden west"]}
+  - {id: death_stranding, name: Death Stranding, hashtag: DeathStranding, keywords: ["death stranding"]}
+  - {id: zelda, name: The Legend of Zelda, hashtag: Zelda, keywords: [zelda]}
+  - {id: mario, name: Super Mario, hashtag: SuperMario, keywords: ["super mario", "mario kart"]}
+  - {id: pokemon, name: Pokémon, hashtag: Pokemon, keywords: [pokémon, pokemon]}
+  - {id: metroid, name: Metroid, hashtag: Metroid, keywords: [metroid]}
+  - {id: elden_ring, name: Elden Ring, hashtag: EldenRing, keywords: ["elden ring"]}
+  - {id: dark_souls, name: Dark Souls, hashtag: DarkSouls, keywords: ["dark souls"]}
+  - {id: sekiro, name: Sekiro, hashtag: Sekiro, keywords: [sekiro]}
+  - {id: resident_evil, name: Resident Evil, hashtag: ResidentEvil, keywords: ["resident evil"]}
+  - {id: monster_hunter, name: Monster Hunter, hashtag: MonsterHunter, keywords: ["monster hunter"]}
+  - {id: street_fighter, name: Street Fighter, hashtag: StreetFighter, keywords: ["street fighter"]}
+  - {id: onimusha, name: Onimusha, hashtag: Onimusha, keywords: [onimusha]}
+  - {id: final_fantasy, name: Final Fantasy, hashtag: FinalFantasy, keywords: ["final fantasy"]}
+  - {id: dragon_quest, name: Dragon Quest, hashtag: DragonQuest, keywords: ["dragon quest"]}
+  - {id: kingdom_hearts, name: Kingdom Hearts, hashtag: KingdomHearts, keywords: ["kingdom hearts"]}
+  - {id: persona, name: Persona, hashtag: Persona, keywords: ["persona 3", "persona 4", "persona 5", "persona 6"]}
+  - {id: metal_gear, name: Metal Gear, hashtag: MetalGear, keywords: ["metal gear"]}
+  - {id: silent_hill, name: Silent Hill, hashtag: SilentHill, keywords: ["silent hill"]}
+  - {id: assassins_creed, name: Assassin's Creed, hashtag: AssassinsCreed, keywords: ["assassin's creed", "assassin’s creed", "assassins creed"]}
+  - {id: far_cry, name: Far Cry, hashtag: FarCry, keywords: ["far cry"]}
+  - {id: rainbow_six, name: Rainbow Six, hashtag: RainbowSix, keywords: ["rainbow six"]}
+  - {id: witcher, name: The Witcher, hashtag: TheWitcher, keywords: ["the witcher", "witcher 4", "witcher 3"]}
+  - {id: cyberpunk, name: Cyberpunk 2077, hashtag: Cyberpunk2077, keywords: ["cyberpunk 2077", "cyberpunk 2"]}
+  - {id: baldurs_gate, name: Baldur's Gate, hashtag: BaldursGate, keywords: ["baldur's gate", "baldur’s gate"]}
+  - {id: elder_scrolls, name: The Elder Scrolls, hashtag: ElderScrolls, keywords: ["elder scrolls", skyrim]}
+  - {id: fallout, name: Fallout, hashtag: Fallout, keywords: ["fallout 3", "fallout 4", "fallout 5", "fallout 76", "fallout: new vegas"]}
+  - {id: doom, name: DOOM, hashtag: DOOM, keywords: ["doom: the dark ages", "doom eternal"]}
+  - {id: starfield, name: Starfield, hashtag: Starfield, keywords: [starfield]}
+  - {id: mass_effect, name: Mass Effect, hashtag: MassEffect, keywords: ["mass effect"]}
+  - {id: kotor, name: "Star Wars: Knights of the Old Republic", hashtag: KOTOR, keywords: [kotor, "knights of the old republic"]}
+  - {id: bioshock, name: BioShock, hashtag: BioShock, keywords: [bioshock]}
+  - {id: borderlands, name: Borderlands, hashtag: Borderlands, keywords: ["borderlands 3", "borderlands 4"]}
+  - {id: diablo, name: Diablo, hashtag: Diablo, keywords: ["diablo 4", "diablo iv", "diablo immortal", "diablo 2"]}
+  - {id: warcraft, name: Warcraft, hashtag: Warcraft, keywords: [warcraft, hearthstone]}
+  - {id: overwatch, name: Overwatch, hashtag: Overwatch, keywords: [overwatch]}
+  - {id: starcraft, name: StarCraft, hashtag: StarCraft, keywords: [starcraft]}
+  - {id: destiny, name: Destiny, hashtag: Destiny, keywords: ["destiny 2", "destiny: rising"]}
+  - {id: marathon, name: Marathon, hashtag: Marathon, keywords: ["bungie's marathon", "marathon update"]}
+  - {id: fortnite, name: Fortnite, hashtag: Fortnite, keywords: [fortnite]}
+  - {id: minecraft, name: Minecraft, hashtag: Minecraft, keywords: [minecraft]}
+  - {id: roblox, name: Roblox, hashtag: Roblox, keywords: [roblox]}
+  - {id: counter_strike, name: Counter-Strike, hashtag: CounterStrike, keywords: ["counter-strike*"]}
+  - {id: half_life, name: Half-Life, hashtag: HalfLife, keywords: ["half-life"]}
+  - {id: dota, name: Dota 2, hashtag: Dota2, keywords: ["dota 2"]}
+  - {id: team_fortress, name: Team Fortress 2, hashtag: TeamFortress2, keywords: ["team fortress*"]}
+  - {id: league_of_legends, name: League of Legends, hashtag: LeagueOfLegends, keywords: ["league of legends"]}
+  - {id: valorant, name: VALORANT, hashtag: VALORANT, keywords: [valorant]}
+  - {id: apex, name: Apex Legends, hashtag: ApexLegends, keywords: ["apex legends"]}
+  - {id: pubg, name: PUBG, hashtag: PUBG, keywords: [pubg]}
+  - {id: genshin, name: Genshin Impact, hashtag: GenshinImpact, keywords: ["genshin impact"]}
+  - {id: path_of_exile, name: Path of Exile, hashtag: PathOfExile, keywords: ["path of exile"]}
+  - {id: hollow_knight, name: Hollow Knight, hashtag: HollowKnight, keywords: ["hollow knight", silksong]}
+  - {id: stalker, name: S.T.A.L.K.E.R., hashtag: STALKER, keywords: ["s.t.a.l.k.e.r*"]}
+  - {id: tomb_raider, name: Tomb Raider, hashtag: TombRaider, keywords: ["tomb raider"]}
+  - {id: first_light, name: 007 First Light, hashtag: FirstLight007, keywords: ["007 first light", "first light sequel"]}
+  - {id: sonic, name: Sonic the Hedgehog, hashtag: SonicTheHedgehog, keywords: ["sonic the hedgehog", "sonic racing", "sonic adventure"]}
+  - {id: tekken, name: TEKKEN, hashtag: TEKKEN, keywords: [tekken]}
+  - {id: mortal_kombat, name: Mortal Kombat, hashtag: MortalKombat, keywords: ["mortal kombat"]}
+  - {id: like_a_dragon, name: Like a Dragon, hashtag: LikeADragon, keywords: ["like a dragon"]}
+  - {id: palworld, name: Palworld, hashtag: Palworld, keywords: [palworld]}
+  - {id: star_citizen, name: Star Citizen, hashtag: StarCitizen, keywords: ["star citizen"]}
+  - {id: ea_sports_fc, name: EA SPORTS FC, hashtag: EASPORTSFC, keywords: ["ea sports fc", "ea fc"]}
+generic_hashtag: Gaming
+
+# ------------------------------------------------------------------ event types
+# The first event (in this order) whose keywords are in the title is the event type; else the first
+# one found in the lead (only for events with `lead: true`). sensitive: true = never published
+# without a human (Phase 1 has no review yet: such an item is `held`).
+events:
+  - id: obituary
+    sensitive: true
+    lead: true
+    keywords:
+      en: ["has died", "have died", "died at", "dies at", "dies aged", "dead at", "passed away", "passes away", "in memoriam", obituary, "dies"]
+      fr: ["est mort", "est morte", "est décédé*", "mort de", décès, disparition de]
+      de: [stirbt, gestorben, verstorben, "ist tot"]
+      es: ["ha muerto", muere, fallece, "ha fallecido", fallecid*, fallecimiento]
+      ru: [умер, умерла, скончал*, "ушёл из жизни", "ушла из жизни"]
+      fa: [درگذشت, درگذشته, "از دنیا رفت"]
+  - id: security_breach
+    sensitive: true
+    lead: true
+    keywords:
+      en: ["data breach", breach*, hacked, hackers, hacker, malware, ransomware, "cyberattack*", "cyber attack*", vulnerability, "personal data", ddos]
+      fr: ["fuite de données", piraté*, piratage, cyberattaque*, "logiciel malveillant"]
+      de: [datenleck, hackerangriff*, gehackt, cyberangriff*, schadsoftware]
+      es: ["filtración de datos", hackead*, hackeo, ciberataque*, "brecha de seguridad", malware]
+      ru: [взлом*, хакер*, "утечка данных", кибератак*, вредонос*]
+      fa: [هک, هکر*, "نشت اطلاعات", "حمله سایبری", بدافزار]
+  - id: layoffs
+    sensitive: true
+    lead: true
+    keywords:
+      en: [layoff*, "laid off", "lays off", "lay off", "laying off", "job cuts", "job losses", "cuts jobs", redundanc*, downsiz*, "fired staff"]
+      fr: [licenciement*, licencie, licencié*, "suppression de postes", "suppressions de postes", "plan social"]
+      de: [entlassung*, entlässt, entlassen, stellenabbau, kündigungen]
+      es: [despidos, despido, despedid*, despide, despiden, "recorte de plantilla", "recortes de plantilla"]
+      ru: [увольнени*, уволил*, уволен*, "сокращения штата", "сокращение штата"]
+      fa: ["تعدیل نیرو", اخراج, "اخراج کارکنان"]
+  - id: legal
+    sensitive: true
+    lead: true
+    keywords:
+      en: ["files for bankruptcy", "bankruptcy filing", insolvency, "chapter 11", lawsuit*, sues, sued, suing, "class action", court, "judge rules", "judge says", "judge lets", "legal action", settlement, patent infringement, copyright infringement,
+           ftc, "federal trade commission", regulator*, antitrust, indicted, "pleads guilty", injunction, fined, dmca, "takedown notice"]
+      fr: [procès, tribunal, "porte plainte", plainte, poursuit en justice, "action en justice", "sans l'accord", amende, justice]
+      de: [klage, klagt, verklagt, gericht, richter, urteil, rechtsstreit, bußgeld, sammelklage]
+      es: [demanda, demandad*, tribunal*, juez, juicio, "acción legal", multa]
+      ru: [суд, суде, судебн*, иск, иска, иском, штраф*]
+      fa: [شکایت, دادگاه, دادخواست, جریمه, قاضی]
+  - id: rumor_leak
+    sensitive: true
+    lead: true
+    keywords:
+      en: [rumor*, rumour*, leak, leaks, leaked, leaking, leaker*, datamin*, insider, reportedly, "sources say", "appears online", "appeared online", "allegedly", "report:", "according to a report"]
+      fr: [rumeur*, fuite, fuites, fuité*, leak*, "selon un insider", "des indices"]
+      de: [gerücht*, geleakt, leak, leaks, insider, angeblich]
+      es: [rumor*, filtra, filtran, filtrad*, filtración, filtraciones, "se filtra*", insider, supuest*, presunt*]
+      ru: [слух*, утечк*, инсайдер*, слив, слили, "попали кадры", якобы, "в сеть попал*"]
+      fa: [شایعه, شایعات, "لو رفت", "لو رفته", افشا, "ظاهرا"]
+  - id: server_shutdown
+    keywords:
+      en: ["shutting down", "shut down", "shuts down", "server shutdown*", "servers offline", "end of service", "cease operations", sunset, sunsetting, "going offline", delisted, delisting]
+      fr: ["ferme ses serveurs", "fermeture des serveurs", "fin de service", "arrêt des serveurs"]
+      de: [eingestellt, "server abgeschaltet", "abschaltung der server"]
+      es: ["cierre de servidores", "cierra sus servidores", "anuncia su cierre", "cerrará sus servidores"]
+      ru: ["отключат", "закрытие серверов", "закроют серверы"]
+      fa: ["خاموشی سرورها", "بسته شدن سرورها"]
+  - id: acquisition
+    keywords:
+      en: [acquires, acquired, acquisition*, acquire, "buys studio", merger, buyout, takeover]
+      fr: [rachète, rachat, acquisition, rachetée, racheté]
+      de: [übernimmt, übernahme, aufgekauft]
+      es: [adquiere, adquisición, "compra el estudio"]
+      ru: [приобрел*, приобрёл, поглощени*, купила студию]
+      fa: [خریداری, تصاحب]
+  - id: cancellation
+    keywords:
+      en: [cancelled, canceled, cancels, cancellation, "on hold", suspends, scrapped, cancelling]
+      fr: [annulé*, annule, annulation, "mis en pause"]
+      de: [abgesagt, "eingestampft", storniert]
+      es: [cancelad*, cancela, cancelación, paraliza]
+      ru: [отменил*, отменен*, отменён, заморозил*, отмена]
+      fa: ["لغو شد", لغو, "متوقف شد"]
+  - id: delay
+    keywords:
+      en: [delayed, delays, delay, postponed, postpones, "pushed back"]
+      fr: [reporté*, repoussé*, "report de"]
+      de: [verschoben, verschiebt, verzögert*, verschiebung]
+      es: [retrasa, retrasad*, retraso, aplaza, aplazad*]
+      ru: [отложил*, отложен*, перенесли, перенос, перенёс, "задержива*"]
+      fa: [تاخیر, "به تعویق"]
+  - id: free_game
+    keywords:
+      en: ["free game", "free games", "free to keep", "giving away", "free weekend", "free to play this weekend", "free this week", giveaway]
+      fr: ["jeu gratuit", "jeux gratuits", "offert sur"]
+      de: ["gratis-spiel*", "kostenloses spiel", "kostenlose spiele"]
+      es: ["juego gratis", "juegos gratis", "gratis en epic"]
+      ru: ["бесплатно отдают", "отдавать бесплатно", "раздача", раздают, "бесплатно раздают"]
+      fa: ["بازی رایگان", "رایگان شد"]
+  - id: esports
+    keywords:
+      en: [esports, esport, e-sports, "world championship"]
+      fr: [esport*, e-sport]
+      de: [esport*, e-sport]
+      es: [esports, "deportes electrónicos"]
+      ru: [киберспорт*]
+      fa: ["ورزش الکترونیک", "ای‌اسپورت*"]
+  - id: subscription
+    keywords:
+      en: ["game pass", "playstation plus", "ps plus", "nintendo switch online", "ea play", "ubisoft+"]
+  - id: hardware
+    keywords:
+      en: ["new console", "steam machine", "steam frame", "steam controller", "playstation 6", ps6, "price hike", "price increase", "console sales", "new controller"]
+      fr: ["nouvelle console", "augmentation de prix"]
+      de: ["neue konsole", preiserhöhung]
+      es: ["nueva consola", "subida de precio"]
+      ru: ["новая консоль", "повышение цен"]
+      fa: ["کنسول جدید", "افزایش قیمت"]
+  - id: sale
+    keywords:
+      # only the big seasonal sales of the platforms' own stores; any other shop is a "deal"
+      en: ["steam winter sale", "steam summer sale", "steam spring sale", "steam autumn sale", "playstation store’s holiday sale", "playstation store's holiday sale", "xbox winter sale", "xbox summer sale", "eshop holiday sale"]
+      fr: ["soldes d'hiver", "soldes d'été", "soldes steam"]
+      de: ["steam winter sale", "steam summer sale"]
+      es: ["rebajas de invierno", "rebajas de verano", "rebajas de steam"]
+      ru: ["зимняя распродажа", "летняя распродажа"]
+      fa: ["فروش زمستانه", "فروش تابستانه"]
+  - id: release_date
+    keywords:
+      en: ["release date", "release window", "releases february", "launch date", "arrives on", "coming in 2027", "for 2027", "launches in",
+           "launches january", "launches on january", "releases january", "launches march", "launches on march", "releases march", "launches april", "launches on april", "releases april", "launches may", "launches on may", "releases may", "launches june", "launches on june", "releases june", "launches july", "launches on july", "releases july", "launches august", "launches on august", "releases august", "launches september", "launches on september", "releases september", "launches october", "launches on october", "releases october", "launches november", "launches on november", "releases november", "launches december", "launches on december", "releases december", "launches february", "launches on february"]
+      fr: ["date de sortie", "sortira le", "arrivera le"]
+      de: ["release-termin", "erscheint am", erscheinungsdatum, "veröffentlichungstermin"]
+      es: ["fecha de lanzamiento", "pone fecha", "llegará el", "ya tiene fecha"]
+      ru: ["дата выхода", "дату выхода", "дату релиза", "выйдет"]
+      fa: ["تاریخ انتشار", "تاریخ عرضه"]
+  - id: dlc
+    keywords:
+      en: [dlc, dlcs, expansion, expansions, "story expansion"]
+      fr: [dlc, extension]
+      de: [dlc, erweiterung]
+      es: [dlc, expansión]
+      ru: [dlc, дополнени*, расширени*]
+      fa: [dlc, "بسته الحاقی", "محتوای الحاقی"]
+  - id: update_patch
+    keywords:
+      en: [update, updates, patch, hotfix, "patch notes", "version 2.0", "season 2", "season 3", "season 4", "season 5", "balance changes", mods]
+      fr: ["mise à jour", correctif, patch]
+      de: [update, patch, hotfix, mods]
+      es: [actualización, parche]
+      ru: [обновлени*, патч*, апдейт*]
+      fa: [آپدیت, به‌روزرسانی, بروزرسانی, پچ]
+  - id: review_roundup
+    keywords:
+      en: ["review roundup", "review scores", "metacritic score", opencritic]
+      ru: ["оценки прессы", "первые оценки"]
+      fa: ["نمرات بازی", "نقدها و نمرات"]
+  - id: trailer
+    keywords:
+      en: [trailer, trailers, teaser, "gameplay video", footage, "gameplay reveal"]
+      fr: ["bande-annonce", trailer, "vidéo de gameplay"]
+      de: [trailer, teaser]
+      es: [tráiler, trailer, avance, "nuevo gameplay"]
+      ru: [трейлер*, тизер*]
+      fa: [تریلر, تیزر]
+  - id: studio_business
+    keywords:
+      en: ["million copies", "copies sold", copies, "sales top", closure, "announces shutdown", unionize*, unionise*, "units sold", "million players", revenue, earnings, "fiscal year", "quarterly", "studio closure", "closes studio",
+           "new studio", ceo, investment, "sales milestone", wishlists, "price of"]
+      fr: ["millions de ventes", "million de ventes", "chiffre d'affaires", "propre studio"]
+      de: [millionenmarke, "millionen mal verkauft", umsatz, quartalszahlen]
+      es: ["millones de copias", ingresos, ventas]
+      ru: ["млн копий", "миллион копий", "тысяч копий", тираж, выручк*, продажи]
+      fa: ["میلیون نسخه", درآمد, فروش]
+  - id: release
+    keywords:
+      en: ["out now", "available now", "launches today", "now available", "launches on", "out today", "is out", launches, released, "early access launch"]
+      fr: ["est disponible", "disponible dès", "est sorti"]
+      de: ["ab sofort verfügbar", "ist erschienen", "jetzt verfügbar"]
+      es: ["ya disponible", "ya está disponible", "se estrena"]
+      ru: ["состоялся релиз", "вышла", "вышел", "уже доступ*"]
+      fa: ["منتشر شد", "عرضه شد"]
+  - id: announcement
+    keywords:
+      en: [announces, announced, reveals, revealed, unveils, unveiled, announcement, confirms, confirmed, sequel, "in development"]
+      fr: [annonce, annoncé*, dévoile, dévoilé*, confirme, développe, "se dévoile"]
+      de: [angekündigt, enthüllt, bestätigt, kündigt]
+      es: [anuncia, anunciad*, revela, confirma, preparan]
+      ru: [анонсировал*, анонс*, представил*, подтвердил*]
+      fa: [معرفی, رونمایی, "معرفی شد", "تایید شد"]
+
+# Accusations against people: always a human's decision, whatever the event type is.
+accusations:
+  en: [accused, accuses, accusation*, allegation*, alleged, harass*, assault*, abuse, abusive, arrested, "sexual misconduct", misconduct, racist, fraud, "death threats", plagiar*, scam*]
+  fr: [accusé*, accuse, accusation*, harcèlement, agression*, arrêté pour, fraude, plagiat]
+  de: [vorwürfe, beschuldigt, belästigung, missbrauch, verhaftet, betrug, plagiat]
+  es: [acusad*, acusa, acusacion*, acusación, acoso, abuso*, detenido, fraude, plagio, engañar]
+  ru: [обвинил*, обвиня*, обвинени*, домогательств*, арестован*, мошенн*, плагиат*]
+  fa: [متهم, اتهام, آزار, بازداشت, کلاهبرداری, سرقت]
+
+# ------------------------------------------------------------------ what is not news
+# Matched on the title (and tags): the item is `filtered`. `except_events`: an event that makes the
+# item news anyway (a free game in a "Deals" section, a big seasonal sale).
+noise:
+  - id: forbidden            # never published, whatever else the item says
+    everywhere: true         # title, tags and lead
+    keywords:
+      en: [torrent, torrents, "cracked version", "crack download", "free download crack", keygen, aimbot, wallhack*, "cheat engine", "buy cheats", "cheats download",
+           "accounts for sale", "account for sale", "buy accounts", "sell account*", "rom download*", "download roms", repack, "pirated copy"]
+      fr: [torrent, "télécharger gratuitement crack", "vente de comptes"]
+      de: [torrent, "accounts kaufen", "account verkaufen"]
+      es: [torrent, "descargar crack", "venta de cuentas"]
+      ru: [торрент*, кряк, "скачать бесплатно", репак*, "продажа аккаунт*", читы]
+      fa: [تورنت, کرک, "فروش اکانت", "دانلود رایگان", چیت]
+  - id: sponsored
+    keywords:
+      en: [sponsored, advertorial, "paid content", "presented by", "in partnership with"]
+      fr: ["publi-communiqué", sponsorisé]
+      de: [anzeige, gesponsert, werbung]
+      es: [patrocinad*, publirreportaje]
+      ru: ["на правах рекламы", "партнёрский материал"]
+      fa: ["رپرتاژ آگهی", "رپورتاژ آگهی", تبلیغاتی]
+  - id: deal
+    except_events: [free_game, sale]
+    keywords:
+      en: [deals, discount*, "best deal*", "price drop", "lowest price", cheapest, "best price", "gift guide", "stocking filler*", "$ off", "gift card", "buying guide", "for just"]
+      fr: ["bon plan", "bons plans", promo, promotion, "meilleur prix", "à petit prix"]
+      de: ["im angebot", angebote, schnäppchen, rabatt, deals]
+      es: ["en oferta", "ofertas en", "mejores ofertas", "de oferta", rebaja, rebajado, "precio top", chollo*]
+      ru: [скидк*, "лучшие цены", распродажный]
+      fa: ["تخفیف ویژه", "پیشنهاد ویژه"]
+    patterns: ['[$£€]\s?\d+ off', '\boff now\b', '\bdeals? (?:under|for|on) ', 'por menos de \d+', '\d+\s?% off', '\bdrops? to [$£€]\d']
+  - id: guide
+    keywords:
+      en: [guide, guides, walkthrough, "how to", "tips and tricks", "tier list", "best builds", "best build", "where to find", "all locations", "wordle", "codes for", "redeem codes",
+           "raid schedule", "patch notes explained", "beginner's guide", "getting started", quiz, crossword]
+      fr: [soluce, "guide", astuces, "comment obtenir", "où trouver"]
+      de: [guide, lösung, tipps, komplettlösung, "so findet ihr"]
+      es: [guía, "cómo conseguir", trucos, solución, códigos, "dónde encontrar"]
+      ru: [гайд*, прохождение, "как получить", "где найти", советы]
+      fa: [راهنمای, آموزش, ترفند*, "چگونه"]
+    patterns: ['\ball .{3,40} locations\b', '\bcódigos de hoy\b']
+  - id: listicle
+    keywords:
+      en: ["the best", "best games", "best lists", "worst games", "most anticipated", "highest-rated", "best of", "goty", "game of the year", "games of the year", ranked, "things we", "features gta", "worth revisiting", "year in review"]
+      fr: ["les meilleurs", "meilleurs jeux", "jeu de l'année"]
+      de: ["die besten", "bestenliste", "spiel des jahres"]
+      es: ["los mejores", "las mejores", "mejores juegos", "mejores videojuegos", "los 26 del 26", "juego del año"]
+      ru: ["лучшие игры", "лучших игр", "топ-10", "игра года", "игры с лучш*"]
+      fa: [بهترین, برترین, "بهترین‌های"]
+    patterns: ['^(?:the |our )?(?:top )?\d{1,2} (?:best |worst |most |biggest |greatest |things|features|games|reasons|mejores|juegazos|juegos|jeux|spiele)', '\btop \d+\b(?![.,]\d)(?! (?:million|billion|m|k|copies|sales)\b)', '^los \d+ ']
+  - id: opinion              # reviews by one outlet, columns, podcasts, interviews without news
+    keywords:
+      en: [review, opinion, commentary, podcast, "share of the week", "tell us", "hands-on", retrospective, "anniversary interview", "spoiler interview", preview]
+      fr: [test, critique, opinion, podcast, "mémoire cash", "game and watch"]
+      de: [test, kolumne, meinung, podcast, vorschau]
+      es: [análisis, opinión, podcast, impresiones]
+      ru: [обзор, мнение, подкаст*, рецензия]
+      fa: ["نقد و بررسی", "بررسی بازی", یادداشت, پادکست]
+    except_events: [review_roundup]

@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom">
+  <title>Example Platform Blog</title>
+  <id>urn:platform:blog</id>
+  <updated>2026-12-18T11:45:00Z</updated>
+  <entry>
+    <title>Gran Turismo 8 is out now on PS5</title>
+    <id>urn:platform:1</id>
+    <link rel="alternate" href="https://platform.example/blog/gt8/"/>
+    <updated>2026-12-18T10:05:00Z</updated>
+    <summary type="html">&lt;p&gt;The &lt;b&gt;racing&lt;/b&gt; game is available today.&lt;/p&gt;</summary>
+  </entry>
+  <entry>
+    <title>New system update adds folders to the PlayStation 5 home screen</title>
+    <id>urn:platform:2</id>
+    <link rel="alternate" href="https://platform.example/blog/system-update/"/>
+    <updated>2026-12-18T11:15:00Z</updated>
+    <summary>The update rolls out worldwide today.</summary>
+  </entry>
+</feed>

@@ -1,0 +1,15 @@
+# Labelled title pairs for the level-2 thresholds (pipeline.yaml → dedup). Used by
+# tests/test_dedup.py: every `duplicate: true` pair must match, every `false` pair must not.
+# Patterns seen in the real feeds on 2026-12-23, rewritten.
+pairs:
+  - {a: "Hollow Knight: Silksong gets free DLC Steelslayer in 2027", b: "Hollow Knight Silksong gets a free DLC, Steelslayer, in 2027", duplicate: true, why: "same headline, article and commas"}
+  - {a: "PlatinumGames puts Project G.G. on indefinite hold", b: "PlatinumGames puts Project G.G. on an indefinite hold", duplicate: true, why: "article added"}
+  - {a: "The Weekly Gaming News Round-up", b: "The Weekly Gaming News Round-up", duplicate: true, why: "identical (a repeated column title)"}
+  - {a: "Mortal Shell 2 sales have topped 1 million copies in three weeks", b: "Mortal Shell 2 sales have topped 1 million copies in three weeks - CEO", duplicate: true, why: "suffix added"}
+  - {a: "Mortal Shell 2 sales top 1 million copies", b: "Mortal Shell 2 sales top 2 million copies", duplicate: false, why: "different sales figure"}
+  - {a: "Fable delayed to February 2027 on Xbox and PC", b: "Fable delayed to February 2028 on Xbox and PC", duplicate: false, why: "different year: never a copy"}
+  - {a: "Helldivers 2 update 1.004 patch notes released", b: "Helldivers 2 update 1.005 patch notes released", duplicate: false, why: "different version number"}
+  - {a: "Resident Evil 9 launch trailer", b: "Resident Evil 9 gameplay trailer", duplicate: false, why: "launch vs gameplay trailer"}
+  - {a: "GTA 6 review", b: "GTA 6 review", duplicate: false, why: "too short to judge by title (3 words; the exact keys still apply)"}
+  - {a: "Fable delayed to February 2027 on Xbox and PC", b: "Exodus delayed to February 2027 on Xbox and PC", duplicate: false, why: "different game"}
+  - {a: "Sony buys Kadokawa stake from Tencent for 300 million", b: "Tencent buys Kadokawa stake from Sony for 300 million", duplicate: false, why: "buyer and seller swapped (word order matters)"}
