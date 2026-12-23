@@ -1,6 +1,6 @@
 name: Wanger Gaming News
 
-# Wanger Gaming News (wanger-gaming/), Phase 1, free:
+# Wanger Gaming News (wanger-gaming/), Phase 2, free:
 # - test: on every push/PR touching wanger-gaming/ — lint, types, offline tests (+ a PostgreSQL
 #   service for migrations and concurrency), a live dry run of the real feeds on an in-memory
 #   database, and a migrate + run-once smoke on the service database (dry run: nothing is sent).
@@ -9,7 +9,8 @@ name: Wanger Gaming News
 #   optional external timer (cron-job.org → workflow_dispatch, trigger=cron), and on demand.
 #   Does nothing (apart from a read-only `sources test`) until the WANGER_GAMING_DATABASE_URL
 #   secret exists. Publishing is a dry run unless the repository variable
-#   WANGER_GAMING_PUBLISH_MODE is "test" (the test channel). "main" is refused in Phase 1.
+#   WANGER_GAMING_PUBLISH_MODE is "test" (every language to the test channel) or "main" (every
+#   language to its own channel; the owner's switch). Tests and smokes never have an AI key.
 
 on:
   push:
@@ -23,7 +24,7 @@ on:
       command:
         description: What to run
         type: choice
-        options: [run-once, run-once --dry-run, migrate, db-check, sources test]
+        options: [run-once, run-once --dry-run, migrate, db-check, ai-check, sources test]
         default: run-once
       trigger:
         description: Who started it (an external timer sends "cron")
@@ -104,10 +105,25 @@ jobs:
     env:
       WANGER_GAMING_BOT_TOKEN: ${{ secrets.WANGER_GAMING_BOT_TOKEN }}
       WANGER_GAMING_DATABASE_URL: ${{ secrets.WANGER_GAMING_DATABASE_URL }}
+      WANGER_GAMING_GEMINI_API_KEY: ${{ secrets.WANGER_GAMING_GEMINI_API_KEY }}
       # Public settings (not secrets): repository variables.
       WANGER_GAMING_OWNER_ID: ${{ vars.WANGER_GAMING_OWNER_ID }}
       WANGER_GAMING_ADMIN_IDS: ${{ vars.WANGER_GAMING_ADMIN_IDS }}
       WANGER_GAMING_TELEGRAM_TEST_CHANNEL_ID: ${{ vars.WANGER_GAMING_TELEGRAM_TEST_CHANNEL_ID }}
+      # one channel per language (config/languages.yaml); used only when PUBLISH_MODE is "main"
+      WANGER_GAMING_CHANNEL_FA: ${{ vars.WANGER_GAMING_CHANNEL_FA }}
+      WANGER_GAMING_CHANNEL_EN: ${{ vars.WANGER_GAMING_CHANNEL_EN }}
+      WANGER_GAMING_CHANNEL_RU: ${{ vars.WANGER_GAMING_CHANNEL_RU }}
+      WANGER_GAMING_CHANNEL_AR: ${{ vars.WANGER_GAMING_CHANNEL_AR }}
+      WANGER_GAMING_CHANNEL_ZH: ${{ vars.WANGER_GAMING_CHANNEL_ZH }}
+      WANGER_GAMING_CHANNEL_UZ: ${{ vars.WANGER_GAMING_CHANNEL_UZ }}
+      WANGER_GAMING_CHANNEL_ES: ${{ vars.WANGER_GAMING_CHANNEL_ES }}
+      WANGER_GAMING_CHANNEL_UK: ${{ vars.WANGER_GAMING_CHANNEL_UK }}
+      WANGER_GAMING_CHANNEL_FR: ${{ vars.WANGER_GAMING_CHANNEL_FR }}
+      WANGER_GAMING_CHANNEL_ID: ${{ vars.WANGER_GAMING_CHANNEL_ID }}
+      WANGER_GAMING_CHANNEL_DE: ${{ vars.WANGER_GAMING_CHANNEL_DE }}
+      WANGER_GAMING_CHANNEL_PT: ${{ vars.WANGER_GAMING_CHANNEL_PT }}
+      WANGER_GAMING_CHANNEL_TR: ${{ vars.WANGER_GAMING_CHANNEL_TR }}
       WANGER_GAMING_PUBLISH_MODE: ${{ vars.WANGER_GAMING_PUBLISH_MODE || 'dry_run' }}
       WANGER_GAMING_MAX_POSTS_PER_RUN: ${{ vars.WANGER_GAMING_MAX_POSTS_PER_RUN }}
       WANGER_GAMING_MAX_ARTICLE_AGE_HOURS: ${{ vars.WANGER_GAMING_MAX_ARTICLE_AGE_HOURS }}
@@ -151,6 +167,7 @@ jobs:
             "run-once --dry-run") python -m wanger_gaming run-once --dry-run --trigger "$TRIGGER" ;;
             "migrate")            python -m wanger_gaming migrate ;;
             "db-check")           python -m wanger_gaming db-check ;;
+            "ai-check")           python -m wanger_gaming ai-check ;;
             "sources test")       python -m wanger_gaming sources test ;;
             *) echo "unknown command: $COMMAND"; exit 1 ;;
           esac

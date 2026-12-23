@@ -5,7 +5,9 @@ serve                  always-on server: a run every minute + heartbeat (deploy/
 health                 is the server's heartbeat fresh? (Docker healthcheck)
 sources list           the sources of config/sources.yaml (+ health from the database, if any)
 sources test [ids]     live-test feeds: robots.txt, fetch, parse, rule sample (no database)
-seed                   write config/sources.yaml into the database
+languages              the languages, their channel variables and the daily AI budget
+ai-check               one small real request: does the Gemini key work?
+seed                   write config/sources.yaml and glossary.yaml into the database
 validate-config        load and validate config/*.yaml
 migrate [upgrade|downgrade] [revision]   alembic (same as `alembic upgrade head`)
 db-check               exit 1 unless the database is at the latest migration
@@ -99,7 +101,7 @@ async def _revision_problem(settings: Settings) -> str | None:
 async def _run_once(settings: Settings, args: argparse.Namespace) -> int:
     from wanger_gaming.runtime import SetupError, build
     from wanger_gaming.services.pipeline import Pipeline, RunOptions
-    from wanger_gaming.services.publish import PublishSetupError
+    from wanger_gaming.services.targets import PublishSetupError
 
     config = _load(settings)
     if settings.database_url is not None:
@@ -297,6 +299,72 @@ async def _seed(settings: Settings, _args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+# ---------------------------------------------------------------- languages / AI
+
+
+def _languages(settings: Settings, _args: argparse.Namespace) -> int:
+    from wanger_gaming.domain.quota import calls_per_item
+
+    config = _load(settings)
+    packs, ai = config.languages.languages, config.pipeline.ai
+    channels = settings.language_channels({code: p.chat_env for code, p in packs.items()})
+    for code, pack in packs.items():
+        channel = "channel set" if code in channels else f"no {pack.chat_env}"
+        _out(f"{'✔' if pack.enabled else '·'} {code}  {pack.name:<11} {channel}")
+    _out(f"\nAI budget: {ai.max_calls_per_day} requests a day (config, not Google's number)")
+    checks = ai.verify and ai.verify_translations
+    for others in (0, 1, 2, len(packs) - 1):
+        n = others + 1  # English needs no translation
+        shape = {"texts_per_call": ai.texts_per_call, "items_per_call": ai.articles_per_call}
+        full = calls_per_item(n, items=12, checks=checks, **shape)
+        alone = calls_per_item(n, items=1, checks=checks, **shape)
+        _out(
+            f"English + {others:>2} more: {full:.2f} requests per item in full batches "
+            f"(~{ai.max_calls_per_day / full:.0f} items a day), {alone:.0f} when items come "
+            f"one by one (~{ai.max_calls_per_day / alone:.0f})"
+        )
+    return EXIT_OK
+
+
+async def _ai_check(settings: Settings, _args: argparse.Namespace) -> int:
+    """One real translation request with an invented sentence. Nothing is stored or sent."""
+    import httpx
+
+    from wanger_gaming.ai.gemini import GeminiProvider
+    from wanger_gaming.ai.prompts import PromptLibrary
+    from wanger_gaming.ai.provider import AIError
+
+    config = _load(settings)
+    if settings.gemini_api_key is None:
+        _out("✖ WANGER_GAMING_GEMINI_API_KEY is not set")
+        return EXIT_SETUP
+    ai = config.pipeline.ai
+    packs = {c: config.languages.languages[c] for c in config.languages.enabled if c != "en"}
+    item = {
+        "id": "check",
+        "status": "report",
+        "title": "Example Game gets a free update",
+        "summary": "Example Game gets a free update with 12 new levels.",
+        "keep_names": ["Example Game"],
+        "local_names": {},
+        "languages": list(packs),
+    }
+    languages = [{"code": c, "name": p.name, "notes": p.notes} for c, p in packs.items()]
+    async with httpx.AsyncClient(timeout=ai.timeout_seconds, follow_redirects=False) as http:
+        prompts = PromptLibrary.load(settings.prompts_dir)
+        provider = GeminiProvider(settings.gemini_api_key, http, ai, prompts)
+        try:
+            result = await provider.translate([item], languages=languages)
+        except AIError as exc:
+            _out(f"✖ {ai.model}: {exc.status}: {exc}")
+            return EXIT_RUN_FAILED
+    for text in result.data.translations:
+        _out(f"[{text.language}] {text.title} — {text.summary}")
+    usage = result.usage
+    _out(f"✔ {usage.model}: {usage.input_tokens} tokens in, {usage.output_tokens} out")
+    return EXIT_OK
+
+
 # ---------------------------------------------------------------- config / database
 
 
@@ -305,8 +373,9 @@ def _validate_config(settings: Settings, _args: argparse.Namespace) -> int:
     _out(
         f"✔ config OK: {len(config.gaming.platforms)} platforms, "
         f"{len(config.gaming.publishers)} publishers, {len(config.gaming.franchises)} series, "
-        f"{len(config.gaming.events)} event types, languages {'/'.join(config.gaming.languages)}; "
+        f"{len(config.gaming.events)} event types, sources in {'/'.join(config.gaming.languages)}; "
         f"{len(config.active_sources)}/{len(config.sources.sources)} sources active; "
+        f"posts in {'/'.join(config.languages.enabled)} (of {len(config.languages.languages)}); "
         f"publish mode {settings.publish_mode.value}"
     )
     return EXIT_OK
@@ -361,7 +430,9 @@ def build_parser() -> argparse.ArgumentParser:
     test.add_argument("--all", action="store_true", help="inactive sources too")
     test.add_argument("--strict", action="store_true", help="exit 2 if any feed fails")
 
-    sub.add_parser("seed", help="write the sources into the database")
+    sub.add_parser("languages", help="languages, channel variables and the daily AI budget")
+    sub.add_parser("ai-check", help="one small real Gemini request (nothing is sent)")
+    sub.add_parser("seed", help="write the sources and names into the database")
     sub.add_parser("validate-config", help="load and validate config/*.yaml")
     sub.add_parser("db-check", help="is the database at the latest migration?")
     mig = sub.add_parser("migrate", help="alembic upgrade (default) or downgrade")
@@ -389,6 +460,10 @@ def main(argv: Sequence[str] | None = None) -> int:
             if args.sources_command == "list":
                 return _run(_sources_list(settings, args))
             return _run(_sources_test(settings, args))
+        if args.command == "languages":
+            return _languages(settings, args)
+        if args.command == "ai-check":
+            return _run(_ai_check(settings, args))
         if args.command == "seed":
             return _run(_seed(settings, args))
         if args.command == "validate-config":

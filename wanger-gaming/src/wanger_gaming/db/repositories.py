@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
@@ -13,27 +13,37 @@ import sqlalchemy as sa
 from sqlalchemy.dialects import postgresql, sqlite
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from wanger_gaming.config.models import SourceConfig
+from wanger_gaming.config.models import GlossaryEntry, SourceConfig
 from wanger_gaming.db.tables import (
+    AIRun,
     Article,
+    BaseTextRow,
     Channel,
+    Delivery,
+    NameGlossary,
     ProcessingJob,
     PublishedPost,
+    ReviewRequest,
     Setting,
     Source,
     SourceHealth,
     SystemLog,
+    TelegramUpdate,
+    Translation,
 )
 from wanger_gaming.domain.article import ArticleDraft
 from wanger_gaming.domain.enums import (
+    OPEN_DELIVERIES,
     ArticleStatus,
     ChannelRole,
     DedupLevel,
+    DeliveryStatus,
     JobStatus,
     PostStatus,
     Stage,
 )
 from wanger_gaming.domain.gaming import GamingClassification
+from wanger_gaming.domain.text import normalize_for_match
 
 LOCK_PREFIX = "lock:"
 #: ``published_posts.language`` of a post that carries the source's own title (no translation)
@@ -189,20 +199,33 @@ class ChannelRepo:
     def __init__(self, session: AsyncSession) -> None:
         self.s = session
 
-    async def ensure(self, chat_key: str, role: ChannelRole, name: str, now: datetime) -> Channel:
+    async def ensure(
+        self,
+        chat_key: str,
+        role: ChannelRole,
+        name: str,
+        now: datetime,
+        language: str | None = None,
+    ) -> Channel:
         """The channel row for a chat (created on first use; role/name follow the env)."""
         stmt = _insert(self.s, Channel).values(
             telegram_chat_id=chat_key,
             name=name,
             role=role.value,
             active=True,
+            language=language,
             created_at=now,
             updated_at=now,
         )
         await self.s.execute(
             stmt.on_conflict_do_update(
                 index_elements=["telegram_chat_id"],
-                set_={"role": role.value, "name": name, "updated_at": now},
+                set_={
+                    "role": role.value,
+                    "name": name,
+                    "language": language,
+                    "updated_at": now,
+                },
             )
         )
         row = await self.s.scalar(
@@ -353,6 +376,8 @@ class ArticleRepo:
         """Items counted against the source's hourly burst limit."""
         counted = [
             ArticleStatus.NEW,
+            ArticleStatus.AI_PENDING,
+            ArticleStatus.PENDING_REVIEW,
             ArticleStatus.QUEUED,
             ArticleStatus.PUBLISHED,
             ArticleStatus.PREVIEWED,
@@ -404,9 +429,73 @@ class ArticleRepo:
             f"{level.value}/{kind} duplicate of #{original_id}",
         )
 
-    async def status_counts(self) -> dict[str, int]:
+    async def waiting(self, statuses: Sequence[ArticleStatus], limit: int) -> list[Article]:
+        """The most important first."""
+        stmt = (
+            sa.select(Article)
+            .where(Article.status.in_([s.value for s in statuses]))
+            .order_by(sa.func.coalesce(Article.importance_score, 0).desc(), Article.id.asc())
+            .limit(limit)
+        )
+        return list((await self.s.scalars(stmt)).all())
+
+    async def without_base_text(
+        self, status: ArticleStatus, since: datetime, limit: int
+    ) -> list[Article]:
+        stmt = (
+            sa.select(Article)
+            .where(
+                Article.status == status.value,
+                Article.base_text_id.is_(None),
+                Article.effective_at >= since,
+            )
+            .order_by(Article.id.asc())
+            .limit(limit)
+        )
+        return list((await self.s.scalars(stmt)).all())
+
+    async def about(self, words: str, franchises: Sequence[str], limit: int) -> list[Article]:
+        """News that names a game: its series id, or the words in a title or a base text."""
+        pattern = f"%{_like(words)}%"
+        named = sa.select(BaseTextRow.article_id).where(
+            sa.or_(
+                BaseTextRow.game.ilike(pattern, escape="\\"),
+                BaseTextRow.title.ilike(pattern, escape="\\"),
+            )
+        )
+        found = [Article.title_original.ilike(pattern, escape="\\"), Article.id.in_(named)]
+        found += [
+            sa.cast(Article.franchises, sa.Text).like(f'%"{_like(f)}"%', escape="\\")
+            for f in franchises
+        ]
+        hidden = [ArticleStatus.DUPLICATE, ArticleStatus.IRRELEVANT, ArticleStatus.FILTERED]
+        stmt = (
+            sa.select(Article)
+            .where(sa.or_(*found), Article.status.not_in([s.value for s in hidden]))
+            .order_by(Article.effective_at.desc(), Article.id.desc())
+            .limit(limit)
+        )
+        return list((await self.s.scalars(stmt)).all())
+
+    async def counts_by(self, column: str, since: datetime) -> dict[str, int]:
+        field = {"source": Article.source_id, "event": Article.event_type}[column]
+        stmt = (
+            sa.select(field, sa.func.count())
+            .where(Article.fetched_at >= since, Article.status != ArticleStatus.BASELINE.value)
+            .group_by(field)
+            .order_by(sa.func.count().desc())
+        )
+        return {str(k): int(n) for k, n in (await self.s.execute(stmt)).all()}
+
+    async def status_counts(self, since: datetime | None = None) -> dict[str, int]:
         stmt = sa.select(Article.status, sa.func.count()).group_by(Article.status)
+        if since is not None:
+            stmt = stmt.where(Article.fetched_at >= since)
         return {status: int(count) for status, count in (await self.s.execute(stmt)).all()}
+
+
+def _like(text: str) -> str:
+    return text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
 
 def idempotency_key(article_id: int, channel_id: int, language: str) -> str:
@@ -506,6 +595,21 @@ class PostRepo:
         )
         return list((await self.s.scalars(stmt)).all())
 
+    async def sent_by_language(self, since: datetime) -> dict[str, int]:
+        stmt = (
+            sa.select(PublishedPost.language, sa.func.count())
+            .where(PublishedPost.status == PostStatus.SENT.value, PublishedPost.sent_at >= since)
+            .group_by(PublishedPost.language)
+        )
+        return {lang: int(n) for lang, n in (await self.s.execute(stmt)).all()}
+
+    async def empty_texts_before(self, before: datetime) -> None:
+        await self.s.execute(
+            sa.update(PublishedPost)
+            .where(PublishedPost.created_at < before, PublishedPost.text.is_not(None))
+            .values(text=None)
+        )
+
     async def count_by_status(self) -> dict[str, int]:
         stmt = sa.select(PublishedPost.status, sa.func.count()).group_by(PublishedPost.status)
         return {status: int(n) for status, n in (await self.s.execute(stmt)).all()}
@@ -561,7 +665,10 @@ class JobRepo:
         )
         await self.s.execute(stmt)
 
-    async def enqueue(self, article_id: int, stage: Stage, now: datetime, priority: int) -> None:
+    async def enqueue(
+        self, article_id: int, stage: Stage, now: datetime, priority: int, *, reset: bool = False
+    ) -> None:
+        """``reset``: a finished job of the same stage is started again."""
         stmt = _insert(self.s, ProcessingJob).values(
             article_id=article_id,
             stage=stage.value,
@@ -572,7 +679,20 @@ class JobRepo:
             created_at=now,
             updated_at=now,
         )
-        await self.s.execute(stmt.on_conflict_do_nothing(index_elements=["article_id", "stage"]))
+        keys = ["article_id", "stage"]
+        if reset:
+            again = {
+                "status": JobStatus.PENDING.value,
+                "priority": priority,
+                "attempts": 0,
+                "available_at": now,
+                "locked_until": None,
+                "finished_at": None,
+                "updated_at": now,
+            }
+            await self.s.execute(stmt.on_conflict_do_update(index_elements=keys, set_=again))
+        else:
+            await self.s.execute(stmt.on_conflict_do_nothing(index_elements=keys))
 
     async def claim(
         self, stage: Stage, worker: str, now: datetime, lease: timedelta, limit: int
@@ -692,6 +812,410 @@ class LogRepo:
         return list((await self.s.scalars(stmt)).all())
 
 
+# ------------------------------------------------------------------------------ Phase 2
+
+
+class TextRepo:
+    """``base_texts`` and ``translations``. Rows are added, never rewritten."""
+
+    def __init__(self, session: AsyncSession) -> None:
+        self.s = session
+
+    async def add_base(self, row: BaseTextRow) -> BaseTextRow:
+        self.s.add(row)
+        await self.s.flush()
+        return row
+
+    async def base(self, base_text_id: int | None) -> BaseTextRow | None:
+        return None if base_text_id is None else await self.s.get(BaseTextRow, base_text_id)
+
+    async def translation(self, base_id: int, language: str, version: str) -> Translation | None:
+        return await self.s.scalar(
+            sa.select(Translation).where(
+                Translation.base_text_id == base_id,
+                Translation.language == language,
+                Translation.prompt_version == version,
+            )
+        )
+
+    async def approved(self, base_id: int, language: str) -> Translation | None:
+        """The newest checked translation (an older prompt's stays good after an upgrade)."""
+        return await self.s.scalar(
+            sa.select(Translation)
+            .where(
+                Translation.base_text_id == base_id,
+                Translation.language == language,
+                Translation.status == "ok",
+            )
+            .order_by(Translation.id.desc())
+            .limit(1)
+        )
+
+    async def add_translation(self, row: Translation) -> Translation:
+        self.s.add(row)
+        await self.s.flush()
+        return row
+
+    async def releases(self, limit: int = 500) -> list[tuple[BaseTextRow, Article]]:
+        """Current base texts with a release date, newest news first; no rumours."""
+        stmt = (
+            sa.select(BaseTextRow, Article)
+            .join(Article, Article.base_text_id == BaseTextRow.id)
+            .where(
+                sa.cast(BaseTextRow.release, sa.Text) != "null",
+                BaseTextRow.release.is_not(None),
+                BaseTextRow.game.is_not(None),
+                Article.certainty != "rumor",
+                Article.status.in_([ArticleStatus.PUBLISHED.value, ArticleStatus.PREVIEWED.value]),
+            )
+            .order_by(Article.effective_at.desc())
+            .limit(limit)
+        )
+        return [(row[0], row[1]) for row in (await self.s.execute(stmt)).all()]
+
+    async def forget_before(self, before: datetime) -> None:
+        """Old translations go; a base text stays (a game's history) without its evidence."""
+        await self.s.execute(sa.delete(Translation).where(Translation.created_at < before))
+        await self.s.execute(
+            sa.update(BaseTextRow)
+            .where(BaseTextRow.created_at < before, BaseTextRow.guard.is_not(None))
+            .values(draft=sa.null(), guard=sa.null())
+        )
+
+
+class DeliveryRepo:
+    """``deliveries``: one queue per language."""
+
+    def __init__(self, session: AsyncSession) -> None:
+        self.s = session
+
+    async def open(
+        self,
+        article: Article,
+        languages: Iterable[str],
+        now: datetime,
+        priority: int,
+    ) -> int:
+        """Rows for the languages that have none yet. English needs no translation."""
+        assert article.base_text_id is not None
+        added = 0
+        for language in languages:
+            status = DeliveryStatus.READY if language == "en" else DeliveryStatus.TRANSLATE
+            stmt = (
+                _insert(self.s, Delivery)
+                .values(
+                    article_id=article.id,
+                    language=language,
+                    base_text_id=article.base_text_id,
+                    status=status.value,
+                    priority=priority,
+                    attempts=0,
+                    available_at=now,
+                    created_at=now,
+                    updated_at=now,
+                )
+                .on_conflict_do_nothing(index_elements=["article_id", "language"])
+                .returning(Delivery.id)
+            )
+            if (await self.s.execute(stmt)).first() is not None:
+                added += 1
+        return added
+
+    async def of(self, article_id: int) -> list[Delivery]:
+        stmt = (
+            sa.select(Delivery)
+            .where(Delivery.article_id == article_id)
+            .order_by(Delivery.id)
+            .execution_options(populate_existing=True)
+        )
+        return list((await self.s.scalars(stmt)).all())
+
+    async def prioritize(self, article_id: int, priority: int) -> None:
+        await self.s.execute(
+            sa.update(Delivery)
+            .where(
+                Delivery.article_id == article_id,
+                Delivery.status.in_([s.value for s in OPEN_DELIVERIES]),
+            )
+            .values(priority=priority)
+        )
+
+    async def withdraw(self, article_id: int) -> bool:
+        """Take the item out of every queue; False when a language already has it (or may)."""
+        rows = await self.of(article_id)
+        done = {DeliveryStatus.SENT, DeliveryStatus.UNCERTAIN, DeliveryStatus.PREVIEWED}
+        if any(row.status in done for row in rows):
+            return False
+        await self.s.execute(sa.delete(Delivery).where(Delivery.article_id == article_id))
+        return True
+
+    async def due(
+        self, status: DeliveryStatus, languages: Sequence[str], now: datetime, limit: int
+    ) -> list[tuple[Delivery, Article]]:
+        """Open rows of approved items, the most important first."""
+        stmt = (
+            sa.select(Delivery, Article)
+            .join(Article, Article.id == Delivery.article_id)
+            .where(
+                Delivery.status == status.value,
+                Delivery.language.in_(list(languages)),
+                Delivery.available_at <= now,
+                Article.status == ArticleStatus.QUEUED.value,
+                Article.base_text_id == Delivery.base_text_id,
+            )
+            .order_by(Delivery.priority.desc(), Delivery.article_id.asc(), Delivery.id.asc())
+            .limit(limit)
+        )
+        return [(row[0], row[1]) for row in (await self.s.execute(stmt)).all()]
+
+    async def set(
+        self,
+        row: Delivery,
+        status: DeliveryStatus,
+        now: datetime,
+        reason: str | None = None,
+        *,
+        retry_at: datetime | None = None,
+    ) -> None:
+        row.status = status.value
+        row.reason = reason[:300] if reason else None
+        row.updated_at = now
+        if retry_at is not None:
+            row.available_at = retry_at
+        await self.s.flush()
+
+    async def outdated(self, before: datetime) -> list[tuple[Delivery, Article]]:
+        """Open rows of news older than ``before``, whatever their language."""
+        stmt = (
+            sa.select(Delivery, Article)
+            .join(Article, Article.id == Delivery.article_id)
+            .where(
+                Delivery.status.in_([s.value for s in OPEN_DELIVERIES]),
+                Article.effective_at < before,
+            )
+            .limit(1000)
+        )
+        return [(row[0], row[1]) for row in (await self.s.execute(stmt)).all()]
+
+    async def counts(self, since: datetime) -> dict[str, dict[str, int]]:
+        """language → status → rows (open ones, and finished ones since ``since``)."""
+        stmt = (
+            sa.select(Delivery.language, Delivery.status, sa.func.count())
+            .where(
+                sa.or_(
+                    Delivery.status.in_([s.value for s in OPEN_DELIVERIES]),
+                    Delivery.updated_at >= since,
+                )
+            )
+            .group_by(Delivery.language, Delivery.status)
+        )
+        out: dict[str, dict[str, int]] = {}
+        for language, status, n in (await self.s.execute(stmt)).all():
+            out.setdefault(language, {})[status] = int(n)
+        return out
+
+    async def last_rejections(self, since: datetime) -> dict[str, str]:
+        stmt = (
+            sa.select(Delivery.language, Delivery.reason)
+            .where(Delivery.status == DeliveryStatus.REJECTED.value, Delivery.updated_at >= since)
+            .order_by(Delivery.updated_at.asc(), Delivery.id.asc())
+        )
+        return {lang: str(reason or "") for lang, reason in (await self.s.execute(stmt)).all()}
+
+
+class GlossaryRepo:
+    """``name_glossary``: the file's entries are mirrored in; only a human verifies."""
+
+    def __init__(self, session: AsyncSession) -> None:
+        self.s = session
+
+    async def verified(self) -> list[NameGlossary]:
+        stmt = sa.select(NameGlossary).where(NameGlossary.verified.is_(True))
+        return list((await self.s.scalars(stmt)).all())
+
+    async def unverified(self, limit: int) -> list[NameGlossary]:
+        stmt = (
+            sa.select(NameGlossary)
+            .where(NameGlossary.verified.is_(False))
+            .order_by(NameGlossary.name, NameGlossary.language)
+            .limit(limit)
+        )
+        return list((await self.s.scalars(stmt)).all())
+
+    async def get(self, entry_id: int) -> NameGlossary | None:
+        return await self.s.get(NameGlossary, entry_id)
+
+    async def sync(self, entries: Sequence[GlossaryEntry], now: datetime) -> None:
+        """The file wins for its own rows; what an admin decided in the bot stays."""
+        rows = {
+            (r.key, r.language): r for r in (await self.s.scalars(sa.select(NameGlossary))).all()
+        }
+        for entry in entries:
+            key = normalize_for_match(entry.name)
+            for language, local in entry.local.items():
+                row = rows.get((key, language))
+                if row is None:
+                    self.s.add(
+                        NameGlossary(
+                            key=key,
+                            name=entry.name,
+                            kind=entry.kind,
+                            aliases=list(entry.aliases),
+                            language=language,
+                            local_name=local,
+                            verified=entry.verified,
+                            created_at=now,
+                            updated_at=now,
+                        )
+                    )
+                elif row.verified_by is None and (row.local_name, row.verified, row.aliases) != (
+                    local,
+                    entry.verified,
+                    list(entry.aliases),
+                ):
+                    row.local_name, row.verified = local, entry.verified
+                    row.aliases, row.updated_at = list(entry.aliases), now
+        await self.s.flush()
+
+    async def verify(
+        self, row: NameGlossary, admin_id: int, now: datetime, local: str | None = None
+    ) -> None:
+        if local:
+            row.local_name = local[:200]
+        row.verified, row.verified_by, row.updated_at = True, admin_id, now
+        await self.s.flush()
+
+
+@dataclass(frozen=True, slots=True)
+class AIUsageRow:
+    operation: str
+    calls: int
+    failed: int
+    input_tokens: int
+    output_tokens: int
+    cost_usd: float
+
+
+class AIRunRepo:
+    def __init__(self, session: AsyncSession) -> None:
+        self.s = session
+
+    async def add(self, run: AIRun) -> None:
+        self.s.add(run)
+        await self.s.flush()
+
+    async def count_since(self, since: datetime) -> int:
+        """Every request counts against the provider's quota, a failed one too."""
+        stmt = sa.select(sa.func.count()).select_from(AIRun).where(AIRun.started_at >= since)
+        return int(await self.s.scalar(stmt) or 0)
+
+    async def usage(self, since: datetime) -> list[AIUsageRow]:
+        stmt = (
+            sa.select(
+                AIRun.operation,
+                sa.func.count(),
+                sa.func.sum(sa.case((AIRun.status != "ok", 1), else_=0)),
+                sa.func.coalesce(sa.func.sum(AIRun.input_tokens), 0),
+                sa.func.coalesce(sa.func.sum(AIRun.output_tokens + AIRun.thinking_tokens), 0),
+                sa.func.coalesce(sa.func.sum(AIRun.cost_usd), 0.0),
+            )
+            .where(AIRun.started_at >= since)
+            .group_by(AIRun.operation)
+            .order_by(AIRun.operation)
+        )
+        return [
+            AIUsageRow(str(op), int(n), int(bad or 0), int(i), int(o), float(c))
+            for op, n, bad, i, o, c in (await self.s.execute(stmt)).all()
+        ]
+
+    async def delete_before(self, before: datetime) -> None:
+        await self.s.execute(sa.delete(AIRun).where(AIRun.started_at < before))
+
+
+class ReviewRepo:
+    def __init__(self, session: AsyncSession) -> None:
+        self.s = session
+
+    async def add(self, request: ReviewRequest) -> None:
+        self.s.add(request)
+        await self.s.flush()
+
+    async def needing_cards(self, limit: int) -> list[Article]:
+        """Items waiting for a human without an open card or edit, most important first."""
+        has_card = (
+            sa.select(ReviewRequest.id)
+            .where(ReviewRequest.article_id == Article.id, ReviewRequest.status == "open")
+            .exists()
+        )
+        stmt = (
+            sa.select(Article)
+            .where(Article.status == ArticleStatus.PENDING_REVIEW.value, ~has_card)
+            .order_by(sa.func.coalesce(Article.importance_score, 0).desc(), Article.id.asc())
+            .limit(limit)
+        )
+        return list((await self.s.scalars(stmt)).all())
+
+    async def open_for(self, article_id: int) -> list[ReviewRequest]:
+        stmt = sa.select(ReviewRequest).where(
+            ReviewRequest.article_id == article_id, ReviewRequest.status == "open"
+        )
+        return list((await self.s.scalars(stmt)).all())
+
+    async def edit_prompt(self, chat_id: int, message_id: int) -> ReviewRequest | None:
+        return await self.s.scalar(
+            sa.select(ReviewRequest).where(
+                ReviewRequest.kind == "edit_prompt",
+                ReviewRequest.status == "open",
+                ReviewRequest.chat_id == chat_id,
+                ReviewRequest.message_id == message_id,
+            )
+        )
+
+    async def close(
+        self, request: ReviewRequest, outcome: str, now: datetime, by: int | None
+    ) -> None:
+        request.status, request.outcome = "closed", outcome[:32]
+        request.closed_at, request.closed_by = now, by
+        await self.s.flush()
+
+
+class UpdateRepo:
+    """``telegram_updates``: the inbox of getUpdates (stored before the offset moves)."""
+
+    def __init__(self, session: AsyncSession) -> None:
+        self.s = session
+
+    async def store(
+        self, update_id: int, kind: str, payload: dict[str, Any], now: datetime
+    ) -> bool:
+        stmt = (
+            _insert(self.s, TelegramUpdate)
+            .values(update_id=update_id, kind=kind, payload=payload, received_at=now)
+            .on_conflict_do_nothing()
+            .returning(TelegramUpdate.update_id)
+        )
+        return (await self.s.execute(stmt)).first() is not None
+
+    async def pending(self, limit: int = 500) -> list[TelegramUpdate]:
+        stmt = (
+            sa.select(TelegramUpdate)
+            .where(TelegramUpdate.processed_at.is_(None))
+            .order_by(TelegramUpdate.update_id.asc())
+            .limit(limit)
+        )
+        return list((await self.s.scalars(stmt)).all())
+
+    async def mark(self, update_id: int, outcome: str, now: datetime) -> None:
+        await self.s.execute(
+            sa.update(TelegramUpdate)
+            .where(TelegramUpdate.update_id == update_id)
+            .values(processed_at=now, outcome=outcome[:64])
+        )
+
+    async def delete_before(self, before: datetime) -> None:
+        await self.s.execute(sa.delete(TelegramUpdate).where(TelegramUpdate.processed_at < before))
+
+
 class Repositories:
     """One unit of work: all repositories share one session (one transaction until commit)."""
 
@@ -705,6 +1229,12 @@ class Repositories:
         self.posts = PostRepo(session)
         self.jobs = JobRepo(session)
         self.logs = LogRepo(session)
+        self.texts = TextRepo(session)
+        self.deliveries = DeliveryRepo(session)
+        self.glossary = GlossaryRepo(session)
+        self.ai_runs = AIRunRepo(session)
+        self.reviews = ReviewRepo(session)
+        self.updates = UpdateRepo(session)
 
     async def commit(self) -> None:
         await self.session.commit()

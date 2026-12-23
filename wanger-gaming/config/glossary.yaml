@@ -1,0 +1,19 @@
+# Official LOCAL names. The rule: the official name of a game, a studio or a platform is never
+# translated. Only when its publisher uses an official local name, that name may be used in that
+# language, and only after a human has checked it.
+#
+#   verified: false → a proposal: listed by /names in the bot, not used
+#   verified: true  → used: the AI must write it, and the check accepts it
+# An admin can also confirm or correct a name in the bot: /name ID, /name ID <right spelling>.
+version: 1
+names:
+  - {name: The Legend of Zelda, kind: series, aliases: [Legend of Zelda], local: {zh: 塞尔达传说}}
+  - {name: Super Mario, kind: series, local: {zh: 超级马力欧}}
+  - {name: Pokémon, kind: series, aliases: [Pokemon], local: {zh: 宝可梦}}
+  - {name: Nintendo, kind: platform, local: {zh: 任天堂}}
+  - {name: Monster Hunter, kind: series, local: {zh: 怪物猎人}}
+  - {name: Resident Evil, kind: series, local: {zh: 生化危机}}
+  - {name: Final Fantasy, kind: series, local: {zh: 最终幻想}}
+  - {name: "Black Myth: Wukong", kind: game, local: {zh: 黑神话：悟空}}
+  - {name: Genshin Impact, kind: game, local: {zh: 原神}}
+  - {name: The Witcher, kind: series, local: {ru: Ведьмак, uk: Відьмак, zh: 巫师}}

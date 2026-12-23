@@ -12,7 +12,7 @@
 | [`wanger-news/`](wanger-news/) | Wanger News — جمع‌آوری، راستی‌آزمایی و انتشار خبر | `wanger-news.yml` | `WANGER_NEWS_` |
 | [`wanger-sports/`](wanger-sports/) | Wanger Sports — خبر ورزشی چندرشته‌ای (Phase 7) | `wanger-sports.yml` | `WANGER_SPORTS_` |
 | [`wanger-rap-news/`](wanger-rap-news/) | Wanger Rap News — خبر رپ و هیپ‌هاپ فارسی از کانال‌های منبع (Phase 1) | `wanger-rap-news.yml` | `WANGER_RAPNEWS_` |
-| [`wanger-gaming/`](wanger-gaming/) | Wanger Gaming News — خبر گیم، هر زبان در کانال خودش (Phase 1) | `wanger-gaming.yml` | `WANGER_GAMING_` |
+| [`wanger-gaming/`](wanger-gaming/) | Wanger Gaming News — خبر گیم، هر زبان در کانال خودش (Phase 2) | `wanger-gaming.yml` | `WANGER_GAMING_` |
 | [`wanger-trade/`](wanger-trade/) | Wanger Trade News — خبر بازارهای مالی و کریپتو (Phase 1) | `wanger-trade.yml` | `WANGER_TRADE_` |
 
 ## سرور همیشه‌روشن

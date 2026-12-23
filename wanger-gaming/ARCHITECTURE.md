@@ -13,16 +13,34 @@ a free managed PostgreSQL → the Telegram Bot API. All state is in the database
 | ports | `ports.py` | protocols: clock, fetcher, bot, lock, limiter |
 | adapters | `adapters/` | HTTP (SSRF guard, robots.txt), feeds, Telegram |
 | services | `services/` | the stages of a run |
+| AI | `ai/`, `prompts/` | Gemini over REST behind the `AIProvider` protocol; versioned prompt files |
 | storage | `db/`, `migrations/` | SQLAlchemy tables, repositories, Alembic |
 | entry | `cli.py`, `serve.py`, `runtime.py` | wiring |
 
 ## The run (`Pipeline.run_once`)
 
-lock → seed sources → **ingest** (fetch concurrently; then per source: parse → normalize → classify →
-freshness → dedup → store) → **queue** → **publish** (claim → send → record) → **retention** (once a day).
+lock → seed → **inbox** (buttons and commands; settings apply from here on) → **ingest** (fetch
+concurrently; then per source: parse → normalize → classify → freshness → dedup → store) → **queue** →
+**ai** (translate what is approved → new base texts → translate) → **review** cards → **publish** →
+**retention** (once a day).
 
 Article status: `baseline`, `stale`, `irrelevant`, `filtered`, `held`, `throttled`, `duplicate`, or
-`new` → `queued` → `published` / `previewed` / `expired` / `failed` / `uncertain`.
+`new` → `ai_pending` → `pending_review` | `queued` → `published` / `previewed` / `expired` / `failed` /
+`uncertain` / `rejected`. Each language of a queued item has its own row in `deliveries`: `translate` →
+`ready` → `sent` / `rejected` / `expired` / `failed` / `uncertain`.
+
+## From an item to 13 languages
+
+1. **draft** (≤ 4 items per request): structured English text with names, quotes, claims and evidence.
+2. **guard** (`domain/guard.py`): every number, month, name, quote, platform and release date must be in
+   the source, read with the source language's own rules; then the AI **verify** request. A problem →
+   one **rewrite** → still a problem → a human.
+3. **route**: safety reasons first (guard, sensitive, confidence < 50), then the publish mode.
+4. **translate** (≤ 12 texts per request, items x languages): stored once per (base text, language,
+   prompt version).
+5. **check** each translation (`domain/translation.py`): language, numbers, months, names, certainty;
+   then one AI **check** request for all. A failure closes that language only.
+6. **deliver**: per language, most important first, claim → send → record.
 
 ## Classification (rule-based, `domain/gaming.py`)
 
@@ -40,6 +58,9 @@ Platforms are shown only when the title or the feed's tags name them.
 
 ## Security
 
+Feed text goes to the AI only as JSON between random markers, and the answer must match a schema.
+Strangers' Telegram messages are neither answered nor stored.
+
 Feed URLs pass an SSRF guard (public addresses, ports 80/443, every redirect); 5 MB limit; XML entities
 off; everything from a feed is escaped for Telegram HTML and only http(s) links become links. Tokens
 and database passwords are redacted from logs and errors.
@@ -52,7 +73,7 @@ its later `serve`/heartbeat, because the later phases there assume a main channe
 which this bot must not have. The AI, guard and review code is copied and adapted in Phase 2.
 
 **ADR-002 — No main channel.** There is no setting for one. Channel roles are `test`, `language` and
-`preview`; `PUBLISH_MODE=main` will mean "every enabled language in its own channel" and is refused now.
+`preview`; `PUBLISH_MODE=main` means "every enabled language in its own channel".
 
 **ADR-003 — The taxonomy is configuration, not tables.** Platforms, publishers, series, event types and
 keywords live in `config/gaming.yaml`; articles store the ids found. A keyword fix needs no migration.
@@ -80,3 +101,38 @@ run. Port 8083 is reserved; the read-only dashboard comes in Phase 5.
 **ADR-010 — Retention.** The server runs every minute, so a run that did nothing is not logged; logs go
 after 14 days and article texts after 30. Article rows stay: without their keys an old feed item
 would look new and could be posted again.
+
+**ADR-011 — An English base text, not a Persian one.** All languages are translated from it, so no
+channel depends on another and a check has one reference. English needs no translation. An owner's edit
+must therefore be English; a Persian reply is refused with an explanation.
+
+**ADR-012 — `deliveries` is the queue of each language.** One row per (article, language). A rejected
+or broken language ends its own row; the article ends when no row is open. An approval, an expiry and
+"publish now" work on rows, not on channels.
+
+**ADR-013 — One request for many languages, and one check for all of them.** 2 requests per base batch
+(≤ 4 items) + 2 per translation batch (≤ 12 texts). The quota is spread over the day, so items gather
+into fuller batches while they wait. Budget: `python -m wanger_gaming languages`.
+
+**ADR-014 — Numbers are read per language** (`config/languages.yaml`, `domain/languages.py`): decimal and
+group signs, scales (`млрд`, 万/亿, `mil millones`), digits and percent. An ambiguous number keeps
+every possible reading; a translation passes only if one of them is in the base text.
+
+**ADR-015 — The status is set by rules.** `rumor` if the rules *or* the AI say so (a rewrite cannot take
+it back), else `official` for a company's own feed, else `report`. A translated rumour needs a word of
+doubt in the title too when the English title has one.
+
+**ADR-016 — The AI also writes the text of sensitive items,** so the owner decides on a finished text.
+They are never translated before the approval.
+
+**ADR-017 — Without a Gemini key the bot stays in Phase 1 mode** on the test channel; `main` is refused.
+Items move over when the key appears or disappears.
+
+**ADR-018 — `main` is open technically, closed by default.** It needs the owner's variable, the key and a
+separate channel per language. A language without a channel variable is skipped.
+
+**ADR-019 — Local names need a human.** `config/glossary.yaml` holds unverified proposals; `/name` (or
+`verified: true` in the file) makes one usable. A name verified in the bot is not undone by the file.
+
+**ADR-020 — Edits stop at the first post.** Editing takes a queued item out of every queue; once one
+language has it, the edit is refused, because it could no longer reach all languages.

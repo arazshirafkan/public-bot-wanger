@@ -7,6 +7,7 @@ Every name carries the bot's own prefix ``WANGER_GAMING_`` (repository rule), so
 from __future__ import annotations
 
 import re
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Literal
 
@@ -43,17 +44,32 @@ class Settings(BaseSettings):
 
     bot_token: SecretStr | None = None
     database_url: SecretStr | None = None
-    gemini_api_key: SecretStr | None = None  # Phase 2 (AI); unused in Phase 1
+    gemini_api_key: SecretStr | None = None  # without it: Phase 1 posts, test channel only
     #: the owner's numeric Telegram id. Read from the environment, never hard-coded.
     owner_id: int | None = None
     admin_ids: str = ""  # comma-separated numeric ids, besides the owner
-    #: the test channel (numeric -100…): the only place Phase 1 may post to
+    #: the test channel (numeric -100…): in test mode every language goes here, with a tag
     telegram_test_channel_id: str = ""
+    #: one channel per language (config/languages.yaml → chat_env); used in main mode only
+    channel_fa: str = ""
+    channel_en: str = ""
+    channel_ru: str = ""
+    channel_ar: str = ""
+    channel_zh: str = ""
+    channel_uz: str = ""
+    channel_es: str = ""
+    channel_uk: str = ""
+    channel_fr: str = ""
+    channel_id: str = ""
+    channel_de: str = ""
+    channel_pt: str = ""
+    channel_tr: str = ""
     publish_mode: PublishMode = PublishMode.DRY_RUN
     #: overrides of config/pipeline.yaml → publish (empty = the file's value)
     max_article_age_hours: float | None = Field(default=None, gt=0)
     max_posts_per_run: int | None = Field(default=None, ge=0, le=100)
     config_dir: Path = Path("config")
+    prompts_dir: Path = Path("prompts")
     log_level: str = "INFO"
     log_format: Literal["json", "text"] = "json"
     telegram_api_base: str = "https://api.telegram.org"
@@ -101,6 +117,15 @@ class Settings(BaseSettings):
     def test_channel_ref(self) -> ChatRef | None:
         raw = self.telegram_test_channel_id.strip()
         return ChatRef.parse(raw) if raw else None
+
+    def language_channels(self, chat_envs: Mapping[str, str]) -> dict[str, ChatRef]:
+        """language → channel, for the languages whose variable (``chat_env``) is set."""
+        out = {}
+        for code, name in chat_envs.items():
+            raw = str(getattr(self, name.removeprefix(ENV_PREFIX).lower(), "")).strip()
+            if raw:
+                out[code] = ChatRef.parse(raw)
+        return out
 
     def secrets(self) -> list[str]:
         """Secret values, for log redaction."""

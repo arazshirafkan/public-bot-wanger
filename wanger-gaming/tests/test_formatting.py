@@ -1,13 +1,20 @@
-"""The Phase 1 post: layout, labels, escaping, links, hashtags, length."""
+"""The posts: layout, labels, escaping, links, hashtags, length."""
 
 from __future__ import annotations
 
+from typing import Any
+
 import pytest
 
+from wanger_gaming.domain.base_text import Certainty
 from wanger_gaming.domain.enums import EventType
-from wanger_gaming.formatting.post import hashtag, render_post
+from wanger_gaming.formatting.post import hashtag, render_language_post, render_post
 from wanger_gaming.formatting.telegram_html import split_html, utf16_len
+from wanger_gaming.services.languages import Rules
 
+from .conftest import real_config
+
+RULES = Rules(real_config())
 URL = "https://www.games.example/news/1"
 
 
@@ -84,3 +91,45 @@ def test_long_text_is_split_within_telegram_limits() -> None:
     chunks = split_html(markup, 4096)
     assert len(chunks) > 1 and all(utf16_len(c) <= 4096 for c in chunks)
     assert all(c.count("<b>") == c.count("</b>") for c in chunks)
+
+
+# ------------------------------------------------------------------ the language posts
+
+
+def language_post(language: str = "en", **changes: Any) -> str:
+    data: dict[str, Any] = {
+        "rules": RULES[language],
+        "title": "Fable is delayed",
+        "summary": "Two sentences. About the delay.",
+        "certainty": Certainty.REPORT,
+        "event_type": EventType.DELAY,
+        "source_name": "Example Games",
+        "url": URL,
+        **changes,
+    }
+    return render_language_post(**data)
+
+
+def test_lines_the_source_does_not_support_are_left_out() -> None:
+    assert language_post() == (
+        "⏳ <b>Fable is delayed</b>\n\nTwo sentences. About the delay.\n\n"
+        f'📌 Status: Report\n🔗 Source: <a href="{URL}">Example Games</a>'
+    )
+
+
+@pytest.mark.parametrize("language", list(real_config().languages.languages))
+def test_a_rumour_has_its_icon_and_label_in_every_language(language: str) -> None:
+    pack = real_config().languages.languages[language]
+    text = language_post(language, certainty=Certainty.RUMOR, hashtags=["Gaming"], tag=True)
+    head, title = text.split("\n")[:2]
+    assert head == f"🌐 {pack.native} ({language})" and title.startswith("🕵️ ")
+    assert f"📌 {pack.labels['status']}: {pack.labels['rumor']}\n" in text
+    assert text.splitlines()[-1] == f"#{pack.hashtags.get('Gaming', 'Gaming')}"
+
+
+def test_a_long_or_hostile_text_never_loses_its_source() -> None:
+    text = language_post(
+        title="<b>&" * 400, summary="🎮<i>word</i> & " * 900, source_name="A <b>B</b>"
+    )
+    assert utf16_len(text) <= 4096 and "<i>" not in text
+    assert text.endswith(f'🔗 Source: <a href="{URL}">A &lt;b&gt;B&lt;/b&gt;</a>')

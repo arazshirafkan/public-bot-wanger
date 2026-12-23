@@ -60,8 +60,58 @@ classification:                  # rule-based gaming classification (config/gami
   min_gaming_score: 2            # a mixed feed's item needs at least this to be gaming
   max_hashtags: 3
 
+ai:                              # Phase 2 (Gemini free tier); without a key the posts are Phase 1's
+  enabled: true
+  provider: gemini
+  model: gemini-3.5-flash-lite
+  verify_model: null             # null = the same model
+  fallback_models: [gemini-3.6-flash]   # tried when the model answers "overloaded"
+  api_base: https://generativelanguage.googleapis.com/v1beta
+  schema_mode: json_schema       # json_schema | prompt_only
+  thinking_level: minimal
+  temperature: 0.2
+  max_output_tokens: 16384       # 12 translated texts fit
+  timeout_seconds: 120
+  articles_per_call: 4           # English base texts per request
+  texts_per_call: 12             # translations per request: 1 item x 12 languages or 6 items x 2
+  requests_per_minute: 10
+  max_input_chars_per_article: 4000
+  max_calls_per_run: 12
+  max_calls_per_day: 200         # an assumption: read the real number in AI Studio → Rate limits
+  pace_daily_quota: true         # spread the daily quota over the runs left today
+  run_interval_minutes: 15
+  dry_run_max_calls: 4
+  quota_reset_timezone: America/Los_Angeles   # Gemini's day starts at midnight Pacific time
+  max_attempts: 3                # per item; then a human
+  verify: true                   # an AI check of every claim of the English base text
+  verify_translations: true      # an AI check of every translation (one request for all)
+  rewrite_on_failure: true       # one rewrite without the unsupported parts, then a human
+  price_input_per_million: 0.10  # USD, for planning only (the free tier costs nothing)
+  price_output_per_million: 0.40
+
+guard:                           # deterministic checks: base text against source, translation
+  quote_min_similarity: 0.85     # against base text
+  evidence_min_similarity: 0.85
+  max_title_chars: 140
+  max_summary_chars: 800
+  translation_growth: 1.6        # a translation may be this much longer than the limits above
+  keep_numbers_from: 13          # smaller numbers may be written as words
+  allowed_latin: [dlc, pc, rpg, vr, fps, mmo, co, op, hd, ps, ceo, ai, usd, eur, pvp, pve, npc, url]
+
+scoring:                         # importance and confidence, 0-100, explainable
+  importance_weights: {source_priority: 1.0, event_weight: 1.5, significance: 1.5, audience: 1.0, rarity: 0.5, recency: 0.5}
+  recency_full_hours: 1
+  recency_zero_hours: 6
+  confidence_weights: {reliability: 0.55, primary_source: 0.15, guard: 0.3}
+  primary_source_score: 100
+  secondary_source_score: 60
+  guard_scores: {passed: 100, after_rewrite: 80, human: 90, failed: 0}
+  single_source_cap: 69          # one source that is not the company itself
+  rumor_cap: 49                  # a rumour always goes to a human
+  guard_failed_cap: 49
+
 publish:
-  max_posts_per_run: 5           # env WANGER_GAMING_MAX_POSTS_PER_RUN overrides
+  max_posts_per_run: 5           # items per language and run; env WANGER_GAMING_MAX_POSTS_PER_RUN overrides
   max_article_age_hours: 6       # env WANGER_GAMING_MAX_ARTICLE_AGE_HOURS overrides
   min_interval_seconds: 3        # between two posts in one channel (Telegram: ~20/min/channel)
   max_attempts: 3

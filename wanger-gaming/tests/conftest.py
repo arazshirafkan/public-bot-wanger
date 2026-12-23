@@ -4,6 +4,7 @@ real PostgreSQL for the tests marked ``postgres``)."""
 
 from __future__ import annotations
 
+import functools
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
@@ -29,7 +30,9 @@ from wanger_gaming.domain.chatref import ChatRef
 from wanger_gaming.domain.enums import PublishMode
 from wanger_gaming.services.coordination import DbRunLock, IntervalRateLimiter
 from wanger_gaming.services.pipeline import Deps, Pipeline, RunOptions, RunSummary
-from wanger_gaming.services.publish import Target
+from wanger_gaming.services.targets import Target
+
+from .fake_ai import FakeAI
 
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -126,6 +129,7 @@ class FakeTelegram:
     next_id: int = 1000
     member_status: str = "administrator"
     can_post: bool = True
+    updates: list[dict[str, Any]] = field(default_factory=list)
 
     async def call(
         self, method: str, payload: dict[str, Any] | None = None, *, idempotent: bool = False
@@ -142,6 +146,10 @@ class FakeTelegram:
             return {"id": 42, "username": "wanger_gaming_bot"}
         if method == "getChatMember":
             return {"status": self.member_status, "can_post_messages": self.can_post}
+        if method == "getUpdates":
+            return [u for u in self.updates if u["update_id"] >= payload.get("offset", 0)][:100]
+        if method in ("answerCallbackQuery", "editMessageReplyMarkup"):
+            return True
         raise AssertionError(f"unexpected method {method}")
 
     def sent(self) -> list[dict[str, Any]]:
@@ -195,9 +203,14 @@ def default_sources() -> list[SourceConfig]:
     ]
 
 
+@functools.cache
+def real_config() -> AppConfig:
+    return load_config(ROOT / "config", env={})
+
+
 def make_config(sources: list[SourceConfig] | None = None, **publish: Any) -> AppConfig:
     """The real config/*.yaml with test sources (and optional publish settings)."""
-    real = load_config(ROOT / "config", env={})
+    real = real_config()  # read once: every change below is a copy
     config = real.model_copy(
         update={
             "sources": SourcesFile(sources=sources if sources is not None else default_sources())
@@ -220,6 +233,9 @@ class Harness:
     mode: PublishMode = PublishMode.TEST
     output: list[str] = field(default_factory=list)
     robots: bool = False
+    ai: FakeAI | None = None
+    channels: dict[str, ChatRef] = field(default_factory=dict)
+    owner_id: int | None = None
 
     def deps(self) -> Deps:
         http_cfg = self.config.pipeline.http
@@ -233,11 +249,17 @@ class Harness:
             clock=self.clock,
             fetcher=fetcher,
             robots=RobotsChecker(fetcher, http_cfg.robots_user_agent) if self.robots else None,
-            bot=self.telegram,
-            target=Target(self.mode, TEST_CHANNEL),
+            bot=None if self.mode is PublishMode.DRY_RUN else self.telegram,
+            target=Target(
+                self.mode, None if self.mode is PublishMode.MAIN else TEST_CHANNEL, self.channels
+            ),
             lock=DbRunLock(self.engine, self.clock),
             limiter=IntervalRateLimiter(0, sleep=no_sleep),
             out=self.output.append,
+            ai=self.ai,
+            ai_sleep=no_sleep,
+            owner_id=self.owner_id,
+            admin_ids=frozenset() if self.owner_id is None else frozenset({self.owner_id}),
         )
 
     def pipeline(self) -> Pipeline:
