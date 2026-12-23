@@ -1,9 +1,16 @@
 """Admin commands and buttons (spec §8). Every private message and button press goes through
-the middleware chain (private chat → admin check) before a handler runs."""
+the middleware chain (private chat → admin check) before a handler runs.
+
+Phase 2: public sources (``/sources``, ``/addsource``, ``/source``, ``/removesource``,
+``/fetch``), ``/publish <url>``, the terminology (``/terms``, ``/addterm``, ``/removeterm``) and
+``/settings`` (``bot/sources.py``); ``/approve``, ``/reject``, ``/retry`` and ``/post`` take the
+id of a channel post or of an article (``article_review.resolve``), and an article's review card
+has the buttons ``ar:a:<id>`` / ``ar:r:<id>``."""
 
 from __future__ import annotations
 
 import logging
+import uuid
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any
@@ -19,19 +26,26 @@ from wanger_rapnews.bot.middlewares import (
 )
 from wanger_rapnews.bot.notify import Notifier
 from wanger_rapnews.bot.parsing import chat_ref, parse_command, split_args
+from wanger_rapnews.bot.sources import SourceAdmin
+from wanger_rapnews.channel_settings import SettingError, parse_language
 from wanger_rapnews.core.chatref import ChatRef
 from wanger_rapnews.core.telegram_client import TelegramError
 from wanger_rapnews.core.telegram_html import esc
 from wanger_rapnews.core.telegram_types import CallbackQuery, Message
 from wanger_rapnews.observability.metrics import StatsService
 from wanger_rapnews.ports import WORK_TOPIC, BotApi, Clock, WakeBus
+from wanger_rapnews.processing.article_review import ArticleReviewService, resolve
 from wanger_rapnews.processing.deletions import DeletionService
 from wanger_rapnews.processing.review import ReviewService
 from wanger_rapnews.publishing.fit import visible_text
 from wanger_rapnews.publishing.publisher import PAUSED_KEY, PublishService
 from wanger_rapnews.storage.db import Database
+from wanger_rapnews.storage.models import Article, TelegramPost
 
 log = logging.getLogger("wanger_rapnews.bot")
+
+#: when the router was built without the Phase 2 services (some tests)
+NOT_AVAILABLE = "این بخش در این نسخه فعال نیست."
 
 
 @dataclass(frozen=True, slots=True)
@@ -61,8 +75,13 @@ class BotRouter:
         stats: StatsService,
         clock: Clock,
         wake: WakeBus,
+        article_review: ArticleReviewService | None = None,
+        sources: SourceAdmin | None = None,
     ) -> None:
         self._db = db
+        # Phase 2: public sources and their articles
+        self._article_review = article_review
+        self._sources = sources
         self._api = api
         self._notifier = notifier
         self._channels = channels
@@ -86,6 +105,7 @@ class BotRouter:
             "sourcesettings": self._source_settings,
             "setdestination": self._set_destination,
             "destination": self._destination,
+            "removedestination": self._remove_destination,
             "pending": self._pending,
             "approve": self._approve,
             "reject": self._reject,
@@ -97,6 +117,17 @@ class BotRouter:
             "failed": self._failed,
             "post": self._post,
             "retry": self._retry,
+            # ---- Phase 2: public sources (sites and RSS), terminology and switches
+            "sources": self._public_sources,
+            "addsource": self._add_public_source,
+            "source": self._public_source,
+            "removesource": self._remove_public_source,
+            "fetch": self._fetch,
+            "publish": self._publish,
+            "terms": self._terms,
+            "addterm": self._add_term,
+            "removeterm": self._remove_term,
+            "settings": self._settings,
         }
 
     @property
@@ -170,11 +201,19 @@ class BotRouter:
                 reply = Reply(text)
                 answer = visible_text(text)[:190]
                 edit_markup = True
+            elif len(parts) == 3 and parts[0] == "ar" and parts[1] in ("a", "r"):
+                text = await self._article_button(parts[1], parts[2], event.user_id)
+                reply = Reply(text)
+                answer = visible_text(text)[:190]
+                edit_markup = True
             elif len(parts) == 3 and parts[0] == "ss" and parts[1].isdigit():
                 reply = await self._channels.source_button(int(parts[1]), parts[2], event.user_id)
                 answer = "ذخیره شد"
-            elif len(parts) == 2 and parts[0] == "ds":
-                reply = await self._channels.destination_button(parts[1], event.user_id)
+            elif len(parts) == 3 and parts[0] == "ds" and parts[1].isdigit():
+                # Phase 2 (D-26): the button names its channel; Phase 1's "ds:<key>" is invalid
+                reply = await self._channels.destination_button(
+                    int(parts[1]), parts[2], event.user_id
+                )
                 answer = "ذخیره شد"
             else:
                 answer = "این دکمه دیگر معتبر نیست."
@@ -232,16 +271,58 @@ class BotRouter:
 
     async def _post(self, cmd: Command) -> Reply:
         if not cmd.args:
-            return Reply("شناسهٔ پست را بنویسید: <code>/post 1a2b3c4d</code>")
+            return Reply("شناسهٔ پست یا خبر را بنویسید: <code>/post 1a2b3c4d</code>")
+        found = await self._target(cmd.args.split()[0])
+        if isinstance(found, Article):
+            return Reply(await self._stats.article_report(found.id))
+        if isinstance(found, str) and self._article_review is not None:
+            return Reply(found)
         return Reply(await self._stats.post_report(cmd.args.split()[0]))
+
+    async def _target(self, raw: str) -> TelegramPost | Article | str | None:
+        """The post or article an id names (Phase 2: both tables); None without Phase 2 (the
+        Phase 1 lookup of posts answers then)."""
+        if self._article_review is None:
+            return None
+        async with self._db.tx() as repos:
+            return await resolve(repos, raw)
+
+    async def _article_button(self, action: str, raw: str, admin_id: int) -> str:
+        if self._article_review is None:
+            return NOT_AVAILABLE
+        try:
+            article_id = uuid.UUID(hex=raw)
+        except ValueError:
+            return "این دکمه دیگر معتبر نیست."
+        if action == "a":
+            return await self._article_review.approve(article_id, admin_id)
+        return await self._article_review.reject(article_id, admin_id)
 
     def _ref(self, cmd: Command) -> ChatRef | Reply:
         ref = chat_ref(cmd.args)
         return Reply(ref) if isinstance(ref, str) else ref
 
+    def _ref_and_language(self, cmd: Command) -> tuple[ChatRef, str | None] | Reply:
+        """``@channel [language]`` (D-26): the language is optional and must be configured."""
+        parts = split_args(cmd.args, 3)
+        ref = chat_ref(parts[0] if parts else "")
+        if isinstance(ref, str):
+            return Reply(ref)
+        if len(parts) > 2:
+            return Reply("فقط کانال و زبان را بنویسید، مثل <code>@channel ru</code>")
+        if len(parts) == 1:
+            return ref, None
+        try:
+            return ref, parse_language(parts[1], self._channels.languages.codes)
+        except SettingError as exc:
+            return Reply(f"❌ {esc(str(exc))}")
+
     async def _add_source(self, cmd: Command) -> Reply:
-        ref = self._ref(cmd)
-        return ref if isinstance(ref, Reply) else await self._channels.add_source(ref, cmd.user_id)
+        parsed = self._ref_and_language(cmd)
+        if isinstance(parsed, Reply):
+            return parsed
+        ref, language = parsed
+        return await self._channels.add_source(ref, cmd.user_id, language)
 
     async def _remove_source(self, cmd: Command) -> Reply:
         ref = self._ref(cmd)
@@ -266,34 +347,82 @@ class BotRouter:
         return await self._channels.source_settings(ref, key, value, cmd.user_id)
 
     async def _set_destination(self, cmd: Command) -> Reply:
+        parsed = self._ref_and_language(cmd)
+        if isinstance(parsed, Reply):
+            return parsed
+        ref, language = parsed
+        return await self._channels.set_destination(ref, cmd.user_id, language)
+
+    async def _remove_destination(self, cmd: Command) -> Reply:
         ref = self._ref(cmd)
         if isinstance(ref, Reply):
             return ref
-        return await self._channels.set_destination(ref, cmd.user_id)
+        return await self._channels.remove_destination(ref, cmd.user_id)
 
     async def _destination(self, cmd: Command) -> Reply:
-        parts = split_args(cmd.args, 2)
+        """``/destination [ru | @channel] [key value]`` — Phase 1's ``/destination key value``
+        still works while there is one destination (no setting key looks like a language)."""
+        head = cmd.args.split(maxsplit=1)
+        first, rest = (head[0], head[1] if len(head) > 1 else "") if head else ("", "")
+        target: str | ChatRef | None = None
+        args = cmd.args
+        if first.lower() in self._channels.languages.codes:
+            target, args = first.lower(), rest
+        elif first.startswith(("@", "-100", "https://", "t.me/")):
+            ref = chat_ref(first)
+            if isinstance(ref, str):
+                return Reply(ref)
+            target, args = ref, rest
+        parts = split_args(args, 2)
         key = parts[0].lower() if parts else None
         value = parts[1] if len(parts) > 1 else None
-        return await self._channels.destination(key, value, cmd.user_id)
+        return await self._channels.destination(target, key, value, cmd.user_id)
 
     async def _pending(self, cmd: Command) -> Reply:
-        return Reply(await self._review.pending_text())
+        text = await self._review.pending_text()
+        if self._article_review is None:
+            return Reply(text)
+        total, lines = await self._article_review.pending_lines(self._review.pending_limit)
+        if not total:
+            return Reply(text)
+        block = "\n".join([f"<b>📰 خبرهای سایت‌ها منتظر تأیید: {total}</b>", *lines])
+        if text.startswith("✅"):  # no channel post waits
+            return Reply(f"{block}\n\nتأیید: /approve &lt;id&gt; · رد: /reject &lt;id&gt;")
+        return Reply(f"{text}\n\n{block}")
+
+    async def _decide(self, cmd: Command, action: str) -> Reply:
+        """``/approve``, ``/reject``, ``/retry``: a channel post or an article (Phase 2)."""
+        if not cmd.args:
+            return Reply(
+                f"شناسهٔ پست یا خبر را بنویسید: <code>/{action} 1a2b3c4d</code> (فهرست: /pending)"
+            )
+        raw = cmd.args.split()[0]
+        found = await self._target(raw)
+        if isinstance(found, str):
+            return Reply(found)
+        if isinstance(found, Article):
+            assert self._article_review is not None
+            article_action = {
+                "approve": self._article_review.approve,
+                "reject": self._article_review.reject,
+                "retry": self._article_review.retry,
+            }[action]
+            return Reply(await article_action(found.id, cmd.user_id))
+        post_action = {
+            "approve": self._review.approve,
+            "reject": self._review.reject,
+            "retry": self._review.retry,
+        }[action]
+        return Reply(await post_action(found.id.hex if found else raw, cmd.user_id))
 
     async def _approve(self, cmd: Command) -> Reply:
-        if not cmd.args:
-            return Reply("شناسهٔ پست را بنویسید: <code>/approve 1a2b3c4d</code>")
-        return Reply(await self._review.approve(cmd.args.split()[0], cmd.user_id))
+        return await self._decide(cmd, "approve")
 
     async def _reject(self, cmd: Command) -> Reply:
-        if not cmd.args:
-            return Reply("شناسهٔ پست را بنویسید: <code>/reject 1a2b3c4d</code>")
-        return Reply(await self._review.reject(cmd.args.split()[0], cmd.user_id))
+        return await self._decide(cmd, "reject")
 
     async def _retry(self, cmd: Command) -> Reply:
-        if not cmd.args:
-            return Reply("شناسهٔ پست را بنویسید: <code>/retry 1a2b3c4d</code>")
-        return Reply(await self._review.retry(cmd.args.split()[0], cmd.user_id))
+        return await self._decide(cmd, "retry")
 
     async def _pause(self, cmd: Command) -> Reply:
         now = self._clock.now()
@@ -318,7 +447,29 @@ class BotRouter:
         return Reply(f"▶️ انتشار ادامه پیدا کرد. در صف: {waiting} پست.")
 
     async def _test(self, cmd: Command) -> Reply:
-        outcome = await self._publisher.send_test(f"{cmd.update_id}")
+        """``/test [language]``: a test message in each channel's own language (D-26)."""
+        language: str | None = None
+        if cmd.args.strip():
+            try:
+                language = parse_language(cmd.args.split()[0], self._channels.languages.codes)
+            except SettingError as exc:
+                return Reply(f"❌ {esc(str(exc))}")
+        results = await self._publisher.send_tests(f"{cmd.update_id}", language)
+        if not results:
+            if language is None:
+                return Reply(self._test_text("no_destination"))
+            return Reply(
+                f"برای زبان {esc(self._channels.languages.describe(language))} کانال مقصدی "
+                f"تعیین نشده. <code>/setdestination @channel {esc(language)}</code>"
+            )
+        if len(results) == 1:
+            return Reply(self._test_text(results[0][1]))
+        return Reply(
+            "\n".join(f"{esc(label)}: {self._test_text(outcome)}" for label, outcome in results)
+        )
+
+    @staticmethod
+    def _test_text(outcome: str) -> str:
         messages = {
             "sent": "✅ پیام آزمایشی در کانال مقصد منتشر شد.",
             "paused": "⏸ انتشار متوقف است؛ پیام آزمایشی فرستاده نشد. (/resume)",
@@ -327,12 +478,10 @@ class BotRouter:
             "uncertain": "⚠️ معلوم نیست پیام آزمایشی رسید یا نه (پاسخ تلگرام نرسید).",
             "busy": "⏳ تلگرام فعلاً اجازهٔ ارسال نمی‌دهد (محدودیت سرعت). کمی بعد دوباره /test.",
         }
-        return Reply(
-            messages.get(
-                outcome,
-                "❌ پیام آزمایشی فرستاده نشد. دسترسی ربات در مقصد را "
-                "بررسی کنید (ادمین با اجازهٔ ارسال).",
-            )
+        return messages.get(
+            outcome,
+            "❌ پیام آزمایشی فرستاده نشد. دسترسی ربات در مقصد را "
+            "بررسی کنید (ادمین با اجازهٔ ارسال).",
         )
 
     async def _mark_deleted(self, cmd: Command) -> Reply:
@@ -341,3 +490,70 @@ class BotRouter:
                 "لینک پست حذف‌شده را بنویسید: <code>/markdeleted https://t.me/channel/123</code>"
             )
         return Reply(await self._deletions.mark_deleted(cmd.args.split()[0], cmd.user_id))
+
+    # ---------------------------------------------------------------- Phase 2: public sources
+    @staticmethod
+    def _first(cmd: Command) -> str:
+        words = cmd.args.split()
+        return words[0] if words else ""
+
+    async def _public_sources(self, cmd: Command) -> Reply:
+        if self._sources is None:
+            return Reply(NOT_AVAILABLE)
+        return await self._sources.list_sources()
+
+    async def _add_public_source(self, cmd: Command) -> Reply:
+        if self._sources is None:
+            return Reply(NOT_AVAILABLE)
+        return await self._sources.add_source(cmd.args, cmd.user_id)
+
+    async def _public_source(self, cmd: Command) -> Reply:
+        """``/source <id> [key value]`` — the value may have spaces (a name, a pattern)."""
+        if self._sources is None:
+            return Reply(NOT_AVAILABLE)
+        parts = split_args(cmd.args, 3)
+        if not parts:
+            return Reply("شمارهٔ منبع را بنویسید، مثل <code>/source 3</code> (فهرست: /sources)")
+        key = parts[1].lower() if len(parts) > 1 else None
+        value = parts[2] if len(parts) > 2 else None
+        return await self._sources.source(parts[0], key, value, cmd.user_id)
+
+    async def _remove_public_source(self, cmd: Command) -> Reply:
+        if self._sources is None:
+            return Reply(NOT_AVAILABLE)
+        return await self._sources.remove(self._first(cmd), cmd.user_id)
+
+    async def _fetch(self, cmd: Command) -> Reply:
+        if self._sources is None:
+            return Reply(NOT_AVAILABLE)
+        return await self._sources.fetch_now(self._first(cmd), cmd.user_id)
+
+    async def _publish(self, cmd: Command) -> Reply:
+        if self._sources is None:
+            return Reply(NOT_AVAILABLE)
+        return await self._sources.publish_url(cmd.args, cmd.user_id)
+
+    async def _terms(self, cmd: Command) -> Reply:
+        if self._sources is None:
+            return Reply(NOT_AVAILABLE)
+        return await self._sources.terms_text()
+
+    async def _add_term(self, cmd: Command) -> Reply:
+        if self._sources is None:
+            return Reply(NOT_AVAILABLE)
+        return await self._sources.add_term(cmd.args, cmd.user_id)
+
+    async def _remove_term(self, cmd: Command) -> Reply:
+        if self._sources is None:
+            return Reply(NOT_AVAILABLE)
+        return await self._sources.remove_term(cmd.args, cmd.user_id)
+
+    async def _settings(self, cmd: Command) -> Reply:
+        if self._sources is None:
+            return Reply(NOT_AVAILABLE)
+        parts = cmd.args.lower().split()
+        if len(parts) > 2:
+            return Reply("مثل <code>/settings ai off</code> یا <code>/settings sources on</code>")
+        what = parts[0] if parts else None
+        value = parts[1] if len(parts) > 1 else None
+        return await self._sources.settings(what, value, cmd.user_id)

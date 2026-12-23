@@ -57,6 +57,11 @@ class ReviewService:
         self._wake = wake
         self._labels = sensitive_labels
 
+    @property
+    def pending_limit(self) -> int:
+        """How many items ``/pending`` lists (per table: posts, Phase 2's articles)."""
+        return self._cfg.pipeline.review.pending_list_limit
+
     # ---------------------------------------------------------------- lookup
     async def find(self, repos: Repos, raw: str) -> TelegramPost | str:
         """A post by full id or its first ≥ 6 hex digits; otherwise a Persian error."""

@@ -7,14 +7,14 @@ import logging
 import random
 import uuid
 from collections import Counter
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from datetime import timedelta
 from typing import Any
 
 from wanger_rapnews.bot.notify import Notifier
 from wanger_rapnews.config.models import PublishConfig
 from wanger_rapnews.core.telegram_html import esc
-from wanger_rapnews.enums import JobKind, PostStatus
+from wanger_rapnews.enums import ARTICLE_JOB_KINDS, ArticleStatus, JobKind, PostStatus
 from wanger_rapnews.ports import Clock
 from wanger_rapnews.storage.db import Database
 from wanger_rapnews.storage.repositories import short_id
@@ -52,15 +52,26 @@ class JobRunner:
         self._jitter = jitter
 
     async def run_due(
-        self, limit: int, *, before_each: Callable[[], Awaitable[object]] | None = None
+        self,
+        limit: int,
+        *,
+        before_each: Callable[[], Awaitable[object]] | None = None,
+        kinds: Sequence[str] | None = None,
+        exclude: Sequence[str] = (),
     ) -> dict[str, int]:
         """Claims up to ``limit`` due jobs and runs them in order. ``before_each`` runs before
-        every job (the worker extends its lease lock there)."""
+        every job (the worker extends its lease lock there). ``kinds`` / ``exclude`` (Phase 2):
+        the worker leaves ``article`` jobs to the collector (D-22). The handler of an article
+        job gets the article's id."""
         async with self._db.tx() as repos:
+            claimed = await repos.jobs.claim_due(
+                self._clock.now(), self._worker, limit, kinds=kinds, exclude=exclude
+            )
             jobs = [
-                (j.id, j.kind, j.telegram_post_id, dict(j.details or {}), j.attempts,
-                 j.max_attempts, j.job_key)
-                for j in await repos.jobs.claim_due(self._clock.now(), self._worker, limit)
+                (j.id, j.kind,
+                 j.article_id if j.kind in ARTICLE_JOB_KINDS else j.telegram_post_id,
+                 dict(j.details or {}), j.attempts, j.max_attempts, j.job_key)
+                for j in claimed
             ]  # fmt: skip
         counts: Counter[str] = Counter()
         for job_id, kind, post_id, details, attempts, max_attempts, key in jobs:
@@ -123,6 +134,9 @@ class JobRunner:
     async def _dead(
         self, job_id: int, kind: str, post_id: uuid.UUID, reason: str, key: str
     ) -> None:
+        if kind in ARTICLE_JOB_KINDS:
+            await self._dead_article(job_id, kind, post_id, reason, key)
+            return
         now = self._clock.now()
         async with self._db.tx() as repos:
             await repos.jobs.dead(job_id, now, reason)
@@ -147,5 +161,30 @@ class JobRunner:
             )
         await self._notifier.send(
             f"🛑 کار «{esc(kind)}» برای پست <code>{short_id(post_id)}</code> بعد از چند تلاش "
+            f"ناموفق ماند: {esc(reason[:300])}\nفهرست: /failed"
+        )
+
+    async def _dead_article(
+        self, job_id: int, kind: str, article_id: uuid.UUID, reason: str, key: str
+    ) -> None:
+        """Phase 2: the same dead letter for a public-source article (/failed, /retry)."""
+        now = self._clock.now()
+        async with self._db.tx() as repos:
+            await repos.jobs.dead(job_id, now, reason)
+            article = await repos.articles.get(article_id)
+            if article is not None and article.status in (
+                ArticleStatus.RECEIVED.value,
+                ArticleStatus.PROCESSING.value,
+                ArticleStatus.APPROVED.value,
+            ):
+                article.status = ArticleStatus.FAILED.value
+                article.status_reason = reason[:500]
+                article.updated_at = now
+            await repos.logs.add(
+                "job_dead", now, level="error", article_id=article_id, job=key,
+                error=reason[:500],
+            )  # fmt: skip
+        await self._notifier.send(
+            f"🛑 کار «{esc(kind)}» برای خبر <code>{short_id(article_id)}</code> بعد از چند تلاش "
             f"ناموفق ماند: {esc(reason[:300])}\nفهرست: /failed"
         )

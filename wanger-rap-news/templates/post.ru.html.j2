@@ -1,0 +1,15 @@
+{#- The news part of a post in the Russian channel (spec §5, docs/DECISIONS.md D-26): the same
+    layout as post.fa.html.j2. Autoescaped: every value is escaped unless the code marked it
+    safe (``body`` is HTML built from the source's entities, already escaped).
+    Variables: correction (bool), headline, body, status_label (AI modes only). -#}
+{%- if correction %}⚠️ <b>Исправление</b>
+
+{% endif -%}
+{%- if headline %}🎤 <b>{{ headline }}</b>
+
+{% endif -%}
+{{ body }}
+{%- if status_label %}
+
+📌 Статус: {{ status_label }}
+{%- endif %}

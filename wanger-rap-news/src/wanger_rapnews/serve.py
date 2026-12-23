@@ -4,7 +4,8 @@
   getUpdates, under the ``inbox`` lease lock (two readers would steal each other's updates).
   Webhook: setWebhook with the secret token; the scheduler re-registers it when it goes missing.
 - **worker**: updates → album flush → jobs (process / publish / edit) → review cards.
-- **scheduler**: stale sends → ``uncertain``, stuck jobs, webhook check, daily purge.
+- **scheduler**: stale sends → ``uncertain``, stuck jobs, webhook check, daily purge; and
+  (Phase 2) the collector: public sources → articles → their AI step (D-22).
 
 Every role writes a heartbeat (``settings``: ``server.heartbeat.<role>``) and clears it on a
 clean stop. ``run_once`` (GitHub Actions fallback) does the work of every role whose heartbeat
@@ -112,6 +113,7 @@ class Server:
             self._tasks.append(asyncio.create_task(rt.worker.run_forever(), name="worker"))
         if "scheduler" in self.roles:
             self._tasks.append(asyncio.create_task(self._schedule_forever(), name="scheduler"))
+            self._tasks.append(asyncio.create_task(self._collect_forever(), name="collector"))
         self._tasks.append(asyncio.create_task(self._beat_forever(), name="heartbeat"))
 
     # ---------------------------------------------------------------- app: Telegram
@@ -170,6 +172,20 @@ class Server:
                 log.exception("scheduler_tick_failed")
             await asyncio.sleep(every)
 
+    async def _collect_forever(self) -> None:
+        """Phase 2: public sources, in the scheduler role under the ``collector`` lock."""
+        every = self.rt.cfg.pipeline.sources.tick_seconds
+        while True:
+            try:
+                result = await self.rt.collector.tick()
+                if result.get("sources") or result.get("articles"):
+                    log.info("collector_tick", extra={"result": result})
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                log.exception("collector_tick_failed")
+            await asyncio.sleep(every)
+
     # ---------------------------------------------------------------- heartbeats
     async def _beat(self) -> None:
         now = self.rt.clock.now()
@@ -226,6 +242,8 @@ async def run_once(rt: Runtime, *, trigger: str, max_seconds: float) -> dict[str
         return summary
     if "app" not in live:
         summary["telegram"] = await _poll_pages(rt)
+    if "scheduler" not in live:  # before the worker, so approved articles go out in this run
+        summary["collector"] = await rt.collector.tick()
     if "worker" not in live:
         summary["worker"] = await _work_until_idle(rt, max_seconds)
     if "scheduler" not in live:

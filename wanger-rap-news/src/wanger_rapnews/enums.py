@@ -92,12 +92,21 @@ class SendKind(StrEnum):
     TEST = "test"
     EDIT = "edit"
     CORRECTION = "correction"
+    ARTICLE = "article"  # Phase 2: a public-source item (headline + summary + excerpt + link)
 
 
 class JobKind(StrEnum):
     PROCESS = "process"
     PUBLISH = "publish"
     EDIT = "edit"
+    #: Phase 2, public sources: an article is processed by the collector (scheduler role), so
+    #: slow AI calls never delay channel posts; its publish job runs in the worker
+    ARTICLE = "article"
+    ARTICLE_PUBLISH = "article_publish"
+
+
+#: job kinds whose subject is an ``articles`` row (``processing_jobs.article_id``)
+ARTICLE_JOB_KINDS = frozenset({JobKind.ARTICLE.value, JobKind.ARTICLE_PUBLISH.value})
 
 
 class JobStatus(StrEnum):
@@ -162,3 +171,71 @@ class Category(StrEnum):
     DOCUMENTARY = "documentary"
     BIOGRAPHY = "biography"
     OTHER = "other"
+
+
+# ------------------------------------------------------------------ Phase 2: public sources
+
+
+class SourceKind(StrEnum):
+    """A public source (spec §11, Phase 2): an RSS / Atom feed, or a web page that lists
+    articles (fetched only when robots.txt allows it and an admin confirmed the site's terms)."""
+
+    RSS = "rss"
+    WEB = "web"
+
+
+class Reliability(StrEnum):
+    """How far a source's word goes (docs/DECISIONS.md D-20). It caps the «📌 وضعیت» line; it
+    never confirms a claim by itself (spec §11: "priority alone confirms nothing")."""
+
+    OFFICIAL = "official"  # the artist's / label's / organiser's own channel or site
+    HIGH = "high"
+    MEDIUM = "medium"
+    LOW = "low"  # gossip pages, unknown blogs: at most «تأییدنشده»
+
+    @property
+    def label_fa(self) -> str:
+        return {
+            Reliability.OFFICIAL: "رسمی (خود هنرمند یا لیبل)",
+            Reliability.HIGH: "بالا",
+            Reliability.MEDIUM: "متوسط",
+            Reliability.LOW: "پایین",
+        }[self]
+
+
+class SourceScope(StrEnum):
+    """Does the source cover Persian rap only? (the relevance filter, D-19)"""
+
+    DEDICATED = "dedicated"  # only Persian rap: the relevance filter is skipped
+    MIXED = "mixed"  # other topics too: every item must pass the relevance filter
+
+
+class ArticleOrigin(StrEnum):
+    FEED = "feed"  # an RSS / Atom entry
+    WEB = "web"  # a page found on a web source's listing page
+    MANUAL = "manual"  # an admin's /publish <url>
+
+
+class ArticleStatus(StrEnum):
+    """``articles.status``: the same flow as a channel post, plus two ways to be left out."""
+
+    RECEIVED = "received"
+    PROCESSING = "processing"
+    PENDING_REVIEW = "pending_review"
+    APPROVED = "approved"
+    PUBLISHED = "published"
+    REJECTED = "rejected"
+    FAILED = "failed"
+    UNCERTAIN = "uncertain"
+    IGNORED_DUPLICATE = "ignored_duplicate"
+    IGNORED_IRRELEVANT = "ignored_irrelevant"  # not the channel's rap (relevance filter, D-26)
+    IGNORED_OLD = "ignored_old"  # older than sources.max_age_hours, or in a first fetch (D-16)
+
+    @property
+    def final(self) -> bool:
+        return self not in (
+            ArticleStatus.RECEIVED,
+            ArticleStatus.PROCESSING,
+            ArticleStatus.PENDING_REVIEW,
+            ArticleStatus.APPROVED,
+        )

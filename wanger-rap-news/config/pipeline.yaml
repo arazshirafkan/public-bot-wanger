@@ -67,12 +67,33 @@ notices:
   notify_duplicates: false
 
 ai:
-  provider: none                 # Phase 1: no provider; AI modes go to a human (Phase 2: real ones)
+  # gemini: Google Gemini with this bot's own key WANGER_RAPNEWS_GEMINI_API_KEY (Phase 2, D-21);
+  # without the key the bot behaves as "none" and /status says so. none: no AI — REWRITE /
+  # SUMMARIZE / SMART items go to a human (Phase 1, D-07). WANGER_RAPNEWS_AI_PROVIDER overrides.
+  provider: ${WANGER_RAPNEWS_AI_PROVIDER:-gemini}
   timeout_seconds: 30
   max_attempts: 2
   max_input_chars: 6000
   max_summary_ratio: 0.8
   smart_summary_chars: 700       # SMART: longer sources are summarized, shorter ones rewritten
+  # the models Wanger News runs on the same free tier (gemini-2.5-flash is deprecated)
+  model: gemini-3.5-flash-lite
+  fallback_models: [gemini-3.6-flash]   # tried when the model is overloaded (HTTP 503)
+  api_base: https://generativelanguage.googleapis.com/v1beta
+  schema_mode: json_schema       # json_schema | prompt_only (the schema is always in the prompt)
+  thinking_level: minimal        # null = the model's default
+  temperature: 0.2
+  max_output_tokens: 4096
+  # Budget (free tier: limits are per Google project, see AI Studio → Rate limits; the daily
+  # quota resets at midnight Pacific time). Over budget: articles wait, AI-mode posts go to a human.
+  max_calls_per_day: 150
+  requests_per_minute: 8
+  quota_reset_timezone: America/Los_Angeles
+  budget_retry_minutes: 30
+  sensitive_check: non_persian   # AI check of sensitive topics: non_persian | always | off
+  price_input_per_million: 0.30  # USD, paid-tier list price, for planning (free tier = 0)
+  price_output_per_million: 2.50
+  embedding_model: gemini-embedding-001   # Phase 3 (stories); Phase 2 only has the call
 
 defaults:
   source:                        # a newly added source channel (changeable with /sourcesettings)
@@ -83,6 +104,7 @@ defaults:
     require_review: false
     edit_behavior: update_destination
     priority: 50
+    reliability: medium          # official | high | medium | low (caps the 📌 status line, D-20)
   destination:                   # the destination channel (changeable with /destination)
     default_mode: copy
     default_language: fa
@@ -98,3 +120,74 @@ templates:
   post: post.fa.html.j2                 # 🎤 headline, text, 📌 status
   attribution: attribution.fa.html.j2   # 📰 source, 🔗 original post, CTA, @destination
   attribution_max_chars: 400
+  article: article.fa.html.j2                          # Phase 2: a public-source item
+  article_attribution: article_attribution.fa.html.j2  # 📰 source, 🔗 link, CTA
+
+# ---------------------------------------------------------------- Phase 2: public sources
+# RSS / Atom feeds and web pages, added by admins with /addsource (no source is built in: the
+# owner chooses them). docs/DECISIONS.md D-15 … D-19.
+sources:
+  tick_seconds: 30               # the collector (scheduler role) looks for due work this often
+  sources_per_tick: 5
+  articles_per_tick: 10
+  tick_budget_seconds: 50        # no new work is started after this long in one cycle
+  min_interval_minutes: 10       # the shortest fetch interval an admin may set
+  max_backoff_minutes: 720       # a failing source waits interval × 2^failures, at most this
+  notify_after_failures: 3       # tell the admins once after 3 failed fetches in a row
+  max_entries_per_fetch: 50
+  max_age_hours: 48              # older items are stored as "old" and never published
+  max_future_skew_minutes: 30
+  first_fetch: baseline          # baseline: what a new source already has is never published
+  health_days: 30                # source_health rows are kept this long
+  http:
+    user_agent: "WangerRapNewsBot/0.2 (RSS reader)"
+    robots_user_agent: WangerRapNewsBot
+    timeout_seconds: 15
+    connect_timeout_seconds: 10
+    max_response_bytes: 3000000  # bigger answers are cut off and the fetch fails
+    max_redirects: 5             # every hop is checked by the SSRF guard
+    retries: 1
+    backoff_base_seconds: 1
+    backoff_max_seconds: 10
+    retry_after_max_seconds: 30
+    allowed_ports: [80, 443]
+    robots_cache_hours: 24
+    max_crawl_delay_seconds: 10
+  url_policy:                    # tracking parameters removed for duplicate detection
+    tracking_params: [fbclid, gclid, dclid, msclkid, yclid, mc_cid, mc_eid, igshid, ref,
+                      ref_src, spm, cmpid, ocid]
+    tracking_prefixes: [utm_, at_, ns_, pk_, mtm_, hsa_, oly_]
+    strip_host_prefixes: [www., m., amp.]
+  web:                           # a page that lists articles (robots.txt + the admin's terms OK)
+    max_links_per_fetch: 10
+    per_host_delay_seconds: 2
+    body_paragraphs: 8           # AI input only, never published (D-18)
+  defaults:                      # a new source (changeable with /source <id> …)
+    reliability: medium          # official | high | medium | low
+    priority: 50
+    scope: mixed                 # dedicated: only rap of its channel's language (no relevance
+                                 # filter) | mixed: other topics too (the relevance filter, D-19)
+    mode: smart                  # a short summary in the channel's language (spec §11);
+                                 # null = the destination's default_mode
+    require_review: false
+    fetch_interval_minutes: 30
+
+articles:                        # D-18: headline + short summary + limited excerpt + link
+  min_title_chars: 8
+  title_max_chars: 300
+  description_max_chars: 4000
+  content_max_chars: 6000        # AI input only; never stored for paywalled pages
+  excerpt_max_chars: 280         # the verbatim quote from the source's own description
+  summary_max_chars: 600         # the AI's short summary in the channel's language (never the
+                                 # whole article)
+  excerpt_other_languages: false # no excerpt in another language (an English quote in the
+                                 # Persian channel, a Persian one in the Russian channel)
+  link_preview: article          # article: Telegram's preview of the article page | off
+  manual_mode: smart             # /publish <url> (null = the destination's default_mode)
+  ai_retry_minutes: 15           # a failed AI step is tried again after this long
+  no_destination_retry_minutes: 10  # D-26: no channel for the article's language yet: its job
+                                    # waits this long (no AI is used for it meanwhile)
+
+relevance:                       # D-19, words in classification.yaml
+  ai_min_confidence: 60
+  unsure_without_ai: ignore      # ignore | review

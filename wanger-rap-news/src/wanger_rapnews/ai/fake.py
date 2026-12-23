@@ -24,8 +24,8 @@ from wanger_rapnews.ai.provider import (
     TranslateOutput,
     VerifyOutput,
 )
-from wanger_rapnews.core.text import detect_language
 from wanger_rapnews.enums import Category, Verification
+from wanger_rapnews.processing.language import detect_language
 
 M = TypeVar("M", bound=BaseModel)
 
@@ -48,6 +48,8 @@ class FakeAIProvider:
         self.outputs = dict(outputs or {})
         self.errors = dict(errors or {})
         self.calls: list[tuple[str, str]] = []
+        #: Phase 2: the keyword arguments of each call (glossary, source …), in call order
+        self.kwargs: list[tuple[str, dict[str, Any]]] = []
 
     def _version(self, name: str) -> str:
         if self._prompts is not None:
@@ -72,20 +74,32 @@ class FakeAIProvider:
             cost_usd=0.0,
         )
 
-    async def translate(self, text: str, target_language: str) -> AICall[TranslateOutput]:
+    async def translate(
+        self, text: str, target_language: str, *, glossary: str = ""
+    ) -> AICall[TranslateOutput]:
+        self.kwargs.append(("translate", {"glossary": glossary, "target": target_language}))
         lang = detect_language(text) or "fa"
         return self._answer("translate", text, TranslateOutput(text=text, source_language=lang))
 
-    async def summarize(self, text: str, *, max_chars: int) -> AICall[SummaryOutput]:
+    async def summarize(
+        self, text: str, *, max_chars: int, glossary: str = "", language: str = "fa"
+    ) -> AICall[SummaryOutput]:
+        self.kwargs.append(
+            ("summarize", {"glossary": glossary, "max_chars": max_chars, "language": language})
+        )
         first = text.strip().split("\n")[0][: max(1, max_chars)]
         default = SummaryOutput(headline=_first_words(text, 6), summary=first)
         return self._answer("summarize", text, default)
 
-    async def rewrite(self, text: str) -> AICall[RewriteOutput]:
+    async def rewrite(
+        self, text: str, *, glossary: str = "", language: str = "fa"
+    ) -> AICall[RewriteOutput]:
+        self.kwargs.append(("rewrite", {"glossary": glossary, "language": language}))
         default = RewriteOutput(headline=_first_words(text, 6), text=text.strip()[:3500])
         return self._answer("rewrite", text, default)
 
-    async def classify(self, text: str) -> AICall[ClassifyOutput]:
+    async def classify(self, text: str, *, scene: str = "fa") -> AICall[ClassifyOutput]:
+        self.kwargs.append(("classify", {"scene": scene}))
         default = ClassifyOutput(
             categories=[Category.OTHER], is_rap_news=True, importance=60, confidence=70
         )
@@ -94,7 +108,10 @@ class FakeAIProvider:
     async def extract_entities(self, text: str) -> AICall[EntitiesOutput]:
         return self._answer("extract_entities", text, EntitiesOutput())
 
-    async def generate_headline(self, text: str) -> AICall[HeadlineOutput]:
+    async def generate_headline(
+        self, text: str, *, glossary: str = "", language: str = "fa"
+    ) -> AICall[HeadlineOutput]:
+        self.kwargs.append(("generate_headline", {"glossary": glossary, "language": language}))
         return self._answer(
             "generate_headline", text, HeadlineOutput(headline=_first_words(text, 6))
         )
@@ -106,7 +123,8 @@ class FakeAIProvider:
         default = DuplicateOutput(duplicate=text.strip() == other.strip(), confidence=90)
         return self._answer("detect_duplicate", text, default)
 
-    async def verify(self, text: str) -> AICall[VerifyOutput]:
+    async def verify(self, text: str, *, source: str = "") -> AICall[VerifyOutput]:
+        self.kwargs.append(("verify", {"source": source}))
         default = VerifyOutput(verification=Verification.UNVERIFIED, reason="fake")
         return self._answer("verify", text, default)
 

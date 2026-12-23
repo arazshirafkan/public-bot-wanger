@@ -1,0 +1,10 @@
+{#- The attribution of a public-source item (golden rule 4: never cut, never removed): who
+    published it and the link to the article itself, then the CTA. Autoescaped.
+    Variables: site_name, url (the article; a safe http(s) link), cta_text,
+    destination_username (None: no @destination line). -#}
+📰 منبع: {{ site_name }}
+🔗 <a href="{{ url }}">متن کامل در سایت منبع</a>
+{{ cta_text }}
+{%- if destination_username %}
+@{{ destination_username }}
+{%- endif %}

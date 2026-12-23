@@ -1,0 +1,12 @@
+{#- Attribution + CTA in the Russian channel (spec §5, D-26) — never cut, never removed (golden
+    rule 4). Autoescaped. Variables: source_username, source_title, source_url (None when it
+    cannot be built or the source turned links off), cta_text, destination_username (None: no
+    @destination line). -#}
+📰 Источник: {% if source_username %}@{{ source_username }}{% else %}{{ source_title }}{% endif %}
+{%- if source_url %}
+🔗 Оригинал: {{ source_url }}
+{%- endif %}
+{{ cta_text }}
+{%- if destination_username %}
+@{{ destination_username }}
+{%- endif %}

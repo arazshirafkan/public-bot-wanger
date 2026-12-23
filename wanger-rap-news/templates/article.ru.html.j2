@@ -1,0 +1,22 @@
+{#- A public-source item in the Russian channel (spec §11, docs/DECISIONS.md D-18, D-26): only
+    the headline, a short summary, a limited verbatim excerpt of the source's own description
+    and the status line — never the article itself. Autoescaped: every value is plain text.
+    Variables: correction (bool), headline, summary (the AI's Russian summary; None in COPY),
+    excerpt (verbatim from the source; None when not allowed), status_label. -#}
+{%- if correction %}⚠️ <b>Исправление</b>
+
+{% endif -%}
+🎤 <b>{{ headline }}</b>
+{%- if summary %}
+
+{{ summary }}
+{%- endif %}
+{%- if excerpt %}
+
+📝 Из текста источника:
+<blockquote>{{ excerpt }}</blockquote>
+{%- endif %}
+{%- if status_label %}
+
+📌 Статус: {{ status_label }}
+{%- endif %}

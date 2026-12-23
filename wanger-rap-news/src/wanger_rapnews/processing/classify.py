@@ -14,7 +14,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from wanger_rapnews.config.models import ClassificationConfig
-from wanger_rapnews.core.text import detect_language
+from wanger_rapnews.processing.language import detect_language
 from wanger_rapnews.processing.normalize import tokens
 
 BUILTIN_SENSITIVE: dict[str, tuple[str, list[str]]] = {

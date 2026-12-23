@@ -1,0 +1,36 @@
+# Terminology dictionary (spec §11, Phase 2; docs/DECISIONS.md D-23). The AI uses the Persian
+# term whenever the source has the term (translation, rewrite, summary). Only the terms found in
+# a source go into its prompt. Admins add or change terms with /addterm and switch one off with
+# /removeterm (stored in the database, which wins over this file).
+
+terms:
+  - {term: Diss, fa: دیس}
+  - {term: Diss Track, fa: دیس‌ترک}
+  - {term: Diss Back, fa: دیس‌بک, note: "جواب یک دیس"}
+  - {term: Beef, fa: بیف, note: "اختلاف علنی دو هنرمند؛ بدون منبع قطعی اعلام نشود"}
+  - {term: Flow, fa: فلو}
+  - {term: Punchline, fa: پانچ‌لاین}
+  - {term: Freestyle, fa: فری‌استایل}
+  - {term: Cypher, fa: سایفر}
+  - {term: Mixtape, fa: میکس‌تیپ}
+  - {term: EP, fa: ای‌پی (EP)}
+  - {term: Album, fa: آلبوم}
+  - {term: Single, fa: تک‌آهنگ}
+  - {term: Track, fa: ترک}
+  - {term: Feature, fa: فیت, note: "یا «با حضور …»"}
+  - {term: Featuring, fa: با حضور}
+  - {term: Producer, fa: پرودیوسر, note: "یا «تهیه‌کننده»"}
+  - {term: Beat, fa: بیت}
+  - {term: Beatmaker, fa: بیت‌میکر}
+  - {term: Label, fa: لیبل}
+  - {term: Verse, fa: ورس}
+  - {term: Hook, fa: هوک}
+  - {term: Bars, fa: بارها}
+  - {term: Music Video, fa: موزیک‌ویدیو}
+  - {term: Trap, fa: ترپ}
+  - {term: Drill, fa: دریل}
+  - {term: Underground, fa: زیرزمینی (آندرگراند)}
+  - {term: Ghostwriter, fa: گوست‌رایتر}
+  - {term: Collab, fa: همکاری}
+  - {term: Stream, fa: استریم}
+  - {term: Chart, fa: چارت}

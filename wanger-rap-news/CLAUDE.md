@@ -67,3 +67,25 @@ docker compose up -d --build && curl http://127.0.0.1:8080/health
 - The bot token, database URL and webhook secret never reach a log or an exception message.
 - Every admin input is validated (`bot/parsing.py`, `channel_settings.py`); admin check is the
   middleware chain (`bot/middlewares.py`); replies to admins are in Persian.
+
+## Phase 2 rules (public sources, AI, languages)
+
+- **Every web request goes through `sources/fetcher.py`** (`SafeFetcher`): the SSRF guard
+  (`sources/ssrf.py`) on every hop, the connection pinned to the checked IP, size and redirect
+  limits, `trust_env=False`. Never call httpx (or any client) for a source directly. robots.txt
+  (`sources/robots.py`) is always followed; a web source needs the admin's `terms_ok` (D-15).
+  Only the collector (scheduler role) requests pages; the app role never does.
+- **An article publishes only** the headline, the AI's short summary, at most 280 characters of
+  the source's own description (none if paywalled / `nosnippet` / another language) and the link
+  (D-18). `articles.content` is AI input only and is never published or stored for paywalled pages.
+- The first read of a source is a baseline: nothing it lists is published (D-16). A web source's
+  `link_pattern` is a `LinkPattern` (`*`, `#`), never a regex (D-27).
+- AI calls only through `AIService` (budget per day and per minute, the admins' switch, D-21); a
+  translated quote carries the channel's mark; the post-check reads Persian, English and Russian
+  numbers and dates. Every AI text is also written to `summaries` / `translations` (D-24).
+- **One destination channel per language** (D-26): `config/languages.yaml` holds each language's
+  labels, keywords and prompts' language; templates are `templates/<name>.<code>.html.j2`. A source
+  (channel or site) has a `scene`; dedup, relevance and the destination follow it. Edits and
+  corrections go to the chat the post was published in (`destinations.py`).
+- Tests: `FakeWeb` (`tests/fakes.py`) stands in for the network — the fetcher is real, the
+  transport and DNS are fake; `FakeAIProvider` for the AI. Never a real site or AI API.

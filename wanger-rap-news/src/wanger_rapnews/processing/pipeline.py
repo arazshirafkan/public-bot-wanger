@@ -13,13 +13,16 @@ import uuid
 from collections.abc import Sequence
 from datetime import datetime
 
+from wanger_rapnews.ai.terminology import TerminologyService
 from wanger_rapnews.channel_settings import DestinationConfig, SourceSettings, effective_mode
 from wanger_rapnews.config.models import AppConfig
+from wanger_rapnews.destinations import destination_for
 from wanger_rapnews.enums import JobKind, Mode, PostStatus
 from wanger_rapnews.ports import Clock
 from wanger_rapnews.processing.classify import Classification, Classifier
 from wanger_rapnews.processing.dedup import find_duplicate, fingerprint
 from wanger_rapnews.processing.transform import Transformed, Transformer
+from wanger_rapnews.processing.verification import STREAM_NUMBERS, cap_for, has_stream_numbers
 from wanger_rapnews.publishing.edits import post_text
 from wanger_rapnews.storage.db import Database
 from wanger_rapnews.storage.repositories import Repos
@@ -43,6 +46,10 @@ def review_reasons(
     if source.require_review:
         reasons.append("require_review")
     reasons.extend(transformed.review_reasons)
+    if transformed.text and has_stream_numbers(
+        classification, f"{transformed.headline or ''}\n{transformed.text}"
+    ):
+        reasons.append(STREAM_NUMBERS)  # golden rule 10; COPY keeps the source's own words
     scores = transformed.scores or {}
     if "confidence" in scores and scores["confidence"] < destination.minimum_confidence:
         reasons.append("below_confidence")
@@ -76,12 +83,15 @@ class Pipeline:
         clock: Clock,
         classifier: Classifier,
         transformer: Transformer,
+        terms: TerminologyService | None = None,
     ) -> None:
         self._db = db
         self._cfg = cfg
         self._clock = clock
         self._classifier = classifier
         self._transformer = transformer
+        #: Phase 2 (D-23): the channel's terms in AI modes
+        self._terms = terms
 
     async def process(self, post_id: uuid.UUID) -> str:
         now = self._clock.now()
@@ -103,10 +113,14 @@ class Pipeline:
                 await repos.channels.source_settings(source.id) if source else None,
                 cfg.defaults.source,
             )
-            destination = await repos.channels.active_destination()
-            destination_settings = DestinationConfig.of(
-                await repos.channels.destination_settings(destination.id) if destination else None,
-                cfg.defaults.destination,
+            # D-26: the post is for the channel of its source's language
+            scene = self._cfg.languages.code(source_settings.scene)
+            post.scene = scene
+            target = await destination_for(repos, self._cfg, scene)
+            destination_settings = (
+                target.settings
+                if target is not None
+                else DestinationConfig.of(None, cfg.defaults.destination)
             )
             text = post_text(post)
             media_ids: Sequence[str] = [
@@ -118,7 +132,7 @@ class Pipeline:
             post.simhash = fp.simhash
             post.token_count = fp.token_count
             post.normalized_text = fp.normalized_text
-            duplicate = await find_duplicate(repos, post.id, fp, now, cfg.dedup)
+            duplicate = await find_duplicate(repos, post.id, fp, now, cfg.dedup, scene)
             if duplicate is not None:
                 post.processing_status = PostStatus.IGNORED_DUPLICATE.value
                 post.duplicate_of = duplicate.of
@@ -146,8 +160,18 @@ class Pipeline:
                 relevance=classification.relevance_score,
                 tokens=fp.token_count,
             )
+        glossary = ""
+        if mode.uses_ai and self._terms is not None:
+            glossary = await self._terms.glossary_for(text, scene)
         transformed = await self._transformer.run(
-            post_id=post_id, mode=mode, text=text, classification=classification
+            post_id=post_id,
+            mode=mode,
+            text=text,
+            classification=classification,
+            glossary=glossary,
+            source=source_settings.reliability.value,
+            cap=cap_for(source_settings.reliability),
+            language=scene,
         )
         reasons = review_reasons(
             source=source_settings,

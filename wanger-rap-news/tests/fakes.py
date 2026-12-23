@@ -10,12 +10,16 @@ from collections import defaultdict
 from datetime import UTC, datetime, timedelta
 from html.parser import HTMLParser
 from typing import Any
+from xml.sax.saxutils import escape
+
+import httpx
 
 from wanger_rapnews.core.telegram_client import (
     TelegramNotSent,
     TelegramRateLimited,
     TelegramUncertain,
 )
+from wanger_rapnews.sources.ssrf import StaticResolver
 
 BOT_ID = 777000111
 BOT_USERNAME = "rapnews_test_bot"
@@ -449,3 +453,82 @@ class Updates:
             },
         }
         return self.wrap("callback_query", body)
+
+
+# -------------------------------------------------------------------- Phase 2: public web
+
+
+class FakeWeb:
+    """Public web sites for the collector tests, served through ``httpx.MockTransport`` (no
+    network). Every name resolves to one public address; the pinned request carries the name
+    in its Host header. ``etag`` pages answer a matching If-None-Match with 304."""
+
+    PUBLIC_IP = "93.184.216.34"
+
+    def __init__(self) -> None:
+        self.pages: dict[tuple[str, str], tuple[int, bytes, dict[str, str]]] = {}
+        self.requests: list[tuple[str, str, dict[str, str]]] = []
+        self.dns: dict[str, list[str]] = {}
+
+    @staticmethod
+    def _key(url: str) -> tuple[str, str]:
+        parsed = httpx.URL(url)
+        path = parsed.raw_path.decode("ascii") or "/"
+        return parsed.netloc.decode("ascii"), path
+
+    def add(
+        self,
+        url: str,
+        body: str | bytes,
+        *,
+        status: int = 200,
+        content_type: str = "text/html; charset=utf-8",
+        headers: dict[str, str] | None = None,
+    ) -> None:
+        data = body.encode("utf-8") if isinstance(body, str) else body
+        values = {"content-type": content_type, **(headers or {})}
+        self.pages[self._key(url)] = (status, data, values)
+
+    def remove(self, url: str) -> None:
+        self.pages.pop(self._key(url), None)
+
+    def resolver(self) -> StaticResolver:
+        return StaticResolver(self.dns, default=[self.PUBLIC_IP])
+
+    def client(self) -> httpx.AsyncClient:
+        return httpx.AsyncClient(transport=httpx.MockTransport(self._handle))
+
+    def _handle(self, request: httpx.Request) -> httpx.Response:
+        host = request.headers.get("host", request.url.host)
+        path = request.url.raw_path.decode("ascii")
+        self.requests.append((host, path, dict(request.headers)))
+        page = self.pages.get((host, path))
+        if page is None:
+            return httpx.Response(404, stream=httpx.ByteStream(b"not found"))
+        status, body, headers = page
+        etag = headers.get("etag")
+        if etag and request.headers.get("if-none-match") == etag:
+            return httpx.Response(304, headers={"etag": etag}, stream=httpx.ByteStream(b""))
+        return httpx.Response(status, headers=headers, stream=httpx.ByteStream(body))
+
+    def hits(self, url: str) -> int:
+        host, path = self._key(url)
+        return sum(1 for h, p, _ in self.requests if h == host and p == path)
+
+
+def rss(
+    *items: dict[str, str], title: str = "Rap Feed", link: str = "https://news.example/"
+) -> str:
+    """A small RSS 2.0 document; each item: title, link, description, guid, pubDate."""
+    parts = [
+        '<?xml version="1.0" encoding="utf-8"?>',
+        '<rss version="2.0"><channel>',
+        f"<title>{title}</title><link>{link}</link><description>feed</description>",
+    ]
+    for item in items:
+        fields = "".join(
+            f"<{key}>{escape(value)}</{key}>" for key, value in item.items() if value is not None
+        )
+        parts.append(f"<item>{fields}</item>")
+    parts.append("</channel></rss>")
+    return "".join(parts)

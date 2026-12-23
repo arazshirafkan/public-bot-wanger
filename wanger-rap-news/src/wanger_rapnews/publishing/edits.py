@@ -17,7 +17,7 @@ from wanger_rapnews.enums import EditBehavior, EditFallback, Mode, PostStatus, S
 from wanger_rapnews.ports import Clock
 from wanger_rapnews.processing.classify import Classifier
 from wanger_rapnews.processing.transform import Transformer
-from wanger_rapnews.publishing.compose import load_context, plan_input
+from wanger_rapnews.publishing.compose import load_context, plan_input, published_chat
 from wanger_rapnews.publishing.planner import SendOp, build_plan
 from wanger_rapnews.publishing.publisher import PublishService
 from wanger_rapnews.publishing.render import Renderer
@@ -78,10 +78,14 @@ class EditService:
                     "edit_skipped", now, post_id=post_id, status=post.processing_status
                 )
                 return f"skip:{post.processing_status}"
-            ctx = await load_context(repos, post, self._cfg)
+            # D-26: the channel the post is in (its language), not today's active channel
+            ctx = await load_context(
+                repos, post, self._cfg, chat_id=await published_chat(repos, post.id)
+            )
             if ctx is None:
                 return "no_destination"
             behavior = ctx.source_settings.edit_behavior
+            language = ctx.language
             text = post_text(post)
             classification = self._classifier.classify(text)
             mode = Mode(post.mode_used or Mode.COPY.value)
@@ -101,7 +105,11 @@ class EditService:
                 return "pending_review"
         if mode.uses_ai:
             result = await self._transformer.run(
-                post_id=post_id, mode=mode, text=text, classification=classification
+                post_id=post_id,
+                mode=mode,
+                text=text,
+                classification=classification,
+                language=language,
             )
             async with self._db.tx() as repos:
                 post = await repos.posts.get(post_id)
@@ -133,15 +141,20 @@ class EditService:
             post = await repos.posts.get(post_id)
             if post is None:
                 return "missing"
-            ctx = await load_context(repos, post, self._cfg)
-            if ctx is None:
-                return "no_destination"
-            fallback = ctx.destination_settings.edit_fallback
             rows = [
                 r
                 for r in await repos.published.for_post(post_id, SendKind.POST.value)
                 if r.status == SendStatus.SENT.value
             ]
+            # D-26: message ids belong to the chat they were sent to — edit them THERE, even
+            # after another channel took over this language (a Phase 1 gap: the edit went to
+            # whatever channel was active, with another chat's message ids)
+            ctx = await load_context(
+                repos, post, self._cfg, chat_id=rows[0].destination_chat_id if rows else None
+            )
+            if ctx is None:
+                return "no_destination"
+            fallback = ctx.destination_settings.edit_fallback
             parts = {str((r.details or {}).get("part")) for r in rows}
             text_only = "fallback" in parts
             published_media = (post.meta or {}).get("published_media")

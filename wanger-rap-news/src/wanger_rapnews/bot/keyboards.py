@@ -1,13 +1,19 @@
 """Inline keyboards for the settings (spec §8: inline keyboards preferred). ``callback_data``
-stays far below Telegram's 64-byte limit."""
+stays far below Telegram's 64-byte limit (``ds:-1001234567890:caption_overflow`` is 33 bytes:
+a channel's database id is shorter still).
+
+Phase 2 (D-26): a source's buttons include its language (the channel its posts go to) and its
+reliability; a destination's buttons name their channel (``ds:<channel id>:<key>``), because
+there is one destination per language."""
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from typing import Any
 
 from wanger_rapnews.bot.texts import EDIT_FA, MODE_FA
 from wanger_rapnews.channel_settings import DestinationConfig, SourceSettings
-from wanger_rapnews.enums import CaptionOverflow, EditBehavior, EditFallback, Mode
+from wanger_rapnews.enums import CaptionOverflow, EditBehavior, EditFallback, Mode, Reliability
 
 MODE_CYCLE: list[Mode | None] = [None, Mode.COPY, Mode.REWRITE, Mode.SUMMARIZE, Mode.SMART]
 OVERFLOW_FA = {"separate_text": "متن جدا", "truncate": "کوتاه‌کردن"}
@@ -18,7 +24,8 @@ def _flag(label: str, value: bool) -> str:
     return f"{label}: {'✅' if value else '⛔️'}"
 
 
-def source_keyboard(channel_id: int, s: SourceSettings) -> dict[str, Any]:
+def source_keyboard(channel_id: int, s: SourceSettings, scene_label: str = "") -> dict[str, Any]:
+    """``scene_label``: the source's language as the admins read it («روسی (ru)»)."""
     mode = MODE_FA[s.mode.value] if s.mode else "پیش‌فرض مقصد"
 
     def button(text: str, key: str) -> dict[str, str]:
@@ -27,6 +34,8 @@ def source_keyboard(channel_id: int, s: SourceSettings) -> dict[str, Any]:
     return {
         "inline_keyboard": [
             [button(f"حالت: {mode}", "mode")],
+            [button(f"زبان و کانال مقصد: {scene_label or s.scene}", "scene")],
+            [button(f"اعتبار منبع: {s.reliability.label_fa}", "reliability")],
             [button(_flag("رسانه", s.preserve_media), "preserve_media"),
              button(_flag("بازبینی دستی", s.require_review), "require_review")],
             [button(_flag("لینک منبع", s.add_source_link), "add_source_link"),
@@ -38,9 +47,9 @@ def source_keyboard(channel_id: int, s: SourceSettings) -> dict[str, Any]:
     }  # fmt: skip
 
 
-def destination_keyboard(d: DestinationConfig) -> dict[str, Any]:
+def destination_keyboard(channel_id: int, d: DestinationConfig) -> dict[str, Any]:
     def button(text: str, key: str) -> dict[str, str]:
-        return {"text": text, "callback_data": f"ds:{key}"}
+        return {"text": text, "callback_data": f"ds:{channel_id}:{key}"}
 
     return {
         "inline_keyboard": [
@@ -58,11 +67,17 @@ def next_in(values: list[Any], current: Any) -> Any:
     return values[(index + 1) % len(values)]
 
 
-def cycle_source(s: SourceSettings, key: str) -> tuple[str, str] | None:
+def cycle_source(
+    s: SourceSettings, key: str, languages: Sequence[str] = ("fa",)
+) -> tuple[str, str] | None:
     """The (key, raw value) a source button sets; None for an unknown button."""
     if key == "mode":
         nxt = next_in(MODE_CYCLE, s.mode)
         return "mode", nxt.value if nxt else "default"
+    if key == "scene":
+        return key, next_in(list(languages), s.scene)
+    if key == "reliability":
+        return key, next_in(list(Reliability), s.reliability).value
     if key in ("preserve_media", "require_review", "add_source_link", "add_destination_link"):
         return key, "off" if getattr(s, key) else "on"
     if key == "edit_behavior":

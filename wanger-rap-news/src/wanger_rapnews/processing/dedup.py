@@ -55,17 +55,57 @@ class DuplicateMatch:
 
 
 async def find_duplicate(
-    repos: Repos, post_id: uuid.UUID, fp: Fingerprint, now: datetime, cfg: DedupConfig
+    repos: Repos,
+    post_id: uuid.UUID,
+    fp: Fingerprint,
+    now: datetime,
+    cfg: DedupConfig,
+    scene: str | None = None,
 ) -> DuplicateMatch | None:
+    """``scene`` (Phase 2, D-26): only among posts for the same destination language ("never
+    twice" is per channel)."""
     since = now - timedelta(days=cfg.window_days)
     if fp.content_hash is not None:
-        same = await repos.posts.exact_match(fp.content_hash, since, post_id)
+        same = await repos.posts.exact_match(fp.content_hash, since, post_id, scene)
         if same is not None:
             return DuplicateMatch("exact", same.duplicate_of or same.id, 0)
     if cfg.near_enabled and fp.simhash is not None:
         mine = from_signed64(fp.simhash)
         best: tuple[int, uuid.UUID] | None = None
-        for cand in await repos.posts.near_candidates(since, post_id, cfg.max_candidates):
+        candidates = await repos.posts.near_candidates(since, post_id, cfg.max_candidates, scene)
+        for cand in candidates:
+            distance = hamming(mine, from_signed64(cand.simhash))
+            if distance <= cfg.simhash_max_distance and (best is None or distance < best[0]):
+                best = (distance, cand.duplicate_of or cand.id)
+        if best is not None:
+            return DuplicateMatch("near", best[1], best[0])
+    return None
+
+
+async def find_article_duplicate(
+    repos: Repos,
+    article_id: uuid.UUID,
+    fp: Fingerprint,
+    now: datetime,
+    cfg: DedupConfig,
+    scene: str | None = None,
+) -> DuplicateMatch | None:
+    """Phase 2: the same checks among public-source articles (the same story on two sites, a
+    feed that re-publishes an entry under a new link), for the same destination language
+    (D-26). Channel posts and articles are compared by meaning only in Phase 3 (semantic
+    dedup)."""
+    since = now - timedelta(days=cfg.window_days)
+    if fp.content_hash is not None:
+        same = await repos.articles.exact_match(fp.content_hash, since, article_id, scene)
+        if same is not None:
+            return DuplicateMatch("exact", same.duplicate_of or same.id, 0)
+    if cfg.near_enabled and fp.simhash is not None:
+        mine = from_signed64(fp.simhash)
+        best: tuple[int, uuid.UUID] | None = None
+        candidates = await repos.articles.near_candidates(
+            since, article_id, cfg.max_candidates, scene
+        )
+        for cand in candidates:
             distance = hamming(mine, from_signed64(cand.simhash))
             if distance <= cfg.simhash_max_distance and (best is None or distance < best[0]):
                 best = (distance, cand.duplicate_of or cand.id)

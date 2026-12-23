@@ -8,6 +8,7 @@ import httpx
 import pytest
 
 from tests.conftest import Harness
+from wanger_rapnews import PHASE
 from wanger_rapnews.api.app import MAX_BODY_BYTES, SECRET_HEADER, create_app
 
 SECRET = "s3cret_token-for-tests-0123456789"
@@ -28,7 +29,7 @@ async def test_health_answers_without_secrets(h: Harness) -> None:
         head = await client.head("/health")
     assert response.status_code == 200 and head.status_code == 200
     body = response.json()
-    assert body["status"] == "ok" and body["database"] == "ok" and body["phase"] == 1
+    assert body["status"] == "ok" and body["database"] == "ok" and body["phase"] == PHASE
     assert body["paused"] is False
     assert set(body["heartbeats"]) == {"app", "worker", "scheduler"}
     text = response.text.lower()

@@ -16,11 +16,15 @@ from typing import Any
 import httpx
 
 from wanger_rapnews.adapters import redis as redis_adapter
+from wanger_rapnews.ai.gemini import GeminiProvider
+from wanger_rapnews.ai.prompts import PromptBook
 from wanger_rapnews.ai.provider import AIProvider, NoAIProvider
 from wanger_rapnews.ai.service import AIService
+from wanger_rapnews.ai.terminology import TerminologyService
 from wanger_rapnews.bot.channels import ChannelService
 from wanger_rapnews.bot.notify import Notifier
 from wanger_rapnews.bot.router import BotRouter
+from wanger_rapnews.bot.sources import SourceAdmin
 from wanger_rapnews.config.models import AppConfig
 from wanger_rapnews.core.telegram_client import TelegramClient
 from wanger_rapnews.enums import JobKind
@@ -38,9 +42,12 @@ from wanger_rapnews.ports import (
     SystemClock,
     WakeBus,
 )
+from wanger_rapnews.processing.article_review import ArticleReviewService
+from wanger_rapnews.processing.articles import ArticlePipeline
 from wanger_rapnews.processing.classify import Classifier
 from wanger_rapnews.processing.deletions import DeletionService
 from wanger_rapnews.processing.pipeline import Pipeline
+from wanger_rapnews.processing.relevance import RelevanceFilter
 from wanger_rapnews.processing.review import ReviewService
 from wanger_rapnews.processing.transform import Transformer
 from wanger_rapnews.publishing.edits import EditService
@@ -48,6 +55,10 @@ from wanger_rapnews.publishing.publisher import PublishService
 from wanger_rapnews.publishing.render import Renderer
 from wanger_rapnews.scheduler.scheduler import Scheduler
 from wanger_rapnews.settings import Settings
+from wanger_rapnews.sources.collector import Collector
+from wanger_rapnews.sources.fetcher import SafeFetcher
+from wanger_rapnews.sources.robots import RobotsChecker
+from wanger_rapnews.sources.ssrf import Resolver, SystemResolver, UrlGuard
 from wanger_rapnews.storage.db import Database
 from wanger_rapnews.workers.jobs import JobHandler, JobRunner
 from wanger_rapnews.workers.worker import Worker
@@ -59,6 +70,34 @@ class SetupError(Exception):
 
 def new_worker_id() -> str:
     return f"{socket.gethostname()}:{os.getpid()}:{secrets.token_hex(3)}"
+
+
+def ai_problem(settings: Settings, cfg: AppConfig) -> str | None:
+    """Why there is no AI (None: Gemini can be used). Gemini needs ``ai.provider: gemini``,
+    this bot's own key and every prompt file (D-21); ``/status`` and ``doctor`` show the
+    reason."""
+    if cfg.pipeline.ai.provider != "gemini":
+        return "ai.provider is none"
+    if settings.gemini_api_key is None:
+        return "WANGER_RAPNEWS_GEMINI_API_KEY is not set"
+    missing = PromptBook.load(settings.prompts_dir).missing()
+    if missing:
+        return f"prompt files missing: {', '.join(missing)}"
+    return None
+
+
+def choose_provider(
+    settings: Settings, cfg: AppConfig, closers: list[Callable[[], Awaitable[Any]]]
+) -> tuple[AIProvider, str | None]:
+    """(the provider, why it is not the configured one, see ``ai_problem``)."""
+    ai = cfg.pipeline.ai
+    problem = ai_problem(settings, cfg)
+    if problem is not None or settings.gemini_api_key is None:
+        return NoAIProvider(), problem
+    prompts = PromptBook.load(settings.prompts_dir)
+    http = httpx.AsyncClient(timeout=ai.timeout_seconds)
+    closers.append(http.aclose)
+    return GeminiProvider(settings.gemini_api_key, http, ai, prompts, cfg.languages), None
 
 
 @dataclass
@@ -89,7 +128,18 @@ class Runtime:
     webhook: BotApiWebhook
     poller: Poller | None
     worker_id: str
+    # ---- Phase 2: public sources
+    ai: AIService
+    terms: TerminologyService
+    relevance: RelevanceFilter
+    fetcher: SafeFetcher
+    robots: RobotsChecker
+    articles: ArticlePipeline
+    article_review: ArticleReviewService
+    collector: Collector
     redis: Any = None
+    #: Phase 2: why there is no AI although the config asks for one (None: as configured)
+    ai_note: str | None = None
     _closers: list[Callable[[], Awaitable[Any]]] = field(default_factory=list)
 
     async def start(self) -> None:
@@ -123,11 +173,15 @@ def build(
     separate_processes: bool = False,
     throttle: SendThrottle | None = None,
     sleep: Callable[[float], Awaitable[None]] | None = None,
+    source_http: httpx.AsyncClient | None = None,
+    resolver: Resolver | None = None,
 ) -> Runtime:
     """``api``: an injected Bot API (tests); otherwise one is made from the token, if any.
     ``separate_processes``: roles run in different processes (docker compose app/worker/
     scheduler) — without Redis the worker then polls for new updates every few seconds.
-    ``throttle`` / ``sleep``: injected by tests (no real waiting)."""
+    ``throttle`` / ``sleep``: injected by tests (no real waiting). ``source_http`` /
+    ``resolver`` (Phase 2): the HTTP client and DNS of public sources (tests: a mock transport
+    and a fixed table — tests never touch the network)."""
     clock = clock or SystemClock()
     worker_id = worker_id or new_worker_id()
     closers: list[Callable[[], Awaitable[Any]]] = []
@@ -170,13 +224,18 @@ def build(
     admins = settings.admin_list
     notifier = Notifier(api, admins, cfg.pipeline.notices.notify)
     classifier = Classifier(cfg.classification)
-    provider: AIProvider = ai_provider or NoAIProvider()
+    ai_note: str | None = None
+    if ai_provider is not None:
+        provider: AIProvider = ai_provider
+    else:
+        provider, ai_note = choose_provider(settings, cfg, closers)
     ai = AIService(provider, cfg.pipeline.ai, db, clock, sleep=sleep or asyncio.sleep)
-    transformer = Transformer(ai, cfg.pipeline.ai)
-    renderer = Renderer(settings.templates_dir, cfg.pipeline.templates)
+    transformer = Transformer(ai, cfg.pipeline.ai, cfg.languages)
+    renderer = Renderer(settings.templates_dir, cfg.pipeline.templates, cfg.languages)
+    terms = TerminologyService(db, cfg.terminology, clock)
 
     ingest = IngestService(cfg, clock)
-    pipeline = Pipeline(db, cfg, clock, classifier, transformer)
+    pipeline = Pipeline(db, cfg, clock, classifier, transformer, terms)
     publisher = PublishService(db, api, cfg, renderer, pacing, notifier, clock)
     edits = EditService(db, cfg, renderer, publisher, classifier, transformer, notifier, clock)
     review = ReviewService(db, cfg, notifier, clock, wake, classifier.labels)
@@ -184,8 +243,11 @@ def build(
     deletions = DeletionService(db, api, cfg, clock)
     stats = StatsService(
         db, cfg, clock, telegram_mode=settings.telegram_mode, ai_provider=provider.name,
-        redis_check=check, review=review,
+        redis_check=check, review=review, ai_calls_today=ai.calls_today, ai_note=ai_note,
     )  # fmt: skip
+    # Phase 2: the admins' review of articles and their commands for public sources
+    article_review = ArticleReviewService(db, cfg, notifier, clock, wake, classifier.labels)
+    source_admin = SourceAdmin(db, cfg, clock, terms, ai)
     router = BotRouter(
         db=db,
         api=api,
@@ -199,6 +261,8 @@ def build(
         stats=stats,
         clock=clock,
         wake=wake,
+        article_review=article_review,
+        sources=source_admin,
     )
     processor = UpdateProcessor(db, ingest, router, notifier, clock, wake)
 
@@ -214,15 +278,46 @@ def build(
             post_id, int(details.get("version") or 0), approved=bool(details.get("approved"))
         )
 
+    # ---- Phase 2: public sources (D-15 … D-25)
+    http_cfg = cfg.pipeline.sources.http
+    if source_http is None:
+        source_http = SafeFetcher.client(http_cfg)
+        closers.append(source_http.aclose)
+    guard = UrlGuard(resolver or SystemResolver(), http_cfg.allowed_ports)
+    fetcher = SafeFetcher(source_http, guard, http_cfg, sleep=sleep or asyncio.sleep)
+    robots = RobotsChecker(
+        fetcher, http_cfg.robots_user_agent, clock.now, http_cfg.robots_cache_hours
+    )
+    relevance = RelevanceFilter(cfg.classification, cfg.pipeline.relevance, cfg.languages)
+    articles = ArticlePipeline(db, cfg, clock, classifier, transformer, ai, relevance, terms)
+
+    async def article(article_id: uuid.UUID, details: dict[str, Any]) -> str:
+        # an admin's /publish <url>: the collector reads the page first (D-22)
+        outcome = await collector.read_manual(article_id)
+        if outcome is None:
+            outcome = await articles.process(article_id)
+        await collector.tell_manual(article_id, outcome)
+        return outcome
+
+    async def article_publish(article_id: uuid.UUID, details: dict[str, Any]) -> str:
+        return await publisher.publish_article(article_id)
+
     handlers: dict[str, JobHandler] = {
         JobKind.PROCESS.value: process,
         JobKind.PUBLISH.value: publish,
         JobKind.EDIT.value: edit,
+        JobKind.ARTICLE.value: article,
+        JobKind.ARTICLE_PUBLISH.value: article_publish,
     }
     runner = JobRunner(db, handlers, cfg.pipeline.publish, notifier, clock, worker_id)
     worker = Worker(
         db, processor, runner, review, cfg, clock, wake, worker_id,
         shared_wakeups=not separate_processes or redis_client is not None,
+        article_review=article_review,
+    )  # fmt: skip
+    collector = Collector(
+        db, cfg, clock, fetcher, robots, notifier, runner, wake, worker_id,
+        sleep=sleep or asyncio.sleep,
     )  # fmt: skip
     scheduler = Scheduler(db, api, settings, cfg, notifier, clock, worker_id)
     webhook = BotApiWebhook(db, clock, wake)
@@ -254,6 +349,15 @@ def build(
         webhook=webhook,
         poller=poller,
         worker_id=worker_id,
+        ai=ai,
+        terms=terms,
+        relevance=relevance,
+        fetcher=fetcher,
+        robots=robots,
+        articles=articles,
+        article_review=article_review,
+        collector=collector,
         redis=redis_client,
+        ai_note=ai_note,
         _closers=closers,
     )

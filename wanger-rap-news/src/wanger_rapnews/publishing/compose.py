@@ -1,22 +1,29 @@
 """A stored post + its channels → the HTML parts the planner needs (news part, attribution,
-media, link preview). Shared by publishing, edits and corrections."""
+media, link preview). Shared by publishing, edits and corrections.
+
+Phase 2 (docs/DECISIONS.md D-26): the destination is the active channel of the post's language
+(``scene``) — or, for an edit or a correction, the channel it was published in — and its
+templates and status labels are that channel's language."""
 
 from __future__ import annotations
 
 import re
+import uuid
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
 from wanger_rapnews.channel_settings import DestinationConfig, SourceSettings
-from wanger_rapnews.config.models import AppConfig
+from wanger_rapnews.config.models import AppConfig, LanguagePack
 from wanger_rapnews.core.telegram_html import esc, safe_href
-from wanger_rapnews.enums import Mode, Verification
+from wanger_rapnews.destinations import destination_for, destination_of_chat
+from wanger_rapnews.enums import Mode, SendKind, SendStatus, Verification
 from wanger_rapnews.ingestion.extract import MediaItem
 from wanger_rapnews.publishing.entities import entities_to_html
 from wanger_rapnews.publishing.planner import PlanInput
 from wanger_rapnews.publishing.render import Attribution, Renderer, plain_to_html
-from wanger_rapnews.storage.models import Channel, TelegramPost
+from wanger_rapnews.sources.articles import site_of
+from wanger_rapnews.storage.models import Article, Channel, TelegramPost
 from wanger_rapnews.storage.repositories import Repos
 
 _URL = re.compile(r"https?://[^\s<>\"']+", re.IGNORECASE)
@@ -28,22 +35,45 @@ class PostContext:
     source_settings: SourceSettings
     destination: Channel
     destination_settings: DestinationConfig
+    #: Phase 2 (D-26): the destination's language (templates, status labels)
+    language: str = "fa"
 
 
-async def load_context(repos: Repos, post: TelegramPost, cfg: AppConfig) -> PostContext | None:
-    """None when no destination is set."""
-    destination = await repos.channels.active_destination()
-    if destination is None:
+async def published_chat(repos: Repos, post_id: uuid.UUID) -> int | None:
+    """The chat a post's messages were sent to (edits and corrections go there, D-26)."""
+    for row in await repos.published.for_post(post_id, SendKind.POST.value):
+        if row.status == SendStatus.SENT.value:
+            return row.destination_chat_id
+    return None
+
+
+async def load_context(
+    repos: Repos, post: TelegramPost, cfg: AppConfig, *, chat_id: int | None = None
+) -> PostContext | None:
+    """None when there is no destination. ``chat_id``: the channel the post was published in
+    (its edits and corrections go there, even after another channel took over its language);
+    otherwise the active channel of the post's language (D-26)."""
+    if chat_id is not None:
+        target = await destination_of_chat(repos, cfg, chat_id)
+    else:
+        target = await destination_for(repos, cfg, post.scene)
+    if target is None:
         return None
     source = await repos.channels.by_chat_id(post.chat_id)
     source_row = await repos.channels.source_settings(source.id) if source else None
-    dest_row = await repos.channels.destination_settings(destination.id)
     return PostContext(
         source=source,
         source_settings=SourceSettings.of(source_row, cfg.pipeline.defaults.source),
-        destination=destination,
-        destination_settings=DestinationConfig.of(dest_row, cfg.pipeline.defaults.destination),
+        destination=target.channel,
+        destination_settings=target.settings,
+        language=target.language,
     )
+
+
+def status_label(value: str | None, pack: LanguagePack | None = None) -> str:
+    """The «📌» value in the channel's language (Persian without a pack)."""
+    verification = Verification(value or Verification.UNVERIFIED.value)
+    return pack.status[verification] if pack is not None else verification.label_fa
 
 
 def _slice(text: str, entity: Mapping[str, Any]) -> str:
@@ -96,10 +126,12 @@ def item_captions(post: TelegramPost) -> dict[int, str]:
     return out
 
 
-def news_html(post: TelegramPost, mode: Mode) -> tuple[str, str | None, str | None]:
+def news_html(
+    post: TelegramPost, mode: Mode, pack: LanguagePack | None = None
+) -> tuple[str, str | None, str | None]:
     """(body HTML, headline, status label) for the mode the post is published in."""
     if mode.uses_ai and post.ai_output and post.ai_output.get("text"):
-        status = Verification(post.verification or Verification.UNVERIFIED.value).label_fa
+        status = status_label(post.verification, pack)
         headline = post.ai_output.get("headline")
         return plain_to_html(str(post.ai_output["text"])), headline, status
     text = post.text if post.text else (post.caption or "")
@@ -120,9 +152,13 @@ def plan_input(
     text_only: bool = False,
 ) -> PlanInput:
     mode = Mode(post.mode_used or Mode.COPY.value)
-    body_html, headline, status = news_html(post, mode)
+    body_html, headline, status = news_html(post, mode, cfg.languages.pack(ctx.language))
     body = renderer.body(
-        body_html=body_html, headline=headline, status_label=status, correction=correction
+        body_html=body_html,
+        headline=headline,
+        status_label=status,
+        correction=correction,
+        language=ctx.language,
     )
     source_url = post.source_message_url if ctx.source_settings.add_source_link else None
     username = post.chat_username or (ctx.source.username if ctx.source else None)
@@ -136,7 +172,8 @@ def plan_input(
             destination_username=(
                 ctx.destination.username if ctx.source_settings.add_destination_link else None
             ),
-        )
+        ),
+        language=ctx.language,
     )
     # protected content (the source forbids forwarding and saving): its media is not re-sent —
     # re-uploading by file_id would get around the source's own restriction (DECISIONS D-12)
@@ -154,4 +191,76 @@ def plan_input(
         show_caption_above_media=bool((post.meta or {}).get("show_caption_above_media")),
         link_preview=link_preview(post, cfg.pipeline.publish.link_preview),
         item_captions=item_captions(post),
+    )
+
+
+# ---------------------------------------------------------------- Phase 2: public sources
+
+
+def article_parts(
+    article: Article, pack: LanguagePack | None = None
+) -> tuple[str, str | None, str]:
+    """(headline, summary, status label) in the mode the article is published in. Without an
+    AI text (COPY, or an admin approved it without one) the source's own headline is used."""
+    status = status_label(article.verification, pack)
+    mode = Mode(article.mode_used or Mode.COPY.value)
+    output = article.ai_output or {}
+    if mode.uses_ai and output.get("text"):
+        headline = str(output.get("headline") or "").strip() or article.title
+        return headline, str(output["text"]), status
+    return article.title, None, status
+
+
+def article_site(article: Article) -> str:
+    return article.site_name or site_of(article.url) or "-"
+
+
+def article_plan_input(
+    article: Article,
+    *,
+    destination: Channel,
+    destination_settings: DestinationConfig,
+    renderer: Renderer,
+    cfg: AppConfig,
+    correction: bool = False,
+    language: str | None = None,
+) -> PlanInput:
+    """One text message: 🎤 headline, summary, the limited excerpt, 📌 status, then the
+    attribution with the article's link (D-18). Telegram shows the article's own link preview
+    (``articles.link_preview: article``) — the bot never copies its picture or text.
+    ``language``: the channel's (D-26; None → the article's scene)."""
+    code = cfg.languages.code(language or article.scene)
+    headline, summary, status = article_parts(article, cfg.languages.pack(code))
+    body = renderer.article_body(
+        headline=headline,
+        summary=summary,
+        excerpt=article.excerpt,
+        status_label=status,
+        correction=correction,
+        language=code,
+    )
+    footer = renderer.article_footer(
+        site_name=article_site(article),
+        url=article.url,
+        cta_text=destination_settings.cta_text,
+        destination_username=destination.username,
+        language=code,
+    )
+    preview: dict[str, Any] = (
+        {"url": article.url}
+        if cfg.pipeline.articles.link_preview == "article"
+        else {"is_disabled": True}
+    )
+    return PlanInput(
+        chat_id=destination.chat_id,
+        source_chat_id=0,
+        media=[],
+        body=body,
+        footer=footer,
+        head=None,
+        preserve_media=False,
+        overflow=destination_settings.caption_overflow,
+        can_truncate=True,
+        show_caption_above_media=False,
+        link_preview=preview,
     )
