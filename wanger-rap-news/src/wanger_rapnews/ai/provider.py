@@ -11,7 +11,15 @@ from typing import Protocol
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from wanger_rapnews.enums import Category, Verification
+from wanger_rapnews.enums import (
+    Category,
+    ClaimKind,
+    ClaimSlot,
+    EntityRole,
+    Stance,
+    Verification,
+    WorkKind,
+)
 
 
 class AIUnavailable(Exception):
@@ -92,6 +100,47 @@ class EmbedOutput(_Out):
     vector: list[float] = Field(min_length=1)
 
 
+# ---------------------------------------------------------------- Phase 3 (D-32, D-34)
+
+
+class FactArtist(_Out):
+    name: str = Field(min_length=1, max_length=100)
+    role: EntityRole = EntityRole.MENTIONED
+
+
+class FactWork(_Out):
+    title: str = Field(min_length=1, max_length=300)
+    kind: WorkKind
+    artist: str | None = Field(None, max_length=100)
+
+
+class FactClaim(_Out):
+    """One checkable statement: ``quote`` is copied word for word from the source and holds
+    ``value``; both are checked against the source text before anything is stored."""
+
+    kind: ClaimKind
+    slot: ClaimSlot
+    value: str | None = Field(None, max_length=300)
+    quote: str = Field(min_length=2, max_length=600)
+    stance: Stance = Stance.SUPPORTS
+    #: the source itself calls it a rumour / unconfirmed / a claim
+    rumor: bool = False
+    attributed_to: str | None = Field(None, max_length=200)
+    #: the headline fact of the text
+    main: bool = False
+
+
+class FactsOutput(_Out):
+    """Entities and claims of one item (Phase 3): names exactly as written in the source."""
+
+    artists: list[FactArtist] = Field(default_factory=list, max_length=50)
+    labels: list[str] = Field(default_factory=list, max_length=20)
+    works: list[FactWork] = Field(default_factory=list, max_length=20)
+    #: named events: festivals, tours, award shows
+    events: list[str] = Field(default_factory=list, max_length=10)
+    claims: list[FactClaim] = Field(default_factory=list, max_length=40)
+
+
 @dataclass(frozen=True, slots=True)
 class AICall[T: BaseModel]:
     """One answer plus what ``ai_runs`` records."""
@@ -140,7 +189,15 @@ class AIProvider(Protocol):
 
     async def verify(self, text: str, *, source: str = "") -> AICall[VerifyOutput]: ...
 
-    async def embed(self, text: str) -> AICall[EmbedOutput]: ...
+    async def embed(
+        self, text: str, *, task: str | None = None, dimensions: int | None = None
+    ) -> AICall[EmbedOutput]:
+        """Phase 3: ``task`` (CLUSTERING …) and ``dimensions`` (a smaller vector)."""
+        ...
+
+    async def extract_facts(self, text: str) -> AICall[FactsOutput]:
+        """Phase 3 (D-32): entities and claims with verbatim quotes."""
+        ...
 
 
 class NoAIProvider:
@@ -184,5 +241,10 @@ class NoAIProvider:
     async def verify(self, text: str, *, source: str = "") -> AICall[VerifyOutput]:
         raise AIUnavailable(self._WHY)
 
-    async def embed(self, text: str) -> AICall[EmbedOutput]:
+    async def embed(
+        self, text: str, *, task: str | None = None, dimensions: int | None = None
+    ) -> AICall[EmbedOutput]:
+        raise AIUnavailable(self._WHY)
+
+    async def extract_facts(self, text: str) -> AICall[FactsOutput]:
         raise AIUnavailable(self._WHY)
