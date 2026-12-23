@@ -1,0 +1,410 @@
+# Seed file of sources; every run mirrors it into the `sources` table. Every address below was found
+# on the publisher's own site (or, where noted, confirmed by the feed itself) and fetched live with
+# `python -m wanger_trade sources test --all`; the result and what the terms say are in
+# docs/SOURCES_CHECK.md. A source that failed, or whose terms do not allow this use, stays here with
+# `active: false` and the reason.
+#
+# reliability_score (0–100) and priority are PROPOSALS TO BE CONFIRMED BY THE OWNER: neither the
+# system nor the AI ever changes them. Official institutions have the highest scores.
+# owner_group: one newsroom/institution = ONE independent source (used from Phase 3).
+# market: the default market (a tie-breaker, never evidence). evidence_required: false only for a feed
+# that holds nothing but market news.
+version: 1
+sources:
+  # ------------------------------------------------------------------ official institutions
+  - id: fed-monetary
+    name: Federal Reserve
+    domain: federalreserve.gov
+    country: US
+    language: en
+    source_type: official_central_bank
+    owner_group: federal-reserve
+    market: macro
+    evidence_required: false
+    reliability_score: 100
+    priority: 100
+    exclude_titles: [tentative schedule]
+    rss_url: https://www.federalreserve.gov/feeds/press_monetary.xml
+    terms: public domain; cite the Board as the source
+  - id: fed-speeches
+    name: Federal Reserve — Speeches
+    domain: federalreserve.gov
+    country: US
+    language: en
+    source_type: official_central_bank
+    owner_group: federal-reserve
+    market: macro
+    default_event: central_bank_speech
+    reliability_score: 100
+    priority: 80
+    rss_url: https://www.federalreserve.gov/feeds/speeches.xml
+    terms: public domain; cite the Board as the source
+  - id: ecb-press
+    name: European Central Bank
+    domain: ecb.europa.eu
+    country: INT
+    language: en
+    source_type: official_central_bank
+    owner_group: ecb
+    market: macro
+    exclude_titles: [in addition to decisions setting interest rates, banknote, opinions on appointment]
+    reliability_score: 100
+    priority: 95
+    rss_url: https://www.ecb.europa.eu/rss/press.html
+    terms: reuse allowed when accurate and the ECB is cited
+  - id: ecb-statistics
+    name: European Central Bank — Statistics
+    domain: ecb.europa.eu
+    country: INT
+    language: en
+    source_type: official_central_bank
+    owner_group: ecb
+    market: macro
+    reliability_score: 100
+    priority: 75
+    rss_url: https://www.ecb.europa.eu/rss/statpress.html
+    terms: reuse allowed when accurate and the ECB is cited
+  - id: boe-news
+    name: Bank of England
+    domain: bankofengland.co.uk
+    country: GB
+    language: en
+    source_type: official_central_bank
+    owner_group: bank-of-england
+    market: macro
+    exclude_titles: [court of directors, banknote, participants group, sub-committee, appointed, bank sepah,
+                     persia international, dates for, remit for, "project "]
+    reliability_score: 100
+    priority: 95
+    rss_url: https://www.bankofengland.co.uk/rss/news
+    terms: copyright of the Bank, non-commercial use; only the title and a link are posted
+  - id: boe-speeches
+    name: Bank of England — Speeches
+    domain: bankofengland.co.uk
+    country: GB
+    language: en
+    source_type: official_central_bank
+    owner_group: bank-of-england
+    market: macro
+    default_event: central_bank_speech
+    reliability_score: 100
+    priority: 75
+    rss_url: https://www.bankofengland.co.uk/rss/speeches
+    terms: copyright of the Bank, non-commercial use; only the title and a link are posted
+  - id: bls-cpi
+    name: U.S. Bureau of Labor Statistics — CPI
+    domain: bls.gov
+    country: US
+    language: en
+    source_type: official_statistics
+    owner_group: bls
+    market: macro
+    default_event: economic_data
+    evidence_required: false
+    reliability_score: 100
+    priority: 100
+    rss_url: https://www.bls.gov/feed/cpi.rss
+    terms: public domain; cite BLS
+  - id: bls-jobs
+    name: U.S. Bureau of Labor Statistics — Employment
+    domain: bls.gov
+    country: US
+    language: en
+    source_type: official_statistics
+    owner_group: bls
+    market: macro
+    default_event: economic_data
+    evidence_required: false
+    reliability_score: 100
+    priority: 100
+    rss_url: https://www.bls.gov/feed/empsit.rss
+    terms: public domain; cite BLS
+  - id: bls-ppi
+    name: U.S. Bureau of Labor Statistics — PPI
+    domain: bls.gov
+    country: US
+    language: en
+    source_type: official_statistics
+    owner_group: bls
+    market: macro
+    default_event: economic_data
+    evidence_required: false
+    reliability_score: 100
+    priority: 90
+    rss_url: https://www.bls.gov/feed/ppi.rss
+    terms: public domain; cite BLS
+  - id: bls-jolts
+    name: U.S. Bureau of Labor Statistics — JOLTS
+    domain: bls.gov
+    country: US
+    language: en
+    source_type: official_statistics
+    owner_group: bls
+    market: macro
+    default_event: economic_data
+    evidence_required: false
+    reliability_score: 100
+    priority: 80
+    rss_url: https://www.bls.gov/feed/jolts.rss
+    terms: public domain; cite BLS
+  - id: bea
+    name: U.S. Bureau of Economic Analysis
+    domain: bea.gov
+    country: US
+    language: en
+    source_type: official_statistics
+    owner_group: bea
+    market: macro
+    default_event: economic_data
+    reliability_score: 100
+    priority: 95
+    active: false
+    inactive_reason: The feed works, but robots.txt of apps.bea.gov disallows /rss/ for every bot (2026-12-23). GDP and PCE still arrive through investinglive.
+    rss_url: https://apps.bea.gov/rss/rss.xml
+    terms: public domain, but robots.txt disallows the feed's path
+  - id: eurostat
+    name: Eurostat
+    domain: ec.europa.eu
+    country: INT
+    language: en
+    source_type: official_statistics
+    owner_group: eurostat
+    market: macro
+    default_event: economic_data
+    reliability_score: 100
+    priority: 90
+    rss_url: https://ec.europa.eu/eurostat/en/search?p_p_id=estatsearchportlet_WAR_estatsearchportlet&p_p_lifecycle=2&p_p_state=maximized&p_p_mode=view&p_p_resource_id=atom&_estatsearchportlet_WAR_estatsearchportlet_collection=CAT_PREREL
+    terms: reuse allowed, commercial or not, when the source is acknowledged
+  - id: sec-press
+    name: U.S. SEC
+    domain: sec.gov
+    country: US
+    language: en
+    source_type: official_regulator
+    owner_group: sec
+    market: stocks
+    reliability_score: 100
+    priority: 85
+    rss_url: https://www.sec.gov/news/pressreleases.rss
+    terms: public information, may be copied and distributed; at most 10 requests/s
+  - id: cftc
+    name: U.S. CFTC
+    domain: cftc.gov
+    country: US
+    language: en
+    source_type: official_regulator
+    owner_group: cftc
+    reliability_score: 100
+    priority: 80
+    active: false
+    inactive_reason: "The CFTC's own RSS page says all its feeds are temporarily disabled since October 2026; no feed address exists to test."
+    terms: public domain
+  - id: eia-press
+    name: U.S. Energy Information Administration
+    domain: eia.gov
+    country: US
+    language: en
+    source_type: official_energy_agency
+    owner_group: eia
+    market: energy
+    reliability_score: 100
+    priority: 85
+    rss_url: https://www.eia.gov/rss/press_rss.xml
+    terms: public domain; acknowledge EIA with the date
+  - id: eia-today
+    name: U.S. Energy Information Administration — Today in Energy
+    domain: eia.gov
+    country: US
+    language: en
+    source_type: official_energy_agency
+    owner_group: eia
+    market: energy
+    reliability_score: 100
+    priority: 65
+    active: false
+    inactive_reason: The feed works, but it holds background articles ("Nevada relies on neighboring states …"), rarely market-moving news. The owner may switch it on.
+    rss_url: https://www.eia.gov/rss/todayinenergy.xml
+    terms: public domain; acknowledge EIA with the date
+
+  # ------------------------------------------------------------------ markets and economy
+  - id: investinglive
+    name: investingLive
+    domain: investinglive.com
+    country: INT
+    language: en
+    source_type: financial_news
+    owner_group: finance-magnates
+    exclude_url_parts: [/education/, /technical-analysis/, /forex-orders/, /sponsored/]
+    reliability_score: 78
+    priority: 80
+    rss_url: https://investinglive.com/feed/
+    terms: public RSS page; the terms reserve all rights and name no RSS rule; only the title and a link are posted
+  - id: ft-markets
+    name: Financial Times — Markets
+    domain: ft.com
+    country: GB
+    language: en
+    source_type: financial_news
+    owner_group: nikkei-ft
+    reliability_score: 92
+    priority: 75
+    active: false
+    inactive_reason: The feed works (2026-12-23), but FT's current RSS/copyright terms could not be read by machine; an old copy (2011) allows personal use only. The owner decides.
+    rss_url: https://www.ft.com/markets?format=rss
+    terms: not verified (help.ft.com needs a browser); paywalled site, title and feed summary only
+  - id: marketwatch
+    name: MarketWatch
+    domain: marketwatch.com
+    country: US
+    language: en
+    source_type: financial_news
+    owner_group: dow-jones
+    reliability_score: 82
+    priority: 55
+    active: false
+    inactive_reason: Only the "top stories" feed is alive and it is mostly personal finance; "real-time headlines" and "market pulse" stopped in 2025; the site refuses bots (HTTP 401), so its terms could not be read.
+    rss_url: https://feeds.content.dowjones.io/public/rss/mw_topstories
+    terms: not verified (HTTP 401)
+  - id: cnbc
+    name: CNBC
+    domain: cnbc.com
+    country: US
+    language: en
+    source_type: financial_news
+    owner_group: versant-cnbc
+    reliability_score: 82
+    priority: 65
+    active: false
+    inactive_reason: Every CNBC address (its RSS page, robots.txt and the feeds) answers HTTP 403 to the bot (2026-12-23).
+    terms: not verified (HTTP 403)
+  - id: fxstreet
+    name: FXStreet
+    domain: fxstreet.com
+    country: ES
+    language: en
+    source_type: financial_news
+    owner_group: fxstreet
+    market: forex
+    reliability_score: 72
+    priority: 60
+    active: false
+    inactive_reason: The site and the feed answer HTTP 403 to the bot (2026-12-23).
+    rss_url: https://www.fxstreet.com/rss/news
+    terms: not verified (HTTP 403)
+  - id: kitco
+    name: Kitco News
+    domain: kitco.com
+    country: CA
+    language: en
+    source_type: financial_news
+    owner_group: kitco
+    market: metals
+    reliability_score: 78
+    priority: 70
+    active: false
+    inactive_reason: No RSS feed on the site (2026-12-23), and the terms prohibit automated reading and republishing.
+    terms: prohibits robots and republishing without permission
+
+  # ------------------------------------------------------------------ crypto
+  - id: coindesk
+    name: CoinDesk
+    domain: coindesk.com
+    country: US
+    language: en
+    source_type: crypto_media
+    owner_group: bullish-coindesk
+    market: crypto
+    exclude_url_parts: [/press-release/, /sponsored-content/]
+    reliability_score: 82
+    priority: 75
+    active: false
+    inactive_reason: The feed works and robots.txt allows it (2026-12-23), but the terms page answers HTTP 429 to the bot, so they could not be read. The owner decides.
+    rss_url: https://www.coindesk.com/arc/outboundfeeds/rss/
+    terms: not verified (HTTP 429)
+  - id: the-block
+    name: The Block
+    domain: theblock.co
+    country: US
+    language: en
+    source_type: crypto_media
+    owner_group: the-block
+    market: crypto
+    exclude_url_parts: [/newsletters/, /sponsored/, /press-releases/]
+    reliability_score: 84
+    priority: 75
+    active: false
+    inactive_reason: The feed works, but the terms prohibit systematic automated collection and redistribution (short excerpts with a link are allowed). The owner decides or asks for permission.
+    rss_url: https://www.theblock.co/rss.xml
+    terms: prohibits automated collection; excerpts up to 10% with attribution and a link allowed
+  - id: decrypt
+    name: Decrypt
+    domain: decrypt.co
+    country: US
+    language: en
+    source_type: crypto_media
+    owner_group: decrypt
+    market: crypto
+    reliability_score: 72
+    priority: 60
+    active: false
+    inactive_reason: The feed works, but the terms allow only non-commercial use and prohibit collecting content by automated means without consent. The owner decides or asks for permission.
+    rss_url: https://decrypt.co/feed
+    terms: non-commercial; prohibits automated collection without written consent
+  - id: cointelegraph
+    name: Cointelegraph
+    domain: cointelegraph.com
+    country: INT
+    language: en
+    source_type: crypto_media
+    owner_group: cointelegraph
+    market: crypto
+    exclude_url_parts: [/press-releases/, /sponsored/, /magazine/]
+    reliability_score: 70
+    priority: 60
+    active: false
+    inactive_reason: The feed works, but the terms strictly prohibit redistribution, automated content pipelines and any AI use without written consent.
+    rss_url: https://cointelegraph.com/rss
+    terms: prohibits redistribution, automated pipelines and AI use without written consent
+  - id: blockworks
+    name: Blockworks
+    domain: blockworks.com
+    country: US
+    language: en
+    source_type: crypto_media
+    owner_group: blockworks
+    market: crypto
+    reliability_score: 80
+    priority: 60
+    active: false
+    inactive_reason: The feed still loads, but its newest item is from 2026-01-07.
+    rss_url: https://blockworks.com/feed
+    terms: not read (the feed is dead)
+
+  # ------------------------------------------------------------------ Persian
+  - id: mihanblockchain
+    name: میهن بلاکچین
+    domain: mihanblockchain.com
+    country: IR
+    language: fa
+    source_type: crypto_media
+    owner_group: mihanblockchain
+    market: crypto
+    exclude_url_parts: [/reportage/, /ad/]
+    reliability_score: 65
+    priority: 60
+    rss_url: https://mihanblockchain.com/feed/
+    terms: explicitly allows other sites to republish when the source is named
+    notes: The address is not linked on the home page; the feed names itself as this address (atom:self).
+  - id: euronews-fa-business
+    name: یورونیوز فارسی — اقتصاد
+    domain: parsi.euronews.com
+    country: INT
+    language: fa
+    source_type: general_news
+    owner_group: euronews
+    reliability_score: 78
+    priority: 55
+    active: false
+    inactive_reason: The feed works, but the terms allow personal use only and prohibit redistribution without permission. The owner decides or asks for permission.
+    rss_url: https://parsi.euronews.com/rss?level=vertical&name=business
+    terms: personal use; redistribution needs permission

@@ -1,0 +1,50 @@
+# What never goes out without a human, and what never goes out at all (domain/screening.py).
+# hold   = kept for the owner (status `held`); the review cards arrive in Phase 2.
+# reject = dropped (status `rejected`, with the reason).
+version: 1
+
+# These six cannot be removed (the config is refused without them); more may be added.
+review_events: [rumor, analyst_opinion, lawsuit_enforcement, hack_exploit, bankruptcy_insolvency, sanctions_tariffs]
+
+allegation_words:        # hold: accusations against people or companies
+  en: [fraud*, scam*, accused, accuses, allegation*, alleged, allegedly, "money laundering", "insider trading",
+       "market manipulation", ponzi, embezzl*, corruption, bribery, misconduct]
+  fa: [کلاهبرداری, کلاهبردار, متهم, اتهام, پولشویی, فساد, رشوه, اختلاس, تقلب, "دستکاری بازار", پانزی]
+
+forbidden_phrases:       # hold: wording of a signal or a promise of profit
+  en: ["buy now", "sell now", "buy signal*", "sell signal*", "trading signal*", "strong buy", "strong sell",
+       "entry point", "entry price", "take profit", "take-profit", "stop loss", "stop-loss", "profit target*",
+       "guaranteed profit*", "guaranteed return*", "risk-free profit", "time to buy", "best crypto to buy",
+       "best stocks to buy", "coins to buy", "stocks to buy", "go long", "go short", "how to trade", "trade idea*"]
+  fa: [سیگنال, "سیگنال خرید", "سیگنال فروش", "سود تضمینی", "سود تضمین‌شده", "سود قطعی", "بدون ریسک",
+       "الان بخرید", "همین حالا بخرید", "همین الان بخرید", "الان بفروشید", "بخرید", "بفروشید", "نقطهٔ ورود", "نقطه ورود",
+       "حد سود", "حد ضرر", "بهترین زمان خرید", "فرصت خرید", "پیشنهاد خرید"]
+
+promo_phrases:           # reject: advertising
+  en: [airdrop*, presale*, pre-sale*, "token sale", "referral code", "referral link", "referral bonus", "sign-up bonus",
+       "deposit bonus", "welcome bonus", giveaway, "sponsored content", "sponsored post", "sponsored by",
+       "paid press release", "press release:", advertorial, "partner content", "promoted content", "paid partnership",
+       "100x", "1000x", "limited time offer"]
+  fa: [ایردراپ, "پیش‌فروش توکن", "پیش فروش توکن", "پیش‌فروش", رپورتاژ, "رپورتاژ آگهی", تبلیغات, "محتوای تبلیغاتی",
+       "لینک رفرال", "کد رفرال", "کد دعوت", "کد معرف", "جایزهٔ ثبت‌نام", "بونوس", "قرعه‌کشی"]
+promo_tags: [Sponsored, "Sponsored Content", "Press Release", "Press Releases", Advertorial, "Partner Content", Promoted,
+             "Paid Post", "Our Company", رپورتاژ, تبلیغات, "رپورتاژ آگهی"]
+promo_url_parts: [/sponsored/, /press-release/, /press-releases-paid/, /advertorial/, /partner-content/, /promoted/, /reportage/]
+
+technical_phrases:       # reject (headline only): daily technical analysis, long-range price predictions
+  en: ["technical analysis", "price analysis", "price prediction*", "moving average*", "hourly ma", "hourly mas",
+       "support and resistance", "key support", "key resistance", "chart pattern*", fibonacci, "elliott wave", "swing traders",
+       "swing trader", "trend line", "trendline", "break points", "buyers hold", "sellers remain in control", "option expiries"]
+  fa: ["تحلیل تکنیکال", "تحلیل قیمت", "پیش‌بینی قیمت", "میانگین متحرک", "حمایت و مقاومت", "الگوی نموداری",
+       "مقایسه نمودار"]
+technical_tags: ["Technical Analysis", "Price Analysis", "Forex Orders", Education, "تحلیل تکنیکال", "تحلیل قیمت", آموزش]
+
+roundup_phrases:         # reject (headline only): not one piece of news
+  en: ["live updates", "session wrap", "market news:", "chart of the day", "year in review", "how does", "live blog", "news wrap", "newswrap", "morning minute", newsletter, podcast*, "week ahead",
+       "economic calendar", "and more", "what we know", "explained:", "how to", "cryptic crossword"]
+  fa: [پادکست, "خبرنامه", "تقویم اقتصادی", "مرور هفته", "چگونه", "آموزش"]
+
+significant_move_words:  # a price move without a percentage in the text is news only with one of these
+  en: ["record high", "record low", "all-time high", "all-time low", crash*, plunge*, soar*, "lowest since", "highest since",
+       "lowest level since", "highest level since", "lowest levels since", "highest levels since"]
+  fa: ["سقف تاریخی", "کف تاریخی", رکورد, سقوط, "پایین‌ترین", "بالاترین"]

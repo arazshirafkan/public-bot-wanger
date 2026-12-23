@@ -1,0 +1,17 @@
+# Labelled headline pairs for the level-2 title rule. duplicate: false pairs are the dangerous ones:
+# one word, sign, number or month apart, but different news.
+pairs:
+  - {why: same words, duplicate: true, a: "Fed holds rates steady at 3.75%", b: "Fed holds rates steady at 3.75%"}
+  - {why: punctuation and articles, duplicate: true, a: "Eurozone inflation eases to 2.1% in November", b: "The eurozone inflation eases to 2.1% in November"}
+  - {why: a word added, duplicate: true, a: "OPEC+ agrees to raise oil output by 411,000 barrels a day", b: "OPEC+ agrees to raise its oil output by 411,000 barrels a day"}
+  - {why: thousands separator, duplicate: true, a: "US payrolls grew by 1,250 thousand in the year", b: "US payrolls grew by 1250 thousand in the year"}
+  - {why: Persian digits, duplicate: true, a: "نرخ تورم منطقه یورو به ۲٫۱٪ رسید", b: "نرخ تورم منطقه یورو به 2.1% رسید"}
+  - {why: opposite direction, duplicate: false, a: "Gold rises 2% after US inflation data", b: "Gold falls 2% after US inflation data"}
+  - {why: opposite direction (Persian), duplicate: false, a: "افزایش ۲ درصدی قیمت طلا پس از گزارش تورم", b: "کاهش ۲ درصدی قیمت طلا پس از گزارش تورم"}
+  - {why: opposite sign, duplicate: false, a: "UK GDP +0.2% in the third quarter", b: "UK GDP -0.2% in the third quarter"}
+  - {why: another number, duplicate: false, a: "Eurozone inflation eases to 2.1% in November", b: "Eurozone inflation eases to 2.3% in November"}
+  - {why: another unit, duplicate: false, a: "Bitcoin ETFs take in $1.2bn in a week", b: "Bitcoin ETFs take in $1.2m in a week"}
+  - {why: another month, duplicate: false, a: "Eurozone inflation eases to 2.1% in November", b: "Eurozone inflation eases to 2.1% in December"}
+  - {why: another pair, duplicate: false, a: "EURUSD hits the highest level since June", b: "GBPUSD hits the highest level since June"}
+  - {why: another bank, duplicate: false, a: "Bank of England keeps rates unchanged after the meeting", b: "Bank of Canada keeps rates unchanged after the meeting"}
+  - {why: a denial, duplicate: false, a: "Exchange denies it will list the new token", b: "Exchange says it will list the new token"}

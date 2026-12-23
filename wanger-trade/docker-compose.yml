@@ -1,0 +1,49 @@
+# Development only: `docker compose up --build`. Secrets come from .env (see .env.example).
+# postgres (with pgvector, used from Phase 3) → migrate → app (run-once every RUN_EVERY_SECONDS).
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    environment:
+      POSTGRES_DB: wanger_trade
+      POSTGRES_USER: wanger
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    ports: ["127.0.0.1:5433:5432"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U wanger -d wanger_trade"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+    restart: unless-stopped
+
+  migrate:
+    build: .
+    command: ["migrate"]
+    env_file: .env
+    environment:
+      WANGER_TRADE_DATABASE_URL: postgresql://wanger:${POSTGRES_PASSWORD}@postgres:5432/wanger_trade
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
+
+  app:
+    build: .
+    entrypoint: ["sh", "-c"]
+    command:
+      - |
+        while true; do
+          python -m wanger_trade run-once --trigger compose
+          sleep "$${RUN_EVERY_SECONDS:-600}"
+        done
+    env_file: .env
+    environment:
+      WANGER_TRADE_DATABASE_URL: postgresql://wanger:${POSTGRES_PASSWORD}@postgres:5432/wanger_trade
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    restart: unless-stopped
+
+volumes:
+  pgdata:
