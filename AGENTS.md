@@ -11,6 +11,7 @@ the separate `Wanger-bot` repository.)
 | `wanger-sports/` | Wanger Sports | `.github/workflows/wanger-sports.yml` | `WANGER_SPORTS_` |
 | `wanger-rap-news/` | Wanger Rap News | `.github/workflows/wanger-rap-news.yml` | `WANGER_RAPNEWS_` |
 | `wanger-gaming/` | Wanger Gaming News | `.github/workflows/wanger-gaming.yml` | `WANGER_GAMING_` |
+| `wanger-trade/` | Wanger Trade News | `.github/workflows/wanger-trade.yml` | `WANGER_TRADE_` |
 
 ## Rules for every bot
 

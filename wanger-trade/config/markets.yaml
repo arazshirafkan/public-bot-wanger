@@ -1,0 +1,176 @@
+# Markets, assets and keywords for the rule-based classifier (no AI).
+#
+# keywords: whole words/phrases, case-insensitive; a trailing * matches any ending. A headline hit
+#   counts 3, a body hit 1, a feed tag 2 (pipeline.yaml → classification). An item with fewer than
+#   `min_market_score` points in every market is not market news and is dropped — political and
+#   general news passes only when the source itself talks about a market.
+# price_move_min_percent: a price move smaller than this is not news.
+# assets.symbol: matched in UPPER CASE only. ambiguous: true = also an ordinary word (ONE, GAS,
+#   LINK …): it needs the asset's name, a cashtag ($LINK) or a pair (LINK/USDT) in the text.
+version: 1
+
+markets:
+  - id: crypto
+    name_en: Crypto
+    name_fa: کریپتو
+    hashtag: کریپتو
+    icon: ₿
+    weight: 70
+    price_move_min_percent: 5
+    keywords:
+      en: [crypto, cryptos, cryptocurrency, cryptocurrencies, blockchain*, stablecoin*, defi, altcoin*,
+           memecoin*, "meme coin*", "digital asset*", "digital token*", tokeniz*, tokenis*, onchain,
+           on-chain, web3, binance, coinbase, kraken, "crypto exchange", "layer 2", "smart contract*",
+           "spot bitcoin etf*", staking]
+      fa: [کریپتو, "رمز ارز*", رمزارز*, "ارز دیجیتال", "ارزهای دیجیتال", بلاکچین, "بلاک چین", استیبل*,
+           "استیبل کوین*", آلتکوین*, "آلت کوین*", میم‌کوین*, دیفای, "دارایی دیجیتال", توکن*, بایننس,
+           کوین‌بیس, "صرافی ارز دیجیتال"]
+  - id: forex
+    name_en: Forex
+    name_fa: فارکس
+    hashtag: فارکس
+    icon: 💱
+    weight: 60
+    price_move_min_percent: 1
+    keywords:
+      en: [forex, "foreign exchange", fx, "currency market*", "exchange rate*", "dollar index",
+           "us dollar", greenback, "the dollar", "dollar falls", "dollar rises", yuan, renminbi,
+           "japanese yen", "the yen", yen, "the euro", "pound sterling", sterling, "the pound",
+           "swiss franc", loonie, aussie, kiwi, "emerging market currencies", "reference rate"]
+      fa: [فارکس, "بازار ارز", "نرخ ارز", "نرخ برابری", "شاخص دلار", دلار, یورو, "پوند", "ین ژاپن",
+           یوان, "فرانک سوئیس"]
+  - id: metals
+    name_en: Precious metals
+    name_fa: طلا و نقره
+    hashtag: طلا_و_نقره
+    icon: 🥇
+    weight: 65
+    price_move_min_percent: 1.5
+    keywords:
+      en: ["gold price*", "gold futures", "spot gold", bullion, "precious metal*", "silver price*",
+           "gold reserves", "gold etf*", platinum, palladium]
+      fa: ["قیمت طلا", "اونس طلا", "انس طلا", "انس جهانی", "فلزات گران‌بها", "فلزات گرانبها", نقره,
+           "ذخایر طلا"]
+  - id: energy
+    name_en: Oil & commodities
+    name_fa: نفت و کالا
+    hashtag: نفت_و_کالا
+    icon: 🛢
+    weight: 65
+    price_move_min_percent: 3
+    keywords:
+      en: ["oil price*", "crude oil", crude, "oil futures", "oil market*", "oil stocks", "oil output",
+           "oil production", "oil exports", "oil flows", opec, opec+, "natural gas", lng, "gas price*",
+           "gasoline price*", "gasoline inventories", diesel, refiner*, petroleum, "oil inventories",
+           "crude inventories", "strategic petroleum reserve", commodit*, copper, "iron ore", "rare earth*", "critical mineral*",
+           "gas storage", "natural gas storage"]
+      fa: ["قیمت نفت", "نفت خام", "بازار نفت", "تولید نفت", "صادرات نفت", اوپک, "گاز طبیعی",
+           "ذخایر نفت", کامودیتی, "بازار کالا", "قیمت بنزین", "قیمت گاز"]
+  - id: stocks
+    name_en: Stocks
+    name_fa: سهام
+    hashtag: سهام
+    icon: 📈
+    weight: 60
+    price_move_min_percent: 5
+    keywords:
+      en: [stocks, shares, equities, "stock market*", "stock exchange", nyse, "wall street", earnings,
+           dividend*, buyback*, "market cap", "market capitalization", ipo, ipos, "stock split",
+           "regulation nms", "tokenized stock*", "equity market*"]
+      fa: [سهام, "بازار سهام", "وال‌استریت", "وال استریت", بورس, "سود سهام", "عرضهٔ اولیه", "عرضه اولیه",
+           "بازار سرمایه"]
+  - id: indices
+    name_en: Indices
+    name_fa: شاخص‌ها
+    hashtag: شاخص_بورس
+    icon: 📈
+    weight: 55
+    price_move_min_percent: 1.5
+    keywords:
+      en: ["stock index", "stock indices", "major indices", "stock futures", "index futures",
+           "european indices", "us indices", "us stocks", "european stocks", "asian stocks",
+           "european equities"]
+      fa: ["شاخص بورس", "شاخص‌های بورس", "شاخص سهام", "شاخص‌های سهام", "بورس‌های اروپا",
+           "بورس‌های آسیا"]
+  - id: bonds
+    name_en: Bonds
+    name_fa: اوراق قرضه
+    hashtag: اوراق_قرضه
+    icon: 🏛
+    weight: 55
+    price_move_min_percent: 2
+    keywords:
+      en: [bond, bonds, treasuries, "treasury yield*", "bond yield*", "10-year yield", "10-year note",
+           "treasury auction", gilts, gilt, bund, bunds, jgb, jgbs, "yield curve", "sovereign debt"]
+      fa: ["اوراق قرضه", "اوراق خزانه", "بازده اوراق"]
+  - id: macro
+    name_en: Macro & central banks
+    name_fa: اقتصاد کلان
+    hashtag: اقتصاد_جهانی
+    icon: 📊
+    weight: 70
+    price_move_min_percent: 5
+    keywords:
+      en: [fed, fomc, "federal reserve", ecb, "european central bank", "bank of england", boe, boj,
+           "bank of japan", pboc, rba, rbnz, snb, "bank of canada", boc, "central bank*",
+           "monetary policy", "interest rate*", "rate hike*", "rate cut*", "rate decision",
+           inflation, cpi, hicp, ppi, pce, "consumer price*", "producer price*", gdp, "gross domestic product",
+           payroll*, "nonfarm", unemployment, "jobless claims", "jobless rate", "job vacancy", "job openings",
+           "labour cost*", "labor cost*", "retail sales", "industrial production", "production in construction",
+           "durable goods", "new home sales", "existing home sales", "housing starts", pmi, ism,
+           "consumer confidence", "consumer sentiment", "trade balance", "trade deficit", "trade in goods",
+           "current account", recession, tariff*, "government debt", "economic outlook", "economic growth",
+           "economic projections", "euro area", eurozone, "quantitative tightening", "quantitative easing",
+           "personal income", "balance of payments", "capital buffer*"]
+      fa: ["فدرال رزرو", "بانک مرکزی", "بانک‌های مرکزی", "بانک انگلستان", "بانک ژاپن", "نرخ بهره",
+           "سیاست پولی", تورم, "تولید ناخالص داخلی", "نرخ بیکاری", بیکاری, "رشد اقتصادی", "رکود اقتصادی",
+           تعرفه*, "تراز تجاری", "منطقه یورو", "منطقهٔ یورو", "شاخص قیمت مصرف‌کننده", "اقتصاد آمریکا",
+           "اقتصاد بریتانیا", "اقتصاد چین", "بدهی دولت"]
+
+assets:
+  # ------------------------------------------------------------------ crypto
+  - {symbol: BTC, market: crypto, name_en: Bitcoin, name_fa: بیت‌کوین, hashtag: بیت_کوین, keywords: {fa: [بیتکوین]}}
+  - {symbol: ETH, market: crypto, name_en: Ethereum, name_fa: اتریوم, hashtag: اتریوم, keywords: {en: [ether], fa: [اتر]}}
+  - {symbol: USDT, market: crypto, name_en: Tether, name_fa: تتر, hashtag: تتر}
+  - {symbol: USDC, market: crypto, name_en: USD Coin, name_fa: یو‌اس‌دی‌سی, hashtag: USDC}
+  - {symbol: BNB, market: crypto, name_en: BNB Chain, name_fa: بی‌ان‌بی, hashtag: BNB}
+  - {symbol: SOL, market: crypto, name_en: Solana, name_fa: سولانا, hashtag: سولانا, ambiguous: true}
+  - {symbol: XRP, market: crypto, name_en: XRP, name_fa: ریپل, hashtag: ریپل, keywords: {en: [ripple]}}
+  - {symbol: DOGE, market: crypto, name_en: Dogecoin, name_fa: دوج‌کوین, hashtag: دوج_کوین, ambiguous: true}
+  - {symbol: ADA, market: crypto, name_en: Cardano, name_fa: کاردانو, hashtag: کاردانو, ambiguous: true}
+  - {symbol: TRX, market: crypto, name_en: Tron network, name_fa: ترون, hashtag: ترون}
+  - {symbol: AVAX, market: crypto, name_en: Avalanche network, name_fa: آوالانچ, hashtag: آوالانچ}
+  - {symbol: LINK, market: crypto, name_en: Chainlink, name_fa: چین‌لینک, hashtag: چین_لینک, ambiguous: true}
+  - {symbol: DOT, market: crypto, name_en: Polkadot, name_fa: پولکادات, hashtag: پولکادات, ambiguous: true}
+  - {symbol: TON, market: crypto, name_en: Toncoin, name_fa: تون‌کوین, hashtag: تون_کوین, ambiguous: true}
+  - {symbol: ZEC, market: crypto, name_en: Zcash, name_fa: زی‌کش, hashtag: زی_کش}
+  - {symbol: LTC, market: crypto, name_en: Litecoin, name_fa: لایت‌کوین, hashtag: لایت_کوین}
+  - {symbol: SHIB, market: crypto, name_en: Shiba Inu, name_fa: شیبا, hashtag: شیبا}
+  - {symbol: NEAR, market: crypto, name_en: NEAR Protocol, name_fa: نیر پروتکل, hashtag: نیر, ambiguous: true}
+  - {symbol: ONE, market: crypto, name_en: Harmony blockchain, name_fa: هارمونی وان, hashtag: هارمونی, ambiguous: true}
+  - {symbol: GAS, market: crypto, name_en: NeoGas, name_fa: نئوگس, hashtag: نئوگس, ambiguous: true}
+  # ------------------------------------------------------------------ forex
+  - {symbol: EUR/USD, market: forex, name_en: Euro to dollar, name_fa: یورو به دلار, hashtag: یورو_دلار, symbols: [EURUSD]}
+  - {symbol: GBP/USD, market: forex, name_en: Pound to dollar, name_fa: پوند به دلار, hashtag: پوند_دلار, symbols: [GBPUSD]}
+  - {symbol: USD/JPY, market: forex, name_en: Dollar to yen, name_fa: دلار به ین, hashtag: دلار_ین, symbols: [USDJPY]}
+  - {symbol: USD/CHF, market: forex, name_en: Dollar to franc, name_fa: دلار به فرانک, hashtag: دلار_فرانک, symbols: [USDCHF]}
+  - {symbol: AUD/USD, market: forex, name_en: Aussie to dollar, name_fa: دلار استرالیا, hashtag: دلار_استرالیا, symbols: [AUDUSD]}
+  - {symbol: USD/CAD, market: forex, name_en: Dollar to loonie, name_fa: دلار کانادا, hashtag: دلار_کانادا, symbols: [USDCAD]}
+  - {symbol: USD/CNY, market: forex, name_en: Dollar to yuan, name_fa: دلار به یوان, hashtag: یوان, symbols: [USDCNY, USDCNH, USD/ CNY]}
+  - {symbol: DXY, market: forex, name_en: Dollar index, name_fa: شاخص دلار, hashtag: شاخص_دلار}
+  # ------------------------------------------------------------------ metals and energy
+  - {symbol: XAU, market: metals, name_en: Gold, name_fa: طلا, hashtag: طلا, symbols: [XAUUSD, XAU/USD]}
+  - {symbol: XAG, market: metals, name_en: Silver, name_fa: نقره, hashtag: نقره, symbols: [XAGUSD, XAG/USD]}
+  - {symbol: WTI, market: energy, name_en: WTI crude, name_fa: نفت آمریکا, hashtag: نفت_آمریکا}
+  - {symbol: BRENT, market: energy, name_en: Brent, name_fa: نفت برنت, hashtag: نفت_برنت, keywords: {fa: [برنت]}}
+  # ------------------------------------------------------------------ indices and big stocks
+  - {symbol: SPX, market: indices, name_en: S&P 500, name_fa: اس‌اندپی ۵۰۰, hashtag: اس_اند_پی, keywords: {en: ["s&p"], fa: ["اس اند پی"]}}
+  - {symbol: NDX, market: indices, name_en: Nasdaq, name_fa: نزدک, hashtag: نزدک}
+  - {symbol: DJI, market: indices, name_en: Dow Jones Industrial, name_fa: داوجونز, hashtag: داوجونز, keywords: {en: ["the dow", "dow jones"], fa: ["داو جونز"]}}
+  - {symbol: DAX, market: indices, name_en: German DAX, name_fa: دکس آلمان, hashtag: دکس}
+  - {symbol: NKY, market: indices, name_en: Nikkei, name_fa: نیکی ژاپن, hashtag: نیکی}
+  - {symbol: NVDA, market: stocks, name_en: Nvidia, name_fa: انویدیا, hashtag: انویدیا}
+  - {symbol: AAPL, market: stocks, name_en: Apple Inc, name_fa: سهام اپل, hashtag: اپل}
+  - {symbol: TSLA, market: stocks, name_en: Tesla, name_fa: تسلا, hashtag: تسلا}
+  - {symbol: MSFT, market: stocks, name_en: Microsoft, name_fa: مایکروسافت, hashtag: مایکروسافت}
+  - {symbol: MSTR, market: stocks, name_en: MicroStrategy, name_fa: مایکرواستراتژی, hashtag: مایکرواستراتژی}

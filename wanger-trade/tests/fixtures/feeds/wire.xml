@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0" xmlns:media="http://search.yahoo.com/mrss/">
+<channel>
+<title>Example Wire</title>
+<link>https://wire.example/</link>
+<item>
+  <title><![CDATA[Eurozone inflation eases to 2.1% in November]]></title>
+  <link>https://www.wire.example/news/euro-inflation?utm_source=rss&amp;at_medium=RSS</link>
+  <guid isPermaLink="false">wire-1</guid>
+  <description><![CDATA[<p>Annual inflation in the <b>euro area</b> fell to 2.1%.</p><script>alert(1)</script>]]></description>
+  <pubDate>Fri, 18 Dec 2026 11:00:00 GMT</pubDate>
+  <category>Economy</category>
+  <media:thumbnail url="https://img.wire.example/euro.jpg"/>
+</item>
+<item>
+  <title>Bitcoin ETFs take in $1.2 billion in a week</title>
+  <link>https://www.wire.example/news/etf-flows</link>
+  <guid isPermaLink="false">wire-2</guid>
+  <description>Spot funds saw a third week of inflows.</description>
+  <pubDate>Fri, 18 Dec 2026 10:30:00 GMT</pubDate>
+</item>
+<item>
+  <title>Old story: crude oil inventories fell last month</title>
+  <link>https://www.wire.example/news/old</link>
+  <guid isPermaLink="false">wire-3</guid>
+  <pubDate>Tue, 01 Dec 2026 10:30:00 GMT</pubDate>
+</item>
+</channel></rss>

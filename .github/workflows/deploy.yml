@@ -4,9 +4,9 @@ name: Deploy kit
 # the image builds and starts on arm64 too — Oracle's free machines are ARM (Ampere A1).
 on:
   push:
-    paths: ["deploy/**", "wanger-news/Dockerfile", "wanger-news/pyproject.toml", "wanger-sports/Dockerfile", "wanger-sports/pyproject.toml", "wanger-rap-news/Dockerfile", "wanger-rap-news/pyproject.toml", "wanger-gaming/Dockerfile", "wanger-gaming/pyproject.toml", ".github/workflows/deploy.yml"]
+    paths: ["deploy/**", "wanger-news/Dockerfile", "wanger-news/pyproject.toml", "wanger-sports/Dockerfile", "wanger-sports/pyproject.toml", "wanger-rap-news/Dockerfile", "wanger-rap-news/pyproject.toml", "wanger-gaming/Dockerfile", "wanger-gaming/pyproject.toml", "wanger-trade/Dockerfile", "wanger-trade/pyproject.toml", ".github/workflows/deploy.yml"]
   pull_request:
-    paths: ["deploy/**", "wanger-news/Dockerfile", "wanger-news/pyproject.toml", "wanger-sports/Dockerfile", "wanger-sports/pyproject.toml", "wanger-rap-news/Dockerfile", "wanger-rap-news/pyproject.toml", "wanger-gaming/Dockerfile", "wanger-gaming/pyproject.toml", ".github/workflows/deploy.yml"]
+    paths: ["deploy/**", "wanger-news/Dockerfile", "wanger-news/pyproject.toml", "wanger-sports/Dockerfile", "wanger-sports/pyproject.toml", "wanger-rap-news/Dockerfile", "wanger-rap-news/pyproject.toml", "wanger-gaming/Dockerfile", "wanger-gaming/pyproject.toml", "wanger-trade/Dockerfile", "wanger-trade/pyproject.toml", ".github/workflows/deploy.yml"]
 
 permissions:
   contents: read
@@ -34,7 +34,11 @@ jobs:
             docker compose -f deploy/docker-compose.yml config -q
           WANGER_ENV_DIR=/tmp/env COMPOSE_PROFILES=wanger-sports,wanger-rap-news \
             docker compose -f deploy/docker-compose.yml config -q
-          WANGER_ENV_DIR=/tmp/env COMPOSE_PROFILES=wanger-sports,wanger-rap-news,wanger-gaming \
+          WANGER_ENV_DIR=/tmp/env COMPOSE_PROFILES=wanger-gaming \
+            docker compose -f deploy/docker-compose.yml config -q
+          WANGER_ENV_DIR=/tmp/env COMPOSE_PROFILES=wanger-trade \
+            docker compose -f deploy/docker-compose.yml config -q
+          WANGER_ENV_DIR=/tmp/env COMPOSE_PROFILES=wanger-sports,wanger-rap-news,wanger-gaming,wanger-trade \
             docker compose -f deploy/docker-compose.yml config -q
 
   arm64:
@@ -56,3 +60,6 @@ jobs:
           docker build -q -t wanger-gaming:arm64 wanger-gaming
           docker run --rm wanger-gaming:arm64 validate-config
           docker run --rm wanger-gaming:arm64 --help | grep -q serve
+          docker build -q -t wanger-trade:arm64 wanger-trade
+          docker run --rm wanger-trade:arm64 validate-config
+          docker run --rm wanger-trade:arm64 --help | grep -q serve
