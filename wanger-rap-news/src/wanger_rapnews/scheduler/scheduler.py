@@ -6,11 +6,13 @@
 - webhook mode: the webhook is registered again when getWebhookInfo shows it missing (the
   GitHub Actions fallback removes it to read getUpdates while the server is down)
 - old updates, logs and finished jobs are purged once a day
+- Phase 5: ``steps`` — the daily brief and the weekly report (each due by its own clock)
 """
 
 from __future__ import annotations
 
 import logging
+from collections.abc import Awaitable, Callable
 from datetime import datetime, timedelta
 from typing import Any
 
@@ -69,6 +71,9 @@ class Scheduler:
         self._notifier = notifier
         self._clock = clock
         self._id = worker_id
+        #: Phase 5: periodic steps (the daily brief, the weekly report), each due by its own
+        #: clock; one failing never stops the housekeeping (set by runtime.py)
+        self.steps: list[tuple[str, Callable[[], Awaitable[Any]]]] = []
 
     async def tick(self) -> dict[str, Any]:
         now = self._clock.now()
@@ -82,6 +87,12 @@ class Scheduler:
             out["stuck_jobs"] = await self.requeue_stuck()
             out["webhook"] = await self.check_webhook()
             out["purged"] = await self.purge()
+            for name, step in self.steps:
+                try:
+                    out[name] = await step()
+                except Exception:  # a report never stops the housekeeping
+                    log.exception("scheduler step %s failed", name)
+                    out[name] = "error"
         finally:
             async with self._db.tx() as repos:
                 await repos.locks.release(SCHEDULER_LOCK, self._id)

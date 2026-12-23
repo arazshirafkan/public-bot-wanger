@@ -1,0 +1,14 @@
+{#- The daily brief in the Russian channel (Phase 5, D-44, D-26): the same layout as
+    daily.fa.html.j2 — only news the channel already published, with its status and source
+    (golden rule 4). Autoescaped. Variables: title, date, lines (n, headline, url, status,
+    source), cta_text, destination_username. -#}
+<b>{{ title }}</b>
+{{ date }}
+{% for line in lines %}
+{{ line.n }}. {% if line.url %}<a href="{{ line.url }}">{{ line.headline }}</a>{% else %}{{ line.headline }}{% endif %}
+📌 {{ line.status }} · 📰 {{ line.source }}
+{% endfor %}
+{{ cta_text }}
+{%- if destination_username %}
+@{{ destination_username }}
+{%- endif %}
