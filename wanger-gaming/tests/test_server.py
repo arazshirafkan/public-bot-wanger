@@ -70,15 +70,17 @@ async def test_serve_runs_beats_and_clears_the_heartbeat_when_stopped(
         harness.engine,
         clock=harness.clock,
         out=harness.output.append,
-        interval_seconds=0.01,
-        heartbeat_seconds=0.01,
+        interval_seconds=2,
+        heartbeat_seconds=60,
     )
     task = asyncio.create_task(server.run())
     async with asyncio.timeout(20):
-        while server.runs < 2:  # noqa: ASYNC110 — a counter of the code under test
+        while server.runs < 1:  # noqa: ASYNC110 — a counter of the code under test
             await asyncio.sleep(0.01)
     async with harness.repos() as repos:
         assert alive(await read_heartbeat(repos), harness.clock.now(), 5)
+    # Both loops are asleep now. Cancelling in the middle of a query can hang aiosqlite's close for
+    # ever; tests/test_postgres.py checks that case with the driver the server really uses.
     task.cancel()
     with pytest.raises(asyncio.CancelledError):
         await task

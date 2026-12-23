@@ -6,6 +6,7 @@ from __future__ import annotations
 import asyncio
 import os
 from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from datetime import timedelta
 
 import pytest
@@ -17,6 +18,9 @@ from wanger_gaming.db.engine import create_engine
 from wanger_gaming.db.repositories import ORIGINAL_LANGUAGE, Repositories
 from wanger_gaming.db.tables import Article, PublishedPost
 from wanger_gaming.domain.enums import ChannelRole, RunStatus, Stage
+from wanger_gaming.serve import Server
+from wanger_gaming.services.pipeline import Deps
+from wanger_gaming.services.server import read_heartbeat
 
 from .conftest import (
     MIXED_URL,
@@ -157,3 +161,28 @@ async def test_only_one_of_many_concurrent_post_claims_wins(pg_harness: Harness)
 
     results = await asyncio.gather(*(claim(i) for i in range(8)))
     assert sum(results) == 1
+
+
+async def test_the_server_stops_cleanly_in_the_middle_of_its_work(pg_harness: Harness) -> None:
+    @asynccontextmanager
+    async def factory() -> AsyncIterator[Deps]:
+        yield pg_harness.deps()
+
+    for delay in (0.0, 0.005, 0.02, 0.05, 0.1, 0.2):
+        server = Server(
+            pg_harness.config,
+            factory,
+            pg_harness.engine,
+            clock=pg_harness.clock,
+            out=pg_harness.output.append,
+            interval_seconds=0.01,
+            heartbeat_seconds=0.01,
+        )
+        task = asyncio.create_task(server.run())
+        await asyncio.sleep(delay)
+        task.cancel()
+        async with asyncio.timeout(15):
+            with pytest.raises(asyncio.CancelledError):
+                await task
+        async with pg_harness.repos() as repos:
+            assert await read_heartbeat(repos) is None  # GitHub Actions takes over at once
