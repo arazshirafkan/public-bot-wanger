@@ -8,7 +8,7 @@
 | ۲ | منابع عمومی (RSS/وب)، فیلتر ارتباط با رپ هر زبان، ترجمه، خلاصه، REWRITE/SUMMARIZE/SMART واقعی (Gemini)، فرهنگ اصطلاحات؛ به درخواست مالک: هر زبان یک کانال (D-26) | ✅ ساخته شد و مالک تأیید کرد (۱۴۰۵/۱۰/۰۲) |
 | ۳ | استخراج موجودیت‌ها، Story Clustering با pgvector، تکراری معنایی، تأیید چندمنبعی، Claim/Evidence | ✅ ساخته شد (۱۴۰۵/۱۰/۰۲؛ مالک: «تا فاز آخر بسازش») |
 | ۴ | خبر فوری، امتیاز اهمیت، ترند، Timeline هنرمند، Release و Diss Intelligence | ✅ ساخته شد (۱۴۰۵/۱۰/۰۲؛ مالک: «تا فاز آخر بسازش») |
-| ۵ | بازبینی کامل با سطح هر دسته، سیستم اصلاحیه، گزارش روزانه/هفتگی، آمار، سلامت منابع | فقط طراحی |
+| ۵ | بازبینی کامل با سطح هر دسته، سیستم اصلاحیه، گزارش روزانه/هفتگی، آمار، سلامت منابع | ✅ ساخته شد (۱۴۰۵/۱۰/۰۲؛ مالک: «تا فاز آخر بسازش») |
 | ۶ | داشبورد وب، چند مقصد و مسیریابی، زبان‌های بیشتر (فاز ۲: یک کانال برای هر زبان)، اتصال به «بات مادر» | فقط طراحی |
 
 ## فاز ۱ — چه ساخته شد
@@ -85,6 +85,45 @@
   `/disses` و `/beef`.
 - **دیتابیس:** مهاجرت `0005`، افزودنی: دو جدول تازه (`trending_topics` و `disses`)، به‌علاوهٔ
   `events.importance_details` و `breaking_at` روی پست‌ها و خبرها.
+
+## فاز ۵ — چه ساخته شد
+
+- **سطح بازبینی هر دسته** (D-42): خودکار، نیمه‌خودکار یا دستی، در `pipeline.yaml` یا با `/review`.
+  - خبری با چند دسته سخت‌گیرانه‌ترین سطح را می‌گیرد.
+  - خبر نیمه‌خودکار کارت می‌گیرد و اگر تا `semi_delay_minutes` (۳۰ دقیقه) کسی رد نکند، خودش منتشر می‌شود.
+  - دسته‌های حساس (مرگ، بازداشت، حقوقی، آزادی از بازداشت، آسیب) همیشه دستی‌اند (🔒، قانون طلایی ۸).
+  - در شروع `controversy` نیمه‌خودکار است.
+- **سیستم اصلاحیه** (D-43): `/correct <id> edit|delete|<متن>` و `/corrections`.
+  - ویرایش در جای خود پیام؛ اگر تلگرام نپذیرد، طبق `edit_fallback` کانال یا «⚠️ اصلاح خبر» یا فقط ثبت.
+  - حذف تا ۴۸ ساعت (محدودیت تلگرام). بعد از آن یک یادداشت «این خبر از سوی کانال پس گرفته شد».
+  - یادداشت «⚠️ اصلاح خبر» زیر خبر، با منبع اصلی.
+  - خبر پس‌گرفته دیگر ویرایش نمی‌شود و در گزارش روزانه نمی‌آید.
+- **گزارش روزانه «🎤 Wanger Persian Rap Daily»** (D-44): هر کانال ساعت ۲۱ به وقت خودش.
+  - تاریخ شمسی برای کانال فارسی و میلادی برای روسی.
+  - هر رویداد یک خط: تیتر، «📌»، منبع، و لینک به پیام خودِ کانال.
+  - روزی یک بار (کلید `daily:<chat>:<تاریخ>`). کمتر از ۳ خبر یعنی آن روز گزارشی نیست.
+  - دستورها: `/daily preview|send|status` و `/settings daily`.
+- **گزارش هفتگی** (D-45): جمعه ساعت ۲۰ به وقت تهران، فقط برای ادمین‌ها: آمار، مهم‌ترین خبرها، هنرمندان پرخبر، آثار،
+  دیس‌ها و سلامت منابع. دستورها: `/weekly [send]` و `/settings weekly`.
+- **آمار و سلامت منابع** (D-46): `/analytics [روز]` و `/sourcehealth` (⚠️ خطای پشت‌سرهم، 💤 منبع بی‌خبر).
+- **دیتابیس:** مهاجرت `0006`، افزودنی: جدول `corrections`، به‌علاوهٔ `auto_approve_at` و `withdrawn_at` روی پست‌ها
+  و خبرها (۳۳ جدول).
+
+## معیارهای پذیرش فاز ۵ (مشخصات §۱۱)
+
+| # | نیاز فاز ۵ | چطور بررسی شد |
+|---|---|---|
+| ۱ | سطح بازبینی Automatic / Semi-Automatic / Manual برای هر دسته | `test_a_semi_post_waits_for_a_veto_then_goes_out_by_itself`، `test_a_rejected_or_approved_semi_post_is_decided_by_the_admin`، `test_review_levels_change_but_sensitive_categories_stay_manual`، `test_a_semi_article_goes_out_after_the_delay_and_can_be_corrected`، `test_the_strictest_category_wins_and_sensitive_ones_are_always_manual` |
+| ۲ | خبر حساس همیشه با بازبینی انسانی (قاعدهٔ ۸) | `test_a_sensitive_category_cannot_be_configured_below_manual`، `test_review_levels_change_but_sensitive_categories_stay_manual` (🔒)، `test_a_level_only_adds_review` |
+| ۳ | Correction: Edit | `test_correct_edit_rewrites_the_published_message`، `test_a_semi_article_goes_out_after_the_delay_and_can_be_corrected` |
+| ۴ | ویرایش ناموفق ← fallback قابل تنظیم (Log یا «⚠️ اصلاح خبر»؛ مشخصات §۴) | `test_a_refused_edit_falls_back_as_the_channel_says` |
+| ۵ | Correction: Delete (و محدودیت ۴۸ ساعت) | `test_delete_within_48_hours_removes_the_news_for_good`، `test_delete_after_48_hours_is_a_withdrawal_note` |
+| ۶ | «⚠️ اصلاح خبر» با منبع اصلی (قاعدهٔ ۴) | `test_a_note_goes_under_the_news_with_its_source` |
+| ۷ | ورودی ادمین معتبرسنجی و متن بریده نمی‌شود | `test_correct_refuses_unpublished_news_and_bad_input`، `test_correct_arguments`، `test_a_long_correction_reaches_the_service_whole` |
+| ۸ | Daily Brief «🎤 Wanger Persian Rap Daily»، یک بار در روز | `test_the_daily_brief_lists_the_days_news_once`، `test_too_few_news_means_no_brief_and_withdrawn_news_is_left_out`، `test_the_admins_switch_stops_the_brief`، `test_jalali_dates_round_trip`، `test_one_line_per_event_the_most_important_first` |
+| ۹ | Weekly Report | `test_the_weekly_report_goes_to_the_admins_once` |
+| ۱۰ | Analytics پایه و Source Health | `test_analytics_and_source_health`، `test_source_health_warns_about_a_failing_site` |
+| ۱۱ | مهاجرت افزودنی، بالا و پایین | `test_migrations_on_an_empty_sqlite_database`، `test_migrations_on_an_empty_postgres_database` (بدون drift با مدل‌ها) |
 
 ## معیارهای پذیرش فاز ۴ (مشخصات §۱۱)
 
@@ -238,7 +277,19 @@
   مستقل به ستون می‌رود، ولی یک بررسی واژه‌ای (مثل «به‌زودی» و «soon») می‌تواند آن را محکم‌تر کند.
 - **فاز ۴:** ادمین هنوز نمی‌تواند فیلدهای یک اثر را دستی درست کند (مثل `/release a12 date …`)؛ فعلاً فقط از
   منبع‌ها پر می‌شوند.
-- **فاز ۴:** متن `/help` به ۳۰۰۷ نویسه از سقف ۴۰۹۶ رسیده؛ دستورهای فاز ۵ و ۶ راهنما را چندبخشی می‌کنند.
+- **فاز ۴:** متن `/help` به ۳۰۰۷ نویسه از سقف ۴۰۹۶ رسیده؛ دستورهای فاز ۵ و ۶ راهنما را چندبخشی می‌کنند. (فاز ۵:
+  ۳۷۱۷ نویسه. اگر از ۴۰۹۶ بگذرد، `split_reply` آن را در چند پیام می‌فرستد.)
+- **فاز ۵:** مهلت نیمه‌خودکار در چرخهٔ worker بررسی می‌شود. اگر سرور خاموش باشد و فقط پشتیبان GitHub Actions کار کند،
+  انتشار ممکن است تا فاصلهٔ اجرای آن (حدود ۵ دقیقه) دیرتر شود.
+- **فاز ۵:** بعد از `/correct … edit` متن ادمین متن خبر است. ویرایش بعدی منبع آن را عوض نمی‌کند (ثبت می‌شود)، تا
+  اصلاح ادمین گم نشود. ادمین می‌تواند دوباره `/correct … edit` بفرستد.
+- **فاز ۵:** خبری که در چند پیام منتشر شده، فقط وقتی در جای خود ویرایش می‌شود که شمار و نوع پیام‌هایش عوض نشود.
+  وگرنه طبق `edit_fallback` عمل می‌شود.
+- **فاز ۵:** تغییر سطح با `/review` فقط روی خبرهای تازه اثر دارد. خبر منتظر، سطحی را که گرفته نگه می‌دارد.
+- **فاز ۵:** ترتیب گزارش روزانه با امتیاز اهمیت فاز ۴ است. بدون کلید Gemini همهٔ امتیازها صفرند و ترتیب، ترتیب
+  انتشار است.
+- **فاز ۵:** اگر ارسال گزارش هفتگی وسط کار خطا بدهد، آن هفته دوباره فرستاده نمی‌شود (نشانگر اول ثبت می‌شود).
+  `/weekly send` همیشه هست.
 - فرهنگ اصطلاحات فقط برای فارسی است؛ اگر کانال روسی هم فرهنگ بخواهد، یک فهرست برای هر زبان (D-23).
 - `/status` درخواست خودش را هم «پردازش‌نشده» می‌شمارد (فقط ظاهری).
 - `views` و `forwards` خالی می‌مانند تا یک Telegram Client (MTProto) اضافه شود (فقط با تصمیم مالک؛ §۴).

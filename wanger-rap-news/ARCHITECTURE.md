@@ -73,17 +73,17 @@ of record; Redis is optional and only wakes processes and paces sends (D-03).
 | `core/` | copies of Wanger's shared core (D-01): Bot API client, Telegram types, safe HTML, text, SimHash, chat refs, heartbeat, JSON logs, DB base | client only |
 | `config/` | `pipeline.yaml`, `classification.yaml`, `languages.yaml` (D-26), `terminology.yaml` (D-23) → pydantic models; `settings.py`: env (`WANGER_RAPNEWS_*`) | files |
 | `ingestion/` | inbox + `TelegramIngestionAdapter` (polling, webhook), extract, links, album buffer, ingest guard | DB |
-| `processing/` | normalize, dedup, classify, verification, transform, pipeline, review, deletions; Phase 3 pure modules `similarity.py`, `independence.py`, `claims.py`, `facts.py`; Phase 4 pure modules `importance.py`, `trending.py`, `releases.py`, `disses.py` | pure + services |
+| `processing/` | normalize, dedup, classify, verification, transform, pipeline, review, deletions; Phase 3 pure modules `similarity.py`, `independence.py`, `claims.py`, `facts.py`; Phase 4 pure modules `importance.py`, `trending.py`, `releases.py`, `disses.py`; Phase 5 pure modules `review_levels.py`, `digest.py` | pure + services |
 | `ai/` | `AIProvider` port, `GeminiProvider` (Phase 2), `NoAIProvider`, `FakeAIProvider`, versioned prompts, post-check, `AIService` (retries, budget, `ai_runs`; Phase 3: the embedding budget), terminology | provider |
 | `intelligence/` | Phase 3: `items.py` (a post or an article as one shape), `events.py` (embedding, clustering, semantic duplicates), `facts.py` (the facts job: registry, claims, evidence), `status.py` (verdicts, the event line, conflicts, raised lines, publisher hooks); Phase 4 `rap.py` (importance, breaking news, disses, releases; `TrendService`) | DB, AI |
 | `sources/` | Phase 2: SSRF guard, safe fetcher, robots.txt, feed and page parsers, URL canonicalisation, the collector | web |
-| `publishing/` | entities → HTML, caption/text fitting, Jinja2 templates, send planner, publisher, edits | Telegram |
-| `storage/` | SQLAlchemy models (32 tables), repositories (all SQL: `repositories.py`, Phase 3 `repositories_intel.py`), `Database` | DB |
-| `bot/` | middleware chain (private only → admins only), router, commands (`channels.py`, Phase 2 `sources.py`, Phase 3 `intel.py`, Phase 4 `rap.py`), keyboards, notices | Telegram |
+| `publishing/` | entities → HTML, caption/text fitting, Jinja2 templates, send planner, publisher, edits; Phase 5 `corrections.py` (/correct), `daily.py` (the daily brief) | Telegram |
+| `storage/` | SQLAlchemy models (33 tables), repositories (all SQL: `repositories.py`, Phase 3 `repositories_intel.py`, Phase 5 `repositories_review.py`), `Database` | DB |
+| `bot/` | middleware chain (private only → admins only), router, commands (`channels.py`, Phase 2 `sources.py`, Phase 3 `intel.py`, Phase 4 `rap.py`, Phase 5 `editorial.py`), keyboards, notices | Telegram |
 | `destinations.py` | Phase 2 (D-26): the channel of each language, the chat a post was published in | DB |
-| `workers/`, `scheduler/` | job runner (backoff + jitter, dead letters), worker loop, housekeeping | DB |
+| `workers/`, `scheduler/` | job runner (backoff + jitter, dead letters), worker loop, housekeeping; Phase 5: the scheduler's periodic `steps` (daily brief, weekly report) | DB |
 | `api/` | FastAPI: `GET/HEAD /health`, `POST /telegram/webhook`; docs pages off | HTTP |
-| `observability/` | stats, heartbeats, health | DB |
+| `observability/` | stats, heartbeats, health; Phase 5 `reports.py` (/analytics, /sourcehealth, the weekly report) | DB |
 | `runtime.py` | the only composition root; `serve.py` runs the roles; `cli.py` | — |
 
 Pure modules have no I/O and are unit-tested directly; services get ports (`ports.py`: `BotApi`,
@@ -195,6 +195,33 @@ added, D-16).
 - **Disses** (D-41): a row per event whose claims say diss / beef; «تأییدنشده» unless that claim
   is official or confirmed; sides only as the text names them.
 
+### 3.4 Phase 5: review levels, corrections, the daily brief and reports
+
+- **Review levels** (D-42): the pipeline's last transaction (posts and articles alike) takes the
+  strictest level of the item's categories (`processing/review_levels.py`; `/review` changes in
+  `settings`). `manual` adds a review reason. `semi`, when nothing else holds the item, makes it
+  `pending_review` with `auto_approve_at`. The worker's cycle (`approve_due`, before the jobs)
+  approves what nobody decided by then, through the same path as an admin's ✅. Sensitive
+  categories are always manual.
+- **Corrections** (D-43): `CorrectionService` (`publishing/corrections.py`) resolves the item and
+  the chat it went to, writes a `corrections` row, then:
+  - **edit:** stores the admin's text in `meta.correction` (the composers use it from now on) and
+    edits in place under `correct:<id>`. On a refusal it follows the channel's `edit_fallback`: a
+    reply «⚠️ اصلاح خبر» under `correction:<item>:c<id>`, or only a log.
+  - **delete:** `deleteMessages` within 48 hours, else a withdrawal note under `withdraw:<id>`.
+  - **note:** a reply under `note:<id>`.
+
+  A withdrawn item (`withdrawn_at`) is skipped by every later edit (source edits, the «📌» line,
+  «🚨») and by the brief.
+- **Daily brief** (D-44): a scheduler step (`DailyBriefService.tick`) checks every active
+  destination's local time. When it is due, the brief reads the channel's own sends since its last
+  brief (`published_posts` of kind post / article). It writes one line per event (the event's
+  importance first), then claim → send → record under `daily:<chat>:<local date>:0` (kind
+  `daily`, so the loop guard knows the bot's own message).
+- **Reports** (D-45, D-46): `ReportService` reads only the database. The weekly report is a
+  scheduler step to the admins (marker `weekly.last`); `/analytics` and `/sourcehealth` answer
+  on demand.
+
 ## 4. Telegram Bot API limitations (and the legal way around each)
 
 Checked against the official Bot API documentation and Bot FAQ. Nothing here uses an unofficial
@@ -257,6 +284,17 @@ Gemini API documentation):
 | Release dates in news are often partial («جمعه»، «ماه آینده») | Only full dates are read; partial ones stay as written in the evidence, never completed | — |
 | Platform links are read from the post's text and text links only | Buttons (inline keyboards) of forwarded posts are not read | — |
 
+**Phase 5: limits of corrections, the brief and the review timer:**
+
+| Limitation | What the bot does | Legal way forward |
+|---|---|---|
+| `deleteMessage` / `deleteMessages` work only on messages sent less than 48 hours ago (Bot API) | `/correct … delete` deletes within `corrections.delete_max_hours` (≤ 48); after that it publishes a «⚠️ اصلاح خبر» withdrawal note under the news and records it as withdrawn | An admin of the channel deletes the old message by hand in the Telegram app |
+| Editing a message can be refused (e.g. the message was deleted, or its type cannot carry the new text) | The channel's `edit_fallback`: a «⚠️ اصلاح خبر» reply with the right text, or only a log plus a message to the admin (default `log`) | `/destination edit_fallback correction`; or `/correct <id> <text>` by hand |
+| An edited message shows Telegram's "edited" mark, and subscribers get no notification of an edit | A correction edit is visible as "edited"; for a change readers must notice, the admin sends a note (`/correct <id> <text>`) | — |
+| A bot cannot schedule a message on Telegram's side | The brief and the semi-automatic timer run on the bot's own clock: the scheduler's tick (about a minute) and the worker's cycle (seconds) | — |
+| The brief links to the channel's own messages; a private channel's `t.me/c/…` links open only for its members | Public channels get `t.me/<name>/<id>` | Give the channel a username |
+| One message holds at most 4096 characters | The brief drops its least important lines until it fits; the help text is split into several messages (`split_reply`) if it ever grows past the limit | — |
+
 **`TelegramIngestionAdapter`** (`ingestion/adapter.py`): `BotApiPolling` and `BotApiWebhook` today. A
 Telegram Client (MTProto) adapter would be one more class writing into `telegram_updates`
 (`via="mtproto"`) and filling `views` / `forwards`; nothing after the inbox changes. It needs the
@@ -311,7 +349,12 @@ line and origins, the track, first seen), `events.importance_details`, `breaking
 `telegram_posts` and `articles`. Works keep their release evidence and per-field verdicts in
 `facts`.
 
-**Phase 5+ (design only; spec §6):** `corrections` (edit / delete / «⚠️ اصلاح خبر» history).
+**Phase 5** (migration `0006`, additive): `corrections` (the item, kind edit / delete / note /
+source_edit / edit_fallback, status pending / done / fallback / failed, the admin's text, admin,
+destination chat, result JSON, error), `auto_approve_at` (the semi-automatic deadline) and
+`withdrawn_at` (the news was withdrawn) on `telegram_posts` and `articles`. The brief's and the
+weekly report's markers are `settings` rows (`daily.done`, `weekly.last`); the brief itself is a
+`published_posts` row of kind `daily`.
 
 ## 6. Reliability
 
@@ -378,9 +421,10 @@ line and origins, the track, first seen), `events.importance_details`, `breaking
   weights), breaking news (🚨), trending windows, artist timelines, release intelligence, diss /
   beef timelines (a diss is never declared without sources: `Unconfirmed`); `/trending`,
   `/timeline`, `/releases`, `/release`, `/disses`, `/beef`.
-- **Phase 5 — quality and reports:** review level per category (automatic / semi / manual), the
-  correction system, daily brief «🎤 Wanger Persian Rap Daily», weekly report, analytics, source
-  health.
+- **Phase 5 — quality and reports (built, §3.4, D-42 … D-46):** review level per category
+  (automatic / semi / manual; sensitive ones always manual), the correction system (`/correct`
+  edit / delete / «⚠️ اصلاح خبر», `/corrections`), the daily brief «🎤 Wanger Persian Rap Daily»,
+  the weekly report, `/analytics`, `/sourcehealth`.
 - **Phase 6 — expansion:** web dashboard (the FastAPI app), several destinations with routing rules
   (e.g. releases → A, breaking → A + B; Phase 2 already has one channel per language, D-26, with
   `destination_settings` one row per channel), more languages (one pack in `languages.yaml` each), and a small port for the Wanger "mother bot" (outbound events +

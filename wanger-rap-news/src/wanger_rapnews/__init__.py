@@ -5,7 +5,7 @@ Built on the core of Wanger's news-style bots (``wanger_rapnews.core`` — copie
 core modules until the shared core of Wanger News' Phase 8 exists; docs/DECISIONS.md D-01).
 """
 
-__version__ = "0.4.0"
+__version__ = "0.5.0"
 
 #: The phase that is built. The owner starts every later phase (PLAN.md).
-PHASE = 4
+PHASE = 5

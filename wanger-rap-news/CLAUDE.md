@@ -46,7 +46,8 @@ docker compose up -d --build && curl http://127.0.0.1:8080/health
 
 - Layers: `processing/`, `publishing/fit.py`, `planner.py`, `ingestion/extract.py`, `links.py` and
   `normalize.py` are pure (no I/O). Services get ports (`ports.py`) injected; `runtime.py` is the only
-  composition root. SQL only in `storage/repositories.py` (Phase 3+ also `repositories_intel.py`).
+  composition root. SQL only in `storage/repositories.py` (Phase 3+ also `repositories_intel.py`,
+  Phase 5+ also `repositories_review.py`).
 - `core/` is a copy of Wanger News' core (D-01): fix a bug there AND in the other copies.
 - Every threshold and limit lives in `config/pipeline.yaml` / `classification.yaml` (defaults in
   `config/models.py`) — no magic numbers. Templates in `templates/`, prompts in `prompts/`.
@@ -124,3 +125,20 @@ docker compose up -d --build && curl http://127.0.0.1:8080/health
 - Release fields: verbatim inside the work's own quote; a column only when official / confirmed;
   only full dates are parsed (D-40). A diss only from a diss / beef claim; «تأییدنشده» unless that
   claim is official / confirmed; sides never guessed (D-41).
+
+## Phase 5 rules (review levels, corrections, the daily brief, reports)
+
+- **A review level only adds review** (`processing/review_levels.py`, D-42): the strictest level of
+  an item's categories; `semi` only when nothing else holds the item; the sensitive categories are
+  always `manual` (config validation and `/review` both refuse less — golden rule 8). A semi item
+  goes out through the same path as an admin's ✅ (`approve_due` in the worker cycle), never around it.
+- **Corrections** (`publishing/corrections.py`, D-43): only published news; every one a
+  `corrections` row; each send under its own key (`correct:`, `correction:<item>:c`, `withdraw:`,
+  `note:`). An edit Telegram refuses follows the channel's `edit_fallback`; delete only within 48
+  hours (Bot API), after that a withdrawal note. A withdrawn item (`withdrawn_at`) is never edited
+  again (source edits, «📌», «🚨») and never listed; the admin's corrected text is never replaced by
+  a later source edit. `/correct` arguments are never cut (`bot/parsing.py` TEXT_ARGS_COMMANDS).
+- **The daily brief** (`publishing/daily.py`, D-44) lists only what the channel already published,
+  with each headline as published, its source and its «📌» line; no AI. One a day per channel under
+  `daily:<chat>:<local date>:0`. Reports (`observability/reports.py`, D-45, D-46) only read the
+  database and go to the admins, never to a channel. Periodic work goes in `Scheduler.steps`.
