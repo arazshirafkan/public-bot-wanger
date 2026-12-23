@@ -37,3 +37,9 @@ class KeywordMatcher:
         for match in self._regex.finditer(normalized_text):
             seen.setdefault(match.group(0), None)
         return list(seen)
+
+    def spans(self, normalized_text: str) -> list[tuple[int, int]]:
+        """Where the matches are (every occurrence)."""
+        if self._regex is None:
+            return []
+        return [match.span() for match in self._regex.finditer(normalized_text)]

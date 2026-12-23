@@ -1,0 +1,84 @@
+# Words of the financial guard (domain/finance_guard.py): the deterministic check of every AI text.
+# Matching: whole words, case-insensitive, trailing * = any ending (as in markets.yaml).
+# en/fa here are the languages of the SOURCES and of the Persian post. A miss costs a human look;
+# a word that is too broad does the same. Edited by the owner.
+version: 1
+
+# Pairs that must never be swapped. The first pair is the direction of a figure: it also has to be
+# in the source when the source says nothing at all ("reversed" and "invented" direction).
+directions:
+  up:
+    en: [up, rise, rises, rising, risen, rose, raise*, hike*, increas*, gain, gains, gained, gaining, climb*, jump*, surg*,
+         soar*, rall*, advanc*, higher, grew, grow*, expand*, rebound*, accelerat*, boost*, strengthen*, "record high",
+         "all-time high", highest]
+    fa: [افزایش*, رشد*, صعود*, جهش*, "بالا رفت*", "بالا برد*", "اوج گرفت", تقویت, گران‌تر, "بیشتر شد", "زیاد شد*", "زیاد کرد*"]
+  down:
+    en: [down, fall*, fell, drop*, declin*, decreas*, reduc*, cut, cuts, cutting, lower*, slid*, slip*, plung*, plummet*,
+         tumbl*, slump*, sink*, sank, ease, eases, eased, easing, slow*, cool, cools, cooled, cooling, shrink*, shrank,
+         contracted, narrow*, weaken*, "record low", "all-time low", lowest, retreat*, crash*]
+    fa: [کاهش*, افت, افتی, افتاد, سقوط*, نزول*, ریزش*, "پایین آمد*", "پایین آورد*", تضعیف, ارزان‌تر, "کمتر شد", "کم شد*", "کم کرد*",
+         "عقب نشست", "عقب‌نشینی"]
+
+  # comparisons, not movements: only their presence in the source is checked
+  above:
+    en: [above, tops, topped, over, exceed*, beat, beats, more, stronger, hotter]
+    fa: [بالاتر, بیشتر, فراتر]
+  below:
+    en: [below, under, miss, misses, missed, fewer, less, weaker, cooler]
+    fa: [پایین‌تر, کمتر]
+
+opposites:
+  - a: {en: [profit*, "net income", surplus*], fa: [سود, سوددهی, مازاد]}
+    b: {en: [loss, losses, deficit*, shortfall*], fa: [زیان, زیان‌دهی, ضرر, کسری]}
+  - a: {en: [inflow*, "take in", "took in"], fa: ["ورود سرمایه", "ورود پول", "جریان ورودی", "ورودی خالص"]}
+    b: {en: [outflow*, withdrawals], fa: ["خروج سرمایه", "خروج پول", "جریان خروجی", "خروجی خالص"]}
+  - a: {en: [approv*, adopt*, clear*, green-light*, authoriz*, authoris*], fa: [تصویب, "تأیید کرد", موافقت]}
+    b: {en: [reject*, deni*, deny*, refus*, block*, oppos*], fa: ["رد کرد", "رد شد", مخالفت, "نپذیرفت"]}
+  - a: {en: [buy*, bought, purchas*, acqui*, takeover*], fa: [خرید, خریداری, خریده]}
+    b: {en: [sell*, sold, sale*, divest*, offload*], fa: [فروش, فروخت, فروخته]}
+  - a: {en: [listing*, lists, "will list", "to list"], fa: ["لیست کرد", "لیست می‌کند", "لیست شد"]}
+    b: {en: [delist*], fa: ["حذف از لیست", "از لیست حذف", "حذف کرد"]}
+
+# "because of …" may be written only when the source itself gives the cause.
+causes:
+  en: [because, "due to", "owing to", "driven by", "caused by", caused, causing, "as a result", "thanks to", "led to",
+       "leads to", "leading to", "sparked by", sparked, "triggered by", triggered, "fueled by", "fuelled by", "attributed to",
+       "on the back of", "in response to", "prompted by", prompting, prompted, "weighed on", "weighed by", "lifted by",
+       "boosted by", "helped by", "hurt by", "pressured by", "reflecting", "stemming from", "on concerns", "on fears",
+       "on hopes", "on expectations"]
+  fa: ["به دلیل", "به علت", "به خاطر", "به‌خاطر", "ناشی از", "تحت تأثیر", باعث, موجب, "منجر به", "سبب شد", زیرا, چراکه, "چرا که",
+       "به لطف", "در واکنش به", "در نتیجهٔ", "بر اثر", "به واسطهٔ", عامل, علت, دلیل, "به دنبال", "در پی"]
+#: these Persian phrases also translate a plain "after": enough when the source says so
+weak_causes:
+  en: [after, following, "in the wake of", amid]
+  fa: ["در پی", "به دنبال"]
+
+# A source that is not sure (in its headline) must stay unsure in Persian.
+hedges:
+  en: [could, may, might, reportedly, considering, considers, consider, weighs, weighing, rumor*, rumour*, unconfirmed,
+       "in talks", likely, "plans to", plans, planning, propos*, seeks, "aims to", expected, expects, forecast*, predict*,
+       "sources say", "people familiar", alleged*, allegedly, sees, "set to", eyes, mulls, exploring]
+  fa: ["ممکن است", احتمال*, محتمل, شاید, "به گزارش", گزارش, "گزارش‌ها", "گزارش شده", شایعه*, "در حال بررسی", بررسی, پیشنهاد*, برنامه,
+       قصد, "در نظر دارد", مذاکره, مذاکرات, انتظار, "پیش‌بینی*", "می‌تواند", ظاهراً, "گفته می‌شود", "منابع آگاه", "تأییدنشده", مدعی, ادعا*,
+       اتهام, "به دنبال", "در آستانهٔ", "به گفتهٔ", تحلیلگر*, چشم‌انداز, درصدد]
+
+# Which figure is which: actual, forecast, previous. before = in front of the figure, after = behind.
+forecast_before:
+  en: [expected, expectation*, forecast, forecasts, consensus, estimate, estimates, estimated, vs, versus, projected,
+       "polled by"]
+  fa: [پیش‌بینی, "پیش‌بینی‌ها", انتظار, "انتظارات", "مورد انتظار", برآورد, "برآوردها", "برآورد شده"]
+forecast_after:
+  en: [expected, forecast, forecasts, consensus, estimate, estimates, estimated, projected, est]
+  fa: [پیش‌بینی, "پیش‌بینی‌شده", انتظار, "مورد انتظار", برآورد]
+previous_before:
+  en: [from, previous, previously, prior, "compared with", "compared to", "up from", "down from", "from a revised",
+       "from an upwardly revised", "from a downwardly revised", after, revised]
+  fa: [از, قبلی, پیشین, "ماه قبل", "نسبت به", "در مقایسه با", "در برابر"]
+previous_after:
+  en: [previous, previously, prior, "in the previous", "in the prior"]
+  fa: [قبلی, پیشین, "ماه قبل", "در ماه قبل", "ماه پیش"]
+#: not "previous": «بیش از ۴۰ میلیون» = more than
+not_previous:
+  en: ["away from", "far from", "after rising", "after falling"]
+  fa: ["بیش از", "بیشتر از", "کمتر از", "کم‌تر از", "بالاتر از", "پایین‌تر از", "پس از", "بعد از", "فراتر از", "نسبت به ماه قبل",
+       "در مقایسه با ماه قبل", "نسبت به سال قبل"]

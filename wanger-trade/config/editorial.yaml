@@ -1,5 +1,5 @@
 # What never goes out without a human, and what never goes out at all (domain/screening.py).
-# hold   = kept for the owner (status `held`); the review cards arrive in Phase 2.
+# hold   = only a human may publish it: a review card goes to the owner (status `pending_review`).
 # reject = dropped (status `rejected`, with the reason).
 version: 1
 
@@ -48,3 +48,19 @@ significant_move_words:  # a price move without a percentage in the text is news
   en: ["record high", "record low", "all-time high", "all-time low", crash*, plunge*, soar*, "lowest since", "highest since",
        "lowest level since", "highest level since", "lowest levels since", "highest levels since"]
   fa: ["سقف تاریخی", "کف تاریخی", رکورد, سقوط, "پایین‌ترین", "بالاترین"]
+
+# --- Phase 2: where a Persian post goes ---------------------------------------------------------
+# In this order; the safety reasons always win over the mode:
+#   the guard found a problem / the source says too little / a hold reason above /
+#   the AI recognised one of the review_events / confidence < 50           -> the owner's card
+#   mode of the event type: auto -> published | semi -> the owner's card
+default_mode: auto
+modes:
+  other: semi                  # the rules could not tell what kind of news it is
+auto_publish:
+  min_confidence: 50           # never below 50 (enforced)
+  min_importance: 0
+review:
+  max_cards_per_run: 5
+  send_to: all_admins          # owner | all_admins (WANGER_TRADE_OWNER_ID + WANGER_TRADE_ADMIN_IDS)
+  preview_chars: 2500

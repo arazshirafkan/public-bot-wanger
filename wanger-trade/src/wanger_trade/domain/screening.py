@@ -1,10 +1,10 @@
-"""What may go out without a human (Phase 1, no AI). Pure and explainable.
+"""What may go out without a human (rules, no AI). Pure and explainable.
 
 Three outcomes, strictest first:
 - **reject** — advertising, technical analysis, round-ups, small price moves, not market news;
 - **hold** — sensitive (rumour, analyst's opinion, lawsuit, hack, bankruptcy, sanctions,
-  accusations, or the wording of a trading signal): only a human may publish it. The review
-  cards arrive in Phase 2; until then a held item simply never goes out;
+  accusations, or the wording of a trading signal): only a human may publish it, with
+  the review card;
 - **pass**.
 
 Reject beats hold, except that an official institution is never "advertising": a regulator's

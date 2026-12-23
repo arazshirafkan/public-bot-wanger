@@ -106,12 +106,12 @@ async def test_only_news_that_arrives_later_is_published(harness: Harness) -> No
     assert all(t.endswith("ℹ️ فقط خبر است، نه توصیهٔ مالی.") for t in sent)
 
 
-async def test_sensitive_news_is_held_and_non_news_rejected(harness: Harness) -> None:
+async def test_sensitive_news_waits_and_non_news_is_rejected(harness: Harness) -> None:
     await first_run(harness)
     await second_run_with_news(harness)
     rows = await articles(harness)
-    assert rows[HACK].status == "held"
-    assert "event:hack_exploit" in (rows[HACK].status_reason or "")
+    assert rows[HACK].status == "pending_review"
+    assert "event:hack_exploit" in (rows[HACK].review_reason or "")
     reasons = {t: r.status_reason for t, r in rows.items() if r.status == "rejected"}
     assert reasons == {
         "Claim the new token airdrop on Solana today": "promo:airdrop",
@@ -206,7 +206,7 @@ async def test_dry_run_previews_and_sends_nothing(harness: Harness) -> None:
     harness.mode = PublishMode.DRY_RUN
     await first_run(harness)
     await second_run_with_news(harness)
-    assert harness.telegram.calls == []  # not even getMe
+    assert harness.telegram.calls == []  # not even getMe or getUpdates
     previews = [o for o in harness.output if o.startswith("=== [dry-run]")]
     assert len(previews) == PUBLISHABLE and "<b>OPEC+ agrees" in "".join(previews)
     found = await statuses(harness)

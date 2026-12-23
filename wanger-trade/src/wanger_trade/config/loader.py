@@ -16,6 +16,8 @@ from wanger_trade.config.models import (
     AppConfig,
     EditorialFile,
     EventsFile,
+    GlossaryFile,
+    GuardFile,
     MarketsFile,
     PipelineConfig,
     SourcesFile,
@@ -28,6 +30,8 @@ FILES = {
     "markets": "markets.yaml",
     "events": "events.yaml",
     "editorial": "editorial.yaml",
+    "guard": "guard.yaml",
+    "glossary": "glossary.yaml",
     "pipeline": "pipeline.yaml",
 }
 
@@ -74,6 +78,8 @@ def load_config(config_dir: Path, env: Mapping[str, str] | None = None) -> AppCo
             markets=MarketsFile.model_validate(raw["markets"]),
             events=EventsFile.model_validate(raw["events"]),
             editorial=EditorialFile.model_validate(raw["editorial"]),
+            guard=GuardFile.model_validate(raw["guard"]),
+            glossary=GlossaryFile.model_validate(raw["glossary"]),
             pipeline=PipelineConfig.model_validate(raw["pipeline"]),
         )
     except ValidationError as exc:

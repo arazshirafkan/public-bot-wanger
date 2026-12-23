@@ -1,0 +1,60 @@
+# Wanger Trade News: Persian names and financial terms. Edited by the owner.
+#
+# The glossary is read FIRST: what is found here is given to the AI with its Persian form.
+#   verified: true  = mandatory (a draft that writes it differently is rewritten, then sent to you)
+#   verified: false = a proposal: preferred by the AI, not enforced
+# New names the AI writes are stored in the database as unverified proposals; confirm them with
+# /names and /name in the bot. Only a human ever sets verified.
+#
+# Everything below is a PROPOSAL (unverified) until the owner checks it.
+version: 1
+names:
+  # institutions
+  - {original: Federal Reserve, fa: فدرال رزرو, kind: organization, aliases: [the Fed, Fed]}
+  - {original: Federal Open Market Committee, fa: کمیتهٔ بازار آزاد فدرال, kind: organization, aliases: [FOMC]}
+  - {original: European Central Bank, fa: بانک مرکزی اروپا, kind: organization, aliases: [ECB]}
+  - {original: Bank of England, fa: بانک انگلستان, kind: organization, aliases: [BoE]}
+  - {original: Bank of Japan, fa: بانک ژاپن, kind: organization, aliases: [BoJ]}
+  - {original: Swiss National Bank, fa: بانک ملی سوئیس, kind: organization, aliases: [SNB]}
+  - {original: Bank of Canada, fa: بانک کانادا, kind: organization}
+  - {original: Reserve Bank of Australia, fa: بانک مرکزی استرالیا, kind: organization, aliases: [RBA]}
+  - {original: Securities and Exchange Commission, fa: کمیسیون بورس و اوراق بهادار آمریکا, kind: organization, aliases: [SEC]}
+  - {original: Commodity Futures Trading Commission, fa: کمیسیون معاملات آتی کالای آمریکا, kind: organization, aliases: [CFTC]}
+  - {original: Bureau of Labor Statistics, fa: ادارهٔ آمار کار آمریکا, kind: organization, aliases: [BLS]}
+  - {original: Energy Information Administration, fa: ادارهٔ اطلاعات انرژی آمریکا, kind: organization, aliases: [EIA]}
+  - {original: Eurostat, fa: یورواستات, kind: organization}
+  - {original: OPEC, fa: اوپک, kind: organization}
+  - {original: OPEC+, fa: اوپک پلاس, kind: organization}
+  - {original: International Monetary Fund, fa: صندوق بین‌المللی پول, kind: organization, aliases: [IMF]}
+  - {original: Wall Street, fa: وال‌استریت, kind: place}
+  # indicators
+  - {original: consumer price index, fa: شاخص قیمت مصرف‌کننده, kind: indicator, aliases: [CPI]}
+  - {original: producer price index, fa: شاخص قیمت تولیدکننده, kind: indicator, aliases: [PPI]}
+  - {original: personal consumption expenditures, fa: شاخص مخارج مصرف شخصی, kind: indicator, aliases: [PCE]}
+  - {original: gross domestic product, fa: تولید ناخالص داخلی, kind: indicator, aliases: [GDP]}
+  - {original: nonfarm payrolls, fa: اشتغال غیرکشاورزی, kind: indicator, aliases: [non-farm payrolls]}
+  - {original: unemployment rate, fa: نرخ بیکاری, kind: indicator}
+  - {original: jobless claims, fa: مدعیان بیمهٔ بیکاری, kind: indicator}
+  - {original: retail sales, fa: خرده‌فروشی, kind: indicator}
+  - {original: industrial production, fa: تولید صنعتی, kind: indicator}
+  - {original: trade balance, fa: تراز تجاری, kind: indicator}
+  - {original: core inflation, fa: تورم هسته, kind: indicator}
+  - {original: inflation, fa: تورم, kind: indicator}
+  # terms
+  - {original: basis points, fa: واحد پایه, kind: term, aliases: [basis point, bps]}
+  - {original: percentage points, fa: واحد درصد, kind: term, aliases: [percentage point]}
+  - {original: interest rate, fa: نرخ بهره, kind: term, aliases: [interest rates, policy rate, bank rate]}
+  - {original: monetary policy, fa: سیاست پولی, kind: term}
+  - {original: year-on-year, fa: نسبت به سال قبل, kind: term, aliases: [year on year, y/y, annual rate]}
+  - {original: month-on-month, fa: نسبت به ماه قبل, kind: term, aliases: [month on month, m/m]}
+  - {original: Treasury yields, fa: بازده اوراق خزانهٔ آمریکا, kind: term, aliases: [Treasury yield]}
+  - {original: futures, fa: قراردادهای آتی, kind: term}
+  - {original: spot price, fa: قیمت نقدی, kind: term}
+  - {original: crude oil, fa: نفت خام, kind: term}
+  - {original: exchange-traded fund, fa: صندوق قابل معاملهٔ ETF, kind: term, aliases: [ETF, ETFs]}
+  - {original: stablecoin, fa: استیبل‌کوین, kind: term, aliases: [stablecoins]}
+  - {original: hard fork, fa: هاردفورک, kind: term}
+  - {original: market capitalization, fa: ارزش بازار, kind: term, aliases: [market cap]}
+  - {original: delisting, fa: حذف از فهرست معاملات, kind: term, aliases: [delist]}
+  - {original: tariff, fa: تعرفه, kind: term, aliases: [tariffs]}
+  - {original: sanctions, fa: تحریم‌ها, kind: term}

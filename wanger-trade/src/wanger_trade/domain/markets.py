@@ -1,4 +1,4 @@
-"""Rule-based classification (Phase 1, no AI): markets, assets, event type and hashtags.
+"""Rule-based classification (no AI): markets, assets, event type and hashtags.
 
 Deterministic and explainable: every decision keeps the keywords that caused it. An asset
 ("Bitcoin") also counts for its market. A source's default market is a tie-breaker, never
@@ -84,6 +84,9 @@ class AssetMatcher:
         found = self._symbol.search(raw)
         return [*hits, found.group(0)] if found else hits
 
+    def named(self, normalized: str) -> bool:
+        return bool(self._names.find(normalized))
+
 
 class MarketClassifier:
     def __init__(self, config: AppConfig) -> None:
@@ -96,6 +99,15 @@ class MarketClassifier:
         self._event_matchers = [
             (e.id, KeywordMatcher(e.keywords.all())) for e in config.events.events
         ]
+
+    def assets_in(self, raw: str) -> set[str]:
+        """Every asset the text names (the guard's comparison; no limit, no ranking)."""
+        normalized = normalize_for_match(raw)
+        return {m.asset.symbol for m in self._asset_matchers if m.find(raw, normalized)}
+
+    def names_in(self, normalized: str) -> set[str]:
+        """Assets called by name (not by symbol) in a normalized piece of text."""
+        return {m.asset.symbol for m in self._asset_matchers if m.named(normalized)}
 
     def classify(self, texts: Texts, source: SourceConfig) -> Classification:
         cfg = self._cfg

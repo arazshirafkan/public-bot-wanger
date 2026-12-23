@@ -7,8 +7,11 @@ claim (unique keys in ``published_posts``, committed) → send → record (commi
 - a claim left behind by a crashed run → ``uncertain`` as well
 - channel-level errors (bot not admin, chat not found) stop publishing for the run
 
-Phase 1 targets: ``dry_run`` (default; the post is printed and the slot is recorded as
-``dry_run`` so it is never sent later) or ``test`` (the test channel only). ``main`` is refused.
+Targets: ``dry_run`` (default; the post is printed and the slot is recorded as ``dry_run`` so it
+is never sent later), ``test`` (the test channel) or ``main`` (the main channel: only with the AI
+active, so only Persian posts; the owner sets it). Without a Persian text the original headline
+goes to the test channel only. The slot is per channel.
+Last look before the send: an item held by the screening goes out only with a human's approval.
 """
 
 from __future__ import annotations
@@ -16,7 +19,6 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import timedelta
 from typing import Any
-from zoneinfo import ZoneInfo
 
 from wanger_trade.adapters.telegram.client import (
     TelegramError,
@@ -38,12 +40,10 @@ from wanger_trade.domain.enums import (
     Stage,
 )
 from wanger_trade.domain.freshness import too_old
-from wanger_trade.domain.normalize import url_policy
-from wanger_trade.domain.urls import clean_link
-from wanger_trade.formatting.post import render_post
 from wanger_trade.formatting.telegram_html import split_html
 from wanger_trade.ports import BotApi, RateLimiter
 from wanger_trade.services.context import RunContext
+from wanger_trade.services.posts import PostBuilder
 
 PREVIEW_CHAT = "preview"
 #: Telegram error descriptions that concern the channel, not the post: stop, don't burn attempts.
@@ -82,20 +82,35 @@ class Target:
 
     @property
     def role(self) -> ChannelRole:
-        return ChannelRole.PREVIEW if self.chat is None else ChannelRole.TEST
+        if self.chat is None:
+            return ChannelRole.PREVIEW
+        return ChannelRole.MAIN if self.mode is PublishMode.MAIN else ChannelRole.TEST
 
 
 def resolve_target(
-    mode: PublishMode, test: ChatRef | None, main: ChatRef | None, *, dry_run: bool
+    mode: PublishMode,
+    test: ChatRef | None,
+    main: ChatRef | None,
+    *,
+    dry_run: bool,
+    ai_active: bool = False,
 ) -> Target:
-    """Where Phase 1 may post. The main channel is never a target before Phase 2."""
+    """Where this run may post. The main channel only with Persian posts: AI active."""
     if dry_run or mode is PublishMode.DRY_RUN:
         return Target(PublishMode.DRY_RUN, test)
     if mode is PublishMode.MAIN:
-        raise PublishSetupError(
-            "PUBLISH_MODE=main is refused in Phase 1: the main channel opens only after the "
-            "Persian translation (Phase 2) and the owner's approval. Use dry_run or test."
-        )
+        if not ai_active:
+            raise PublishSetupError(
+                "PUBLISH_MODE=main needs the Persian summaries: set WANGER_TRADE_GEMINI_API_KEY "
+                "(and keep ai.enabled). Without them use dry_run or test."
+            )
+        if main is None:
+            raise PublishSetupError(
+                "PUBLISH_MODE=main needs WANGER_TRADE_TELEGRAM_CHANNEL_ID (the main channel)"
+            )
+        if test is not None and test == main:
+            raise PublishSetupError("the test channel must not be the main channel")
+        return Target(PublishMode.MAIN, main)
     if test is None:
         raise PublishSetupError("PUBLISH_MODE=test needs WANGER_TRADE_TELEGRAM_TEST_CHANNEL_ID")
     if main is not None and test == main:
@@ -129,6 +144,7 @@ class PublishService:
         self._cfg = config
         self._bot = bot
         self._limiter = limiter
+        self._posts = PostBuilder(config)
 
     # ---------------------------------------------------------------- setup checks
     async def check_channel(self, target: Target) -> None:
@@ -136,7 +152,9 @@ class PublishService:
         if target.mode is PublishMode.DRY_RUN or target.chat is None:
             return
         if self._bot is None:
-            raise PublishSetupError("PUBLISH_MODE=test needs WANGER_TRADE_BOT_TOKEN")
+            raise PublishSetupError(
+                f"PUBLISH_MODE={target.mode.value} needs WANGER_TRADE_BOT_TOKEN"
+            )
         try:
             me = await self._bot.call("getMe", idempotent=True)
             member = await self._bot.call(
@@ -161,7 +179,9 @@ class PublishService:
             raise PublishSetupError(f"the bot is an admin of {target.chat} but cannot post")
 
     async def channel_row(self, repos: Repositories, ctx: RunContext, target: Target) -> Channel:
-        name = "dry-run preview" if target.chat is None else f"test channel {target.chat}"
+        name = "dry-run preview"
+        if target.chat is not None:
+            name = f"{target.role.value} channel {target.chat}"
         return await repos.channels.ensure(target.key, target.role, name, ctx.now())
 
     # ---------------------------------------------------------------- the stage
@@ -193,8 +213,24 @@ class PublishService:
                 await repos.commit()
                 report.expired += 1
                 continue
+            if ctx.admin.market_off(article.market):
+                await repos.articles.set_status(
+                    article, ArticleStatus.SKIPPED, ctx.now(), "its market is switched off"
+                )
+                await repos.jobs.finish(job, JobStatus.SKIPPED, ctx.now(), error="market off")
+                await repos.commit()
+                continue
+            text = await self.build(repos, article, target)
+            stop_reason = "no_persian_text" if text is None else self._unapproved(article)
+            if text is None or stop_reason is not None:  # a human first
+                article.review_reason = stop_reason
+                await repos.articles.set_status(
+                    article, ArticleStatus.PENDING_REVIEW, ctx.now(), stop_reason
+                )
+                await repos.jobs.finish(job, JobStatus.SKIPPED, ctx.now(), error=stop_reason)
+                await repos.commit()
+                continue
             handled += 1
-            text = self.render(article)
             if target.mode is PublishMode.DRY_RUN:
                 await self._preview(repos, ctx, job, article, channel, text, report)
                 continue
@@ -203,23 +239,20 @@ class PublishService:
                 break
         return report
 
-    def render(self, article: Article) -> str:
-        source = self._cfg.source(article.source_id)
-        event = self._cfg.events.get(article.event_type)
-        market = self._cfg.markets.get(article.market)
-        return render_post(
-            icon=(event.icon if event else None) or (market.icon if market else ""),
-            title=article.title_original,
-            assets=article.assets,
-            when=article.published_at or article.fetched_at,
-            dated=article.published_at is not None,
-            official=source is not None and source.is_official,
-            source_name=source.name if source else article.source_id,
-            url=clean_link(article.url, url_policy(self._cfg.pipeline.dedup)),
-            hashtags=list((article.classification or {}).get("hashtags") or []),
-            tz=ZoneInfo(self._cfg.pipeline.timezone),
-            limit=self._cfg.pipeline.publish.message_limit,
-        )
+    async def build(self, repos: Repositories, article: Article, target: Target) -> str | None:
+        """The Persian post; without one the original headline, except in the main channel."""
+        persian = await self._posts.persian(repos, article)
+        if persian is not None or target.role is ChannelRole.MAIN:
+            return persian
+        return self._posts.original(article)
+
+    @staticmethod
+    def _unapproved(article: Article) -> str | None:
+        """The hold reasons of an item no human approved (nothing should bring one here)."""
+        screening = article.classification or {}
+        if screening.get("verdict") != "hold" or article.approved_by is not None:
+            return None
+        return ("sensitive:" + ";".join(screening.get("verdict_reasons") or []))[:300]
 
     async def _preview(
         self,
@@ -336,7 +369,9 @@ class PublishService:
 
         now = ctx.now()
         await repos.posts.finish(post, PostStatus.SENT, now, message_ids=message_ids, text=text)
-        await repos.articles.set_status(article, ArticleStatus.PUBLISHED, now, "sent to test")
+        await repos.articles.set_status(
+            article, ArticleStatus.PUBLISHED, now, f"sent to {target.role.value}"
+        )
         await repos.jobs.finish(job, JobStatus.DONE, now, details={"message_ids": message_ids})
         await repos.commit()
         report.sent += 1
