@@ -59,6 +59,14 @@ class ReleaseDate(_Model):
     evidence: str = ""
 
 
+class Figure(_Model):
+    """One number several outlets may state differently. Never shown unless they do."""
+
+    kind: Literal["layoffs", "sales", "deal_value"]
+    value: str = ""
+    evidence: str = ""
+
+
 class ImportanceFactors(_Model):
     significance: int = Field(default=5, ge=0, le=10)
     audience: int = Field(default=5, ge=0, le=10)
@@ -73,6 +81,7 @@ class BaseDraft(_Model):
     accusation: bool = False
     platforms: list[str] = []
     release: ReleaseDate | None = None
+    figures: list[Figure] = []
     names: list[NameRef] = []
     quotes: list[Quote] = []
     claims: list[Claim] = []

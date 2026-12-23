@@ -249,7 +249,7 @@ async def test_game_and_releases(h: Harness) -> None:
     h.ai.drafts["Fable delayed"] = dict(DRAFT)
     await news(h)
     text = await ask(h, "/game fable")
-    assert SOURCE_TITLE in text and "انتشار بازی: ۱۸ فوریهٔ ۲۰۲۷" in text and "تأخیر" in text
+    assert SOURCE_TITLE in text and "تأخیر: ۱۸ فوریهٔ ۲۰۲۷" in text
     assert "ذخیره نشده" in await ask(h, "/game nosuchgame")
     assert "ذخیره نشده" in await ask(h, "/game 100%")
     releases = await ask(h, "/releases")

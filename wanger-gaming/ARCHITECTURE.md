@@ -21,12 +21,13 @@ a free managed PostgreSQL → the Telegram Bot API. All state is in the database
 
 lock → seed → **inbox** (buttons and commands; settings apply from here on) → **ingest** (fetch
 concurrently; then per source: parse → normalize → classify → freshness → dedup → store) → **queue** →
-**ai** (translate what is approved → new base texts → translate) → **review** cards → **publish** →
+**ai** (translate what is approved → merge plain repeats → new base texts and
+their stories → translate) → **review** cards → **publish** →
 **retention** (once a day).
 
 Article status: `baseline`, `stale`, `irrelevant`, `filtered`, `held`, `throttled`, `duplicate`, or
 `new` → `ai_pending` → `pending_review` | `queued` → `published` / `previewed` / `expired` / `failed` /
-`uncertain` / `rejected`. Each language of a queued item has its own row in `deliveries`: `translate` →
+`uncertain` / `rejected`, or `merged` into another item's story. Each language of a queued item has its own row in `deliveries`: `translate` →
 `ready` → `sent` / `rejected` / `expired` / `failed` / `uncertain`.
 
 ## From an item to 13 languages
@@ -35,12 +36,14 @@ Article status: `baseline`, `stale`, `irrelevant`, `filtered`, `held`, `throttle
 2. **guard** (`domain/guard.py`): every number, month, name, quote, platform and release date must be in
    the source, read with the source language's own rules; then the AI **verify** request. A problem →
    one **rewrite** → still a problem → a human.
-3. **route**: safety reasons first (guard, sensitive, confidence < 50), then the publish mode.
-4. **translate** (≤ 12 texts per request, items x languages): stored once per (base text, language,
+3. **story** (`services/stories.py`): lead, support (merged, no post), update (a reply) or contradiction
+   (a human). Claims, evidence and the number of independent origins are stored.
+4. **route**: safety reasons first (guard, sensitive, the story, confidence < 50), then the publish mode.
+5. **translate** (≤ 12 texts per request, items x languages): stored once per (base text, language,
    prompt version).
-5. **check** each translation (`domain/translation.py`): language, numbers, months, names, certainty;
+6. **check** each translation (`domain/translation.py`): language, numbers, months, names, certainty;
    then one AI **check** request for all. A failure closes that language only.
-6. **deliver**: per language, most important first, claim → send → record.
+7. **deliver**: per language, most important first, claim → send → record.
 
 ## Classification (rule-based, `domain/gaming.py`)
 
@@ -136,3 +139,30 @@ separate channel per language. A language without a channel variable is skipped.
 
 **ADR-020 — Edits stop at the first post.** Editing takes a queued item out of every queue; once one
 language has it, the edit is refused, because it could no longer reach all languages.
+
+**ADR-021 — A story is found by a shared name and shared words** (`domain/stories.py`), on the English
+base texts, never by an AI verdict. Without a common game, series, studio or person nothing joins, and
+two different games never do. The event type is only a hint, because outlets label one event differently.
+Repeated patches and sales of one source are separate stories.
+
+**ADR-022 — Merging before the AI is only for certain repeats.** English, not sensitive, no word of news
+or denial, and no number, month, season or platform that the story lacks. Everything else costs a
+request, because a silent merge could hide an update or a contradiction.
+
+**ADR-023 — Independence is counted in origins, not outlets.** Same `owner_group`, nearly the same text or
+the same cited outlet = one origin. A rumour never counts, so repeating a rumour never confirms it; only
+an official source turns the story, any other firm report of it goes to a human.
+
+**ADR-024 — The bot never picks a side.** Different dates or figures of independent sources = contradiction:
+both wait for a human, and an approved post shows every side. A later date from an official source, the
+same owner or a report of a delay is a change, not a contradiction.
+
+**ADR-025 — An update replies, it does not edit.** The old post stays as it was; in each language the new
+post answers the lead's message in the same channel, if there is one.
+
+**ADR-026 — The release history is computed from statements.** One row per approved, non-rumour item; the
+steps (first, precise, delayed …) are derived on reading, so a rejected or edited item leaves no trace.
+Rows are kept for ever. No backfill of items older than Phase 3.
+
+**ADR-027 — Figures are optional data.** Layoffs, sales and deal value are kept only with verbatim evidence
+and a readable number; one that fails is dropped without rejecting the text.

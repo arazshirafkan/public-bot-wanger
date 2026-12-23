@@ -12,4 +12,5 @@ pairs:
   - {a: "Resident Evil 9 launch trailer", b: "Resident Evil 9 gameplay trailer", duplicate: false, why: "launch vs gameplay trailer"}
   - {a: "GTA 6 review", b: "GTA 6 review", duplicate: false, why: "too short to judge by title (3 words; the exact keys still apply)"}
   - {a: "Fable delayed to February 2027 on Xbox and PC", b: "Exodus delayed to February 2027 on Xbox and PC", duplicate: false, why: "different game"}
+  - {a: "Fable will launch on February 18, 2027", b: "Halo will launch on February 18, 2027", duplicate: false, why: "another game in the same headline"}
   - {a: "Sony buys Kadokawa stake from Tencent for 300 million", b: "Tencent buys Kadokawa stake from Sony for 300 million", duplicate: false, why: "buyer and seller swapped (word order matters)"}

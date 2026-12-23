@@ -258,6 +258,7 @@ class Pipeline:
             await repos.texts.forget_before(texts)
             await repos.posts.empty_texts_before(texts)
             await repos.ai_runs.delete_before(texts)
+            await repos.stories.forget_before(texts)
             await repos.updates.delete_before(now - timedelta(days=cfg.log_days))
             await repos.settings.set(RETENTION_KEY, today, now)
             await repos.commit()

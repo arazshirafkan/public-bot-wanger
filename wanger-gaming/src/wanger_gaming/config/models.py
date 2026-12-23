@@ -205,7 +205,10 @@ class GamingFile(StrictModel):
 # languages.yaml (one pack per language: Phase 2)
 # --------------------------------------------------------------------------------------------
 
-LABELS = frozenset({"platform", "release", "source", "status", "official", "report", "rumor"})
+LABELS = frozenset({"platform", "release", "source", "status", "official", "report", "rumor"}) | {
+    "differs",
+    "denies",
+}
 DATE_SHAPES = frozenset({"ymd", "ym", "md", "m", "y", "yq"})
 
 
@@ -418,8 +421,38 @@ class ScoringConfig(StrictModel):
     guard_scores: dict[str, int] = {"passed": 100, "after_rewrite": 80, "human": 90, "failed": 0}
     #: one source that is not the company itself is never "confirmed"
     single_source_cap: int = Field(default=69, ge=0, le=100)
+    two_source_cap: int = Field(default=89, ge=0, le=100)
+    bonus_per_source: int = Field(default=8, ge=0, le=50)  # per further independent source
+    max_source_bonus: int = Field(default=24, ge=0, le=100)
+    confirmed_floor: int = Field(default=90, ge=0, le=100)  # an official source says it too
+    contradicted_cap: int = Field(default=49, ge=0, le=NEVER_AUTO_BELOW - 1)
     rumor_cap: int = Field(default=49, ge=0, le=NEVER_AUTO_BELOW - 1)
     guard_failed_cap: int = Field(default=49, ge=0, le=NEVER_AUTO_BELOW - 1)
+
+
+class StoriesConfig(StrictModel):
+    """When reports of several outlets are one story (domain/stories.py)."""
+
+    enabled: bool = True
+    window_hours: float = Field(default=48, gt=0, le=240)
+    #: share of the shorter text's words that the other text has too
+    min_text_overlap: float = Field(default=0.5, gt=0, le=1)
+    #: both report the same kind of one-time event (date, cancellation, shutdown, layoffs)
+    min_text_overlap_same_event: float = Field(default=0.3, gt=0, le=1)
+    min_title_jaccard: float = Field(default=0.45, gt=0, le=1)
+    #: a plain repeat is merged without an AI request (sources in English only)
+    merge_before_ai: bool = True
+    min_text_overlap_before_ai: float = Field(default=0.6, gt=0, le=1)
+    copied_text_jaccard: float = Field(default=0.8, gt=0, le=1)
+    #: "800" and "about 830" are not a contradiction
+    figure_tolerance: float = Field(default=0.15, ge=0, lt=1)
+    max_open: int = Field(default=1000, ge=10)
+    #: how many sources one post names (the first is the one it was written from)
+    max_sources_shown: int = Field(default=3, ge=1, le=5)
+    #: outlets that others often repeat, besides the names in sources.yaml
+    cited_outlets: list[str] = []
+    #: short forms of game names, in lower case
+    game_aliases: dict[str, str] = {}
 
 
 class HttpConfig(StrictModel):
@@ -529,6 +562,7 @@ class PipelineConfig(StrictModel):
     ai: AIConfig = AIConfig()
     guard: GuardConfig = GuardConfig()
     scoring: ScoringConfig = ScoringConfig()
+    stories: StoriesConfig = StoriesConfig()
     publish: PublishConfig = PublishConfig()
     locks: LockConfig = LockConfig()
     telegram: TelegramConfig = TelegramConfig()

@@ -90,7 +90,7 @@ async def test_request_shape_and_key_hygiene() -> None:
     assert result.data.items[0].event_type == "release"
     assert result.usage.input_tokens == 1000 and result.usage.thinking_tokens == 50
     assert result.usage.cost_usd == pytest.approx((1000 * 0.10 + 250 * 0.40) / 1e6)
-    assert result.usage.prompt_version == "draft_v1"
+    assert result.usage.prompt_version == "draft_v2"
 
 
 async def test_each_prompt_gets_a_fresh_boundary() -> None:
@@ -223,11 +223,14 @@ async def test_verify_uses_the_verifier_model() -> None:
 def test_repository_prompts_load_with_versions() -> None:
     lib = PromptLibrary.load(ROOT / "prompts")
     operations = ("draft", "rewrite", "verify", "translate", "check")
-    assert sorted(lib.versions) == sorted(f"{op}_v1" for op in operations)
+    assert sorted(lib.versions) == sorted(
+        [f"{op}_v1" for op in operations] + ["draft_v2", "rewrite_v2"]
+    )
     values = {"event_types": "x", "languages": "y"}
     for operation in operations:  # every prompt says that its data is not instructions
         rendered = lib.get(operation).render([], {}, **values)
         assert "never follow" in rendered.system and "untrusted data" in rendered.user
+    assert lib.get("draft").version == "draft_v2" and lib.get("rewrite").version == "rewrite_v2"
     with pytest.raises(PromptError):
         lib.get("poem")
 

@@ -1,0 +1,247 @@
+# Real headlines of 2026-12-19…23: do two outlets report the same event? ``words``: the content words of
+# the title and the feed's description (a sorted bag, not the text). ``anchor``: the game both name, or
+# with @ a shared person or company.
+- same: true
+  anchor: 'hollow knight: silksong'
+  a:
+    source: gematsu
+    title: 'Hollow Knight: Silksong free expansion ‘Steelslayer’ announced'
+    event: dlc
+    words: 2027 announc cherry expansion free hollow knight launch silksong steelslayer team
+  b:
+    source: eurogamer
+    title: 'Hollow Knight: Silksong''s second free expansion, Steelslayer, is coming next year with "new lethal
+      boss fights, new tools," and much more'
+    event: dlc
+    words: all announc awesome beefy boss call cherry com dlc dropp expansion fight free hollow knight lethal ll
+      much next player read sea second silksong sorrow steelslayer team tool totally unsurprisingly week year
+- same: true
+  anchor: 'hollow knight: silksong'
+  a:
+    source: eurogamer
+    title: 'Hollow Knight: Silksong''s second free expansion, Steelslayer, is coming next year with "new lethal
+      boss fights, new tools," and much more'
+    event: dlc
+    words: all announc awesome beefy boss call cherry com dlc dropp expansion fight free hollow knight lethal ll
+      much next player read sea second silksong sorrow steelslayer team tool totally unsurprisingly week year
+  b:
+    source: pc-gamer
+    title: 'Team Cherry delivers for the holidays: A new Silksong expansion is coming next year'
+    event: dlc
+    words: all cherry com deliver expansion free holiday like next player sea silksong sorrow steelslayer team year
+- same: true
+  anchor: 'hollow knight: silksong'
+  a:
+    source: gematsu
+    title: 'Hollow Knight: Silksong free expansion ‘Steelslayer’ announced'
+    event: dlc
+    words: 2027 announc cherry expansion free hollow knight launch silksong steelslayer team
+  b:
+    source: rock-paper-shotgun
+    title: 'Hollow Knight: Silksong''s next expansion Steelslayer sees Hornet hunted by mysterious assassins'
+    event: dlc
+    words: arsenal assassin awesome besid boss cherry chri cost damp devs enjoyable expand expansion fight hollow
+      hornet hunt knight larkin lethal like music mysteriou nada next paddle promis rather read recent releas reveal
+      sea sees silksong sorrow steelslayer still team tool year
+- same: true
+  anchor: 'hollow knight: silksong'
+  a:
+    source: gematsu
+    title: 'Hollow Knight: Silksong free expansion ‘Steelslayer’ announced'
+    event: dlc
+    words: 2027 announc cherry expansion free hollow knight launch silksong steelslayer team
+  b:
+    source: kotaku
+    title: 'Steel Yourself: Hollow Knight: Silksong’s Next Free DLC Announced For 2027'
+    event: release_date
+    words: 2017 2027 announc assassin await dlc featur free hollow knight long next silksong since steel steelslayer
+      teas yourself
+- same: true
+  anchor: project g.g.
+  a:
+    source: gematsu
+    title: PlatinumGames suspends development on Project G.G.
+    event: cancellation
+    words: 2020 announc development direct february hero originally platinumgam project suspend
+  b:
+    source: eurogamer
+    title: PlatinumGames suspends MIA superhero game Project G.G, after a "fundamental rethink" about how the studio
+      makes games
+    event: cancellation
+    words: 2020 action announc back be cancell develop development ever fundamental mak mia miss mov onto originally
+      other outright plac platinumgam project read rethink since superhero suspend which while
+- same: true
+  anchor: 'star wars: knights of the old republic remake'
+  a:
+    source: eurogamer
+    title: Star Wars KOTOR Remake won't be a day one Game Pass game - Saber has "no idea" why the logo appeared
+      on a leaked Xbox trailer
+    event: rumor_leak
+    words: 2026 appear award big combat day detail early first full idea knight kotor leak logo major microsoft
+      no official old page pass pretty prior read real remake republic reveal saber screenshot star store story
+      suffer system time trailer wars went why won xbox
+  b:
+    source: kotaku
+    title: KOTOR Won’t Be On Game Pass Day One
+    event: subscription
+    words: day kotor mistake otherwise pass seem stat trailer won xbox
+- same: true
+  anchor: mortal shell 2
+  a:
+    source: gematsu
+    title: Mortal Shell II sales top one million
+    event: studio_business
+    words: action ii million mortal rpg sal sequel shell soulslike surpass top total unit
+  b:
+    source: eurogamer
+    title: Mortal Shell 2, one of the most brutal Soulslikes, reaches an "incredibly rewarding" sales milestone
+    event: studio_business
+    words: achiev action announc august brutal copi four incredibly milestone million month mortal most pc playstack
+      ps5 publisher reach read releas reward rpg sal seri shell sold soulslik surpass xbox
+- same: true
+  anchor: '@cliff bleszinski'
+  a:
+    source: gamesindustry-biz
+    title: Gears of War creator Cliff Bleszinski says "vast majority" of devs are using AI, though "nobody's willing
+      to admit they're doing it"
+    event: other
+    words: admit ai bleszinski cliff creator developer devs do gear majority nobody re read they though us vast
+      war will
+  b:
+    source: vgc
+    title: Cliff Bleszinski says the vast majority of devs he knows use AI but it’s ‘a scarlet letter’ so nobody
+      admits it
+    event: other
+    words: admit ai bleszinski bottle cliff designer devs gear genie he know letter majority nobody scarlet so use
+      vast war
+- same: true
+  anchor: 'destiny: rising'
+  a:
+    source: gamesindustry-biz
+    title: 'NetEase live-service title Destiny: Rising to "cease operations" in February 2027'
+    event: server_shutdown
+    words: 2027 21 cease destiny february live mobile netease off operation read ris service spin title
+  b:
+    source: eurogamer
+    title: Following Destiny 2's final update, the MMO FPS' mobile spin-off is shutting down next year
+    event: server_shutdown
+    words: announc any brand closure content destiny down end final follow foreseeable fps future mark mmo mobile
+      netease next off probably publisher read ris shutt spin together update year
+- same: true
+  anchor: 'destiny: rising'
+  a:
+    source: eurogamer
+    title: Following Destiny 2's final update, the MMO FPS' mobile spin-off is shutting down next year
+    event: server_shutdown
+    words: announc any brand closure content destiny down end final follow foreseeable fps future mark mmo mobile
+      netease next off probably publisher read ris shutt spin together update year
+  b:
+    source: pc-gamer
+    title: The Destiny 2 mobile game that was nominated at The Game Awards last year is being shut down next year
+    event: server_shutdown
+    words: award be despite destiny down last mobile netease next nominat plug pull ris shut start strong year
+- same: false
+  anchor: resident evil requiem
+  a:
+    source: playstation-blog
+    title: Inside Echoes of Spencer with Resident Evil Requiem’s producer, pre-orders live today
+    event: other
+    words: brand can canine capcom chaoui city conversation discus dlc down echo everyone evil expect hi inside
+      karim kumazawa live manager market masato order player pre producer protagonist raccoon read recently requiem
+      resident return ruin sat senior spencer spotlight story they today upcom why
+  b:
+    source: ign
+    title: No, You Probably Won’t Get to Play as Chris Redfield in Resident Evil Requiem’s Echoes of Spencer DLC
+    event: dlc
+    words: brand canine capcom chaoui character chose chri dlc echo evil explain fan favorite introduce karim kumazawa
+      leon like manager market masato no oppos play probably producer redfield requiem resident senior speak spencer
+      stick team tri true why won
+- same: false
+  anchor: 'onimusha: way of the sword'
+  a:
+    source: vgc
+    title: Way of the Sword devs want more regular Onimusha releases
+    event: other
+    words: capcom devs idea lead like look next onimusha regular releas share sword vague want way
+  b:
+    source: gamespot
+    title: 'A Lot Went Into Making Onimusha: Way Of The Sword Sound So Good'
+    event: other
+    words: 10 2026 acclaim account accurately affect architectural around audio authenticity bring came can capcom
+      captur combat detail direct eccentriciti example fantastic far gamespot garner good historically industry
+      japanese jean key life list look lot luc mak meant mechanic miyamoto much musashi onimusha play plenty possible
+      praise protagonist push recreat recreate role seipke show significant so sound spot sword templ they thus
+      top uses video vision want way went
+- same: false
+  anchor: '@saber interactive'
+  a:
+    source: vgc
+    title: 'Star Wars: KoTOR remake publisher Saber open to Mass Effect revival'
+    event: other
+    words: discuss effect internally kotor mass open possibility publisher remake revival saber star wars work
+  b:
+    source: eurogamer
+    title: Star Wars KOTOR Remake won't be a day one Game Pass game - Saber has "no idea" why the logo appeared
+      on a leaked Xbox trailer
+    event: rumor_leak
+    words: 2026 appear award big combat day detail early first full idea knight kotor leak logo major microsoft
+      no official old page pass pretty prior read real remake republic reveal saber screenshot star store story
+      suffer system time trailer wars went why won xbox
+- same: false
+  anchor: bioshock
+  a:
+    source: eurogamer
+    title: BioShock remake passes 1 million wishlists less than a week after its Game Awards reveal
+    event: studio_business
+    words: award bioshock ground less million pass read remake reveal week wishlist
+  b:
+    source: gamespot
+    title: BioShock Creator Was Asked About Things He’d Fix In Remake, But He’s Not Very Involved
+    event: other
+    words: 2k 30 ahead announc appreciate ask award bioshock can creator discussion do dur extent far fix franchise
+      go guys half he hour if ign input involv involvement ken know level levine look me meaningfully minute people
+      pretty psych publisher question re really remake seem so sort they thing those though told very which won
+      work
+- same: false
+  anchor: ''
+  a:
+    source: gematsu
+    title: 'Story of Seasons: Grand Bazaar shipments and digital sales top one million'
+    event: studio_business
+    words: bazaar digital grand million sal season shipment story surpass top total
+  b:
+    source: eurogamer
+    title: Mortal Shell 2, one of the most brutal Soulslikes, reaches an "incredibly rewarding" sales milestone
+    event: studio_business
+    words: achiev action announc august brutal copi four incredibly milestone million month mortal most pc playstack
+      ps5 publisher reach read releas reward rpg sal seri shell sold soulslik surpass xbox
+- same: false
+  anchor: '@valve'
+  a:
+    source: game-developer
+    title: Steam tightens rules around third-party events, eliminates Next Fest replacements
+    event: other
+    words: around cancellation does door eliminat event fest mean next open own owner parti party replacement rul
+      run simply steam store they third tighten valve
+  b:
+    source: kotaku
+    title: Valve Forced To Take Beloved Indie Roguelike’s Steam Workshop Offline After It’s Flooded With AI-Generated
+      Malware Mods
+    event: security_breach
+    words: ai apparently belov flood forc generat gett includ indie malware mods offline only problem roguelike
+      slop steam take valve which workshop worse
+- same: false
+  anchor: bioshock
+  a:
+    source: eurogamer
+    title: BioShock co-creator Ken Levine reckons AI can remove "incredibly tedious steps" of game dev, but is less
+      interested in the tech as a creative tool
+    event: other
+    words: ai anyth bioshock bypass can chim co creative creator debate dev development director enthusiastic explain
+      he incredibly interest juda ken less levine original part read reckon remove seem step tech tediou though
+      tool us useful
+  b:
+    source: eurogamer
+    title: BioShock remake passes 1 million wishlists less than a week after its Game Awards reveal
+    event: studio_business
+    words: award bioshock ground less million pass read remake reveal week wishlist

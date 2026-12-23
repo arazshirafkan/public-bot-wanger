@@ -25,13 +25,16 @@ from wanger_gaming.domain.admin_settings import (
 from wanger_gaming.domain.editorial import EVENT_FA, reason_fa
 from wanger_gaming.domain.enums import ArticleStatus, PublishMode, ReviewAction
 from wanger_gaming.domain.languages import PartialDate
+from wanger_gaming.domain.releases import Change, Step, current_date, delays
+from wanger_gaming.domain.stories import game_key
 from wanger_gaming.domain.text import normalize_for_match, to_persian_digits, truncate
 from wanger_gaming.domain.translation import reason_fa as rejection_fa
-from wanger_gaming.formatting.telegram_html import esc
+from wanger_gaming.formatting.post import difference_line
+from wanger_gaming.formatting.telegram_html import esc, link
 from wanger_gaming.services.budget import daily_quota, quota_day_start
 from wanger_gaming.services.context import RunContext
-from wanger_gaming.services.deliver import release_of
 from wanger_gaming.services.languages import Rules
+from wanger_gaming.services.releases import by_game
 from wanger_gaming.services.review import ReviewService
 from wanger_gaming.services.server import read_heartbeat, status_line
 from wanger_gaming.services.targets import Target
@@ -44,7 +47,9 @@ HELP = """🎮 <b>Wanger Gaming News — دستورهای ادمین</b>
 /languages — وضعیت و صف هر زبان
 /lang on کد · /lang off کد — روشن یا خاموش کردن یک زبان
 /game نام — خبرها و تاریخچهٔ یک بازی
-/releases — تاریخ‌های انتشار پیش رو
+/releases — تاریخ‌های انتشار پیش رو و تعداد تأخیرها
+/stories — ماجراهای چندمنبعی · /story N — منابع، اختلاف‌ها و شواهد یک ماجرا
+/split N — جدا کردن خبری که اشتباهی در یک ماجرا ادغام شده
 /names — نام‌های محلی تأییدنشده · /name ID [نام درست] — تأیید
 /pause · /resume — توقف و ادامهٔ همهٔ پست‌ها
 /settings — تنظیمات · /settings کلید مقدار · /settings کلید reset
@@ -63,12 +68,34 @@ STATUS_FA = {
     "rejected": "ردشده",
     "expired": "منقضی",
     "duplicate": "تکراری",
+    "merged": "ادغام در ماجرا",
     "failed": "ناموفق",
     "uncertain": "نامعلوم",
     "filtered": "کنارگذاشته",
     "irrelevant": "نامرتبط",
     "baseline": "خط پایه",
     "stale": "قدیمی",
+}
+ROLE_FA = {
+    "lead": "خبر اصلی",
+    "support": "همان خبر",
+    "update": "خبر تازه‌تر",
+    "contradiction": "متفاوت",
+}
+CLAIM_FA = {
+    "reported": "گزارش‌شده",
+    "confirmed": "تأییدشده با چند منبع مستقل",
+    "denied": "تکذیب‌شده",
+    "unverified": "تأییدنشده",
+}
+STEP_FA = {
+    Step.FIRST: "اولین تاریخ",
+    Step.PRECISE: "تاریخ دقیق‌تر",
+    Step.DELAYED: "⏳ تأخیر",
+    Step.EARLIER: "زودتر از قبل",
+    Step.UNDATED: "⏳ تأخیر، بدون تاریخ تازه",
+    Step.CANCELLED: "❌ لغو",
+    Step.DISPUTED: "⚠️ اختلاف منابع",
 }
 STATE_FA = {"closed": "سالم", "open": "قطع موقت", "half_open": "در حال آزمایش"}
 
@@ -105,6 +132,9 @@ class CommandService:
             "lang": self._lang,
             "game": self._game,
             "releases": self._releases,
+            "stories": self._stories,
+            "story": self._story,
+            "split": self._split,
             "names": self._names,
             "name": self._name,
             "pause": self._pause,
@@ -278,9 +308,18 @@ class CommandService:
             f.id for f in self._cfg.gaming.franchises if wanted in normalize_for_match(f.name)
         ]
         found = await repos.articles.about(words, series, 15)
-        if not found:
+        aliases = self._cfg.pipeline.stories.game_aliases
+        games = await repos.releases.like(game_key(words, aliases), 5)
+        if not found and not games:
             return f"خبری دربارهٔ «{esc(words)}» ذخیره نشده."
-        lines = [f"🎮 <b>{esc(words)}</b> — تازه‌ترین خبرها"]
+        lines = [f"🎮 <b>{esc(words)}</b>"]
+        for name, _, changes in await by_game(repos, games):
+            late = delays(changes)
+            note = f" ({fa(late)} بار تأخیر)" if late else ""
+            lines.append(f"\n📅 <b>تاریخچهٔ انتشار {esc(name)}</b>{note}")
+            lines += [f"• {self._change(c)}" for c in changes[-12:]]
+        if found:
+            lines.append("\n📰 <b>تازه‌ترین خبرها</b>")
         for article in found:
             base = await repos.texts.base(article.base_text_id)
             title = base.title if base else article.title_original
@@ -291,38 +330,111 @@ class CommandService:
             ]
             if article.certainty == "rumor":
                 facts.append("شایعه")
-            release = release_of(base) if base else None
-            if release is not None:
-                facts.append(f"انتشار بازی: {self._rules['fa'].format_date(release)}")
+            if article.story_id is not None:
+                facts.append(f"ماجرا {fa(article.story_id)}")
             lines.append(
                 f"• #{article.id} {esc(truncate(title, 110))}\n   {esc(' · '.join(facts))}"
             )
         return "\n".join(lines)
 
+    def _change(self, change: Change) -> str:
+        """``۲۳ دسامبر ۲۰۲۶: ⏳ تأخیر: مارس ۲۰۲۷ ← ۱۸ فوریهٔ ۲۰۲۷ (IGN، #12)``."""
+        rules, s = self._rules["fa"], change.statement
+        dates = ""
+        if s.date is not None:
+            dates = f": {rules.format_date(s.date)}"
+        if change.before is not None:
+            dates += f" (قبلاً {rules.format_date(change.before)})"
+        where = f" · {', '.join(s.platforms)}" if s.platforms else ""
+        return esc(
+            f"{self._when(s.at)} — {STEP_FA[change.step]}{dates}{where} · {s.source}، "
+            f"#{s.article_id}"
+        )
+
     async def _releases(self, repos: Repositories, ctx: RunContext, sender: int, args: str) -> str:
-        """Upcoming dates from published news: the newest news of each game wins."""
+        """Upcoming dates from approved news, each with the newest date we know."""
         today = ctx.now().date()
-        seen: set[str] = set()
+        since = ctx.now() - timedelta(days=730)
         upcoming: list[tuple[tuple[int, int, int], str]] = []
-        for base, article in await repos.texts.releases():
-            game, date = str(base.game), release_of(base)
-            key = normalize_for_match(game)
-            if key in seen or date is None:
-                continue
-            seen.add(key)
-            if date.year is None:
+        for name, _, changes in await by_game(repos, await repos.releases.recent_games(since)):
+            change = current_date(changes)
+            date = change.statement.date if change else None
+            if change is None or date is None or date.year is None:
                 continue
             order = (date.year, date.month or (date.quarter or 4) * 3, date.day or 31)
             if order < (today.year, today.month, today.day):
                 continue
-            platforms = f" · {', '.join(base.platforms)}" if base.platforms else ""
+            s, late = change.statement, delays(changes)
+            platforms = f" · {', '.join(s.platforms)}" if s.platforms else ""
+            note = f" · ⏳ {fa(late)} بار تأخیر" if late else ""
             when = self._rules["fa"].format_date(date)
-            upcoming.append((order, f"• {when} — <b>{esc(game)}</b>{esc(platforms)}"))
-            upcoming[-1] = (order, f"{upcoming[-1][1]} (#{article.id})")
+            line = f"• {when} — <b>{esc(name)}</b>{esc(platforms)}{note} (#{s.article_id})"
+            upcoming.append((order, line))
         if not upcoming:
-            return "هنوز تاریخ انتشاری از خبرهای منتشرشده ذخیره نشده."
-        lines = ["📅 <b>انتشارهای پیش رو</b> (از خبرهای همین ربات؛ شایعه‌ها نیستند)"]
+            return "هنوز تاریخ انتشاری از خبرهای تأییدشده ذخیره نشده."
+        lines = ["📅 <b>انتشارهای پیش رو</b> (از خبرهای همین ربات، بدون شایعه‌ها)"]
         return "\n".join(lines + [line for _, line in sorted(upcoming)[:30]])
+
+    # ---------------------------------------------------------------- stories
+    async def _stories(self, repos: Repositories, ctx: RunContext, sender: int, args: str) -> str:
+        hours = self._cfg.pipeline.stories.window_hours
+        found = await repos.stories.open_since(ctx.now() - timedelta(hours=hours), 500)
+        shown = [s for s in found if len(s.reports) > 1]
+        if not shown:
+            return "در این مدت ماجرایی با بیش از یک گزارش نبوده."
+        shown.sort(key=lambda s: (-s.independent_sources, -s.id))
+        lines = [f"🧩 <b>ماجراهای چندمنبعی</b> ({fa(round(hours))} ساعت گذشته)"]
+        for story in shown[:15]:
+            marks = " · رسمی" if story.confirmed else ""
+            marks += " · ⚠️ اختلاف" if story.contradictions else ""
+            lines.append(
+                f"• /story {story.id} — {esc(truncate(story.title, 100))}\n   "
+                f"{fa(len(story.reports))} گزارش، {fa(story.independent_sources)} مستقل{marks}"
+            )
+        return "\n".join(lines)
+
+    async def _story(self, repos: Repositories, ctx: RunContext, sender: int, args: str) -> str:
+        number = args.strip().lstrip("#")
+        story = await repos.stories.get(int(number)) if number.isdecimal() else None
+        if story is None:
+            return "شمارهٔ ماجرا لازم است: /story N — شماره‌ها در /stories و /game"
+        lines = [
+            f"🧩 <b>ماجرا #{story.id}</b>: {esc(story.title)}",
+            f"{fa(len(story.reports))} گزارش، {fa(story.independent_sources)} منبع مستقل"
+            + (" · منبع رسمی هم گفته" if story.confirmed else ""),
+        ]
+        if line := difference_line(self._rules["fa"], story.contradictions):
+            lines.append(line)
+        lines.append("\n<b>گزارش‌ها</b>")
+        for report in sorted(story.reports, key=lambda r: str(r["at"])):
+            facts = ROLE_FA.get(str(report["role"]), "")
+            facts += " · شایعه" if report.get("rumor") else ""
+            if report.get("cites"):
+                facts += f" · به نقل از {esc('، '.join(report['cites'][:3]))}"
+            name = link(str(report["url"]), str(report["source"]))
+            lines.append(f"• #{report['article_id']} {name} — {facts}")
+        claims = await repos.stories.claims(story.id)
+        if claims:
+            lines.append("\n<b>ادعاها و شواهد</b>")
+        sources = {int(r["article_id"]): str(r["source"]) for r in story.reports}
+        for claim in claims[:12]:
+            rows = await repos.stories.evidence(claim.id)
+            names = [
+                sources.get(e.article_id, "?") + (" (تکذیب)" if e.stance == "denies" else "")
+                for e in rows
+            ]
+            lines.append(
+                f"• {esc(truncate(claim.text, 160))}\n   {CLAIM_FA.get(claim.status, claim.status)}"
+                f" · {esc('، '.join(dict.fromkeys(names)))}"
+            )
+        lines.append("\nخبری اشتباهی اینجاست؟ /split شمارهٔ خبر")
+        return "\n".join(lines)
+
+    async def _split(self, repos: Repositories, ctx: RunContext, sender: int, args: str) -> str:
+        number = args.strip().lstrip("#")
+        if not number.isdecimal():
+            return "شمارهٔ خبر لازم است: /split N"
+        return esc(await self._review.split(repos, ctx, int(number), sender))
 
     # ---------------------------------------------------------------- glossary
     async def _names(self, repos: Repositories, ctx: RunContext, sender: int, args: str) -> str:

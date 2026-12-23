@@ -264,6 +264,33 @@ def release_date(draft: BaseDraft, source: Source, cfg: GuardConfig) -> PartialD
     return found if found.shape else None
 
 
+_CURRENCY = re.compile(r"US\$|[$€£¥₽]|\b(?:USD|EUR|GBP|JPY)\b|\b(?:dollars?|euros?|yen)\b", re.I)
+_CURRENCIES = {"us$": "$", "usd": "$", "eur": "€", "gbp": "£", "jpy": "¥", "yen": "¥"}
+
+
+def figures(
+    draft: BaseDraft, source: Source, english: LanguageRules, cfg: GuardConfig
+) -> dict[str, dict[str, Any]]:
+    """kind → {value, currency}: the figures the source really states, the largest of each kind.
+    They are only compared between outlets, so one that cannot be checked is simply dropped."""
+    found: dict[str, dict[str, Any]] = {}
+    for figure in draft.figures:
+        if window_similarity(figure.evidence, source.text) < cfg.evidence_min_similarity:
+            continue
+        stated = source.numbers(figure.evidence)
+        for q in english.quantities(figure.value):
+            values = [v for v in q.values if v in stated]
+            if q.percent or len(values) != 1:
+                continue
+            value = float(values[0])
+            sign = _CURRENCY.search(figure.evidence)
+            unit = sign.group(0).lower() if sign and figure.kind == "deal_value" else ""
+            unit = "$" if unit.startswith("dollar") else "€" if unit.startswith("euro") else unit
+            if figure.kind not in found or value > found[figure.kind]["value"]:
+                found[figure.kind] = {"value": value, "currency": _CURRENCIES.get(unit, unit)}
+    return found
+
+
 LABELS_FA = {
     "number_not_in_source": "عدد در منبع نیست",
     "date_not_in_source": "تاریخ در منبع نیست",

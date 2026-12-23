@@ -3,7 +3,7 @@
 Phase 1: sources, source_health, channels, articles, published_posts, processing_jobs,
 system_logs, settings. Phase 2: base_texts, translations, deliveries, name_glossary, ai_runs,
 review_requests, telegram_updates. The taxonomy (platforms, publishers, series) is config, not a
-table (ADR-003). Later phases (stories, claims, release history …) bring their own migrations.
+table (ADR-003). Phase 3: stories, claims, claim_evidence, release_statements.
 """
 
 from __future__ import annotations
@@ -134,6 +134,10 @@ class Article(Base):
     review_reason: Mapped[str | None] = mapped_column(sa.String(300))
     approved_by: Mapped[int | None] = mapped_column(sa.BigInteger)
     approved_at: Mapped[datetime | None] = mapped_column()
+    # Phase 3
+    story_id: Mapped[int | None] = mapped_column(sa.BigInteger, index=True)
+    #: lead | support | update | contradiction
+    story_role: Mapped[str | None] = mapped_column(sa.String(16))
     created_at: Mapped[datetime] = mapped_column(server_default=_now)
     updated_at: Mapped[datetime] = mapped_column(server_default=_now)
 
@@ -360,3 +364,78 @@ class TelegramUpdate(Base):
     received_at: Mapped[datetime] = mapped_column()
     processed_at: Mapped[datetime | None] = mapped_column(index=True)
     outcome: Mapped[str | None] = mapped_column(sa.String(64))
+
+
+# ------------------------------------------------------------------------------ Phase 3
+
+
+class Story(Base):
+    """One event, reported by one or more outlets."""
+
+    __tablename__ = "stories"
+    id: Mapped[int] = mapped_column(BigId, primary_key=True, autoincrement=True)
+    title: Mapped[str] = mapped_column(sa.Text)
+    game: Mapped[str | None] = mapped_column(sa.String(200))
+    game_key: Mapped[str] = mapped_column(sa.String(200), index=True, server_default="")
+    lead_article_id: Mapped[int] = mapped_column(sa.BigInteger)
+    independent_sources: Mapped[int] = mapped_column(sa.Integer, server_default="1")
+    #: an official source reports it, and not as a rumour
+    confirmed: Mapped[bool] = mapped_column(sa.Boolean, server_default=sa.false())
+    #: one entry per report: source, role, what it states, its English text
+    reports: Mapped[list[dict[str, Any]]] = mapped_column(JSONType, default=list)
+    contradictions: Mapped[list[dict[str, Any]]] = mapped_column(JSONType, default=list)
+    first_at: Mapped[datetime] = mapped_column()
+    last_at: Mapped[datetime] = mapped_column(index=True)
+    #: the retention emptied its texts: no report can join any more
+    archived: Mapped[bool] = mapped_column(sa.Boolean, server_default=sa.false())
+
+
+class StoryClaim(Base):
+    """A checked statement of a report, and how many independent origins support it."""
+
+    __tablename__ = "claims"
+    id: Mapped[int] = mapped_column(BigId, primary_key=True, autoincrement=True)
+    story_id: Mapped[int] = mapped_column(
+        sa.BigInteger, sa.ForeignKey("stories.id", ondelete="CASCADE"), index=True
+    )
+    article_id: Mapped[int] = mapped_column(
+        sa.BigInteger, sa.ForeignKey("articles.id", ondelete="CASCADE"), index=True
+    )
+    text: Mapped[str] = mapped_column(sa.Text)
+    status: Mapped[str] = mapped_column(sa.String(16))  # reported | confirmed | denied | unverified
+    origins: Mapped[int] = mapped_column(sa.Integer, server_default="1")
+    created_at: Mapped[datetime] = mapped_column(index=True)
+    updated_at: Mapped[datetime] = mapped_column()
+
+
+class ClaimEvidence(Base):
+    __tablename__ = "claim_evidence"
+    __table_args__ = (sa.UniqueConstraint("claim_id", "article_id"),)
+    id: Mapped[int] = mapped_column(BigId, primary_key=True, autoincrement=True)
+    claim_id: Mapped[int] = mapped_column(
+        sa.BigInteger, sa.ForeignKey("claims.id", ondelete="CASCADE")
+    )
+    article_id: Mapped[int] = mapped_column(
+        sa.BigInteger, sa.ForeignKey("articles.id", ondelete="CASCADE"), index=True
+    )
+    stance: Mapped[str] = mapped_column(sa.String(16))  # supports | denies
+    excerpt: Mapped[str] = mapped_column(sa.Text)
+    created_at: Mapped[datetime] = mapped_column()
+
+
+class ReleaseStatement(Base):
+    """What one approved item says about a game's release. The history is computed from these."""
+
+    __tablename__ = "release_statements"
+    id: Mapped[int] = mapped_column(BigId, primary_key=True, autoincrement=True)
+    article_id: Mapped[int] = mapped_column(
+        sa.BigInteger, sa.ForeignKey("articles.id", ondelete="CASCADE"), unique=True
+    )
+    game: Mapped[str] = mapped_column(sa.String(200))
+    game_key: Mapped[str] = mapped_column(sa.String(200), index=True)
+    event: Mapped[str] = mapped_column(sa.String(32))
+    release: Mapped[dict[str, Any] | None] = mapped_column(JSONType)
+    platforms: Mapped[list[str]] = mapped_column(JSONType, default=list)
+    source_name: Mapped[str] = mapped_column(sa.String(120))
+    disputed: Mapped[bool] = mapped_column(sa.Boolean, server_default=sa.false())
+    stated_at: Mapped[datetime] = mapped_column(index=True)

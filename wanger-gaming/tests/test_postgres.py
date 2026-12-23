@@ -39,6 +39,7 @@ from .fake_ai import FakeAI
 from .samples import DRAFT, SOURCE_TITLE, TRANSLATIONS
 from .test_multilingual import item, news, queue, with_languages
 from .test_review import OWNER, ask, channel
+from .test_stories import BODY, DATE, REPEAT, REPEAT_BODY, A, B, C, on, prepare, publish, story
 
 URL = os.environ.get("WANGER_GAMING_TEST_POSTGRES_URL")
 pytestmark = [
@@ -131,9 +132,19 @@ async def test_languages_reviews_and_commands_on_postgres(pg_harness: Harness) -
     await _with_languages(h)
     await news(h)
     assert {s for s, _ in (await queue(h)).values()} == {"sent"} and len(channel(h)) == 3
-    assert "انتشار بازی: ۱۸ فوریهٔ ۲۰۲۷" in await ask(h, "/game fable")
+    assert "تأخیر: ۱۸ فوریهٔ ۲۰۲۷" in await ask(h, "/game fable")
     assert "<b>Fable</b>" in await ask(h, "/releases")
-    for command in ("/languages", "/status", "/pending", "/stats", "/ai", "/sources", "/names"):
+    for command in (
+        "/languages",
+        "/status",
+        "/pending",
+        "/stats",
+        "/ai",
+        "/sources",
+        "/names",
+        "/stories",
+        "/story 1",
+    ):
         assert len(await ask(h, command)) > 20
     layoffs = {"title": "Fable studio lays off 50 people", "link": "https://mixed.example/n/10"}
     await news(h, layoffs, url=MIXED_URL)
@@ -240,3 +251,21 @@ async def test_the_server_stops_cleanly_in_the_middle_of_its_work(pg_harness: Ha
                 await task
         async with pg_harness.repos() as repos:
             assert await read_heartbeat(repos) is None  # GitHub Actions takes over at once
+
+
+async def test_stories_on_postgres(pg_harness: Harness) -> None:
+    h = pg_harness
+    await prepare(h)
+    lead = await publish(h, A, DATE, BODY, **story(DATE, BODY, release=on(2, 18, BODY)))
+    repeat = await publish(h, B, REPEAT, REPEAT_BODY)
+    assert (lead.status, repeat.status) == ("published", "merged")
+    title = "Fable delayed to May 6, 2027"
+    body = "Playground Games has delayed the PC and PS5 game Fable to May 6, 2027."
+    later = story(title, body, event_type="delay", release=on(5, 6, body))
+    assert (await publish(h, C, title, body, **later)).story_role == "update"
+    assert "قبلاً ۱۸ فوریهٔ ۲۰۲۷" in await ask(h, "/game fable")
+    for command in ("/stories", f"/story {lead.story_id}", "/releases"):
+        assert "Fable" in await ask(h, command)
+    assert "جدا شد" in await ask(h, f"/split {repeat.id}")
+    h.clock.advance(days=40)
+    assert (await h.run()).status is RunStatus.OK

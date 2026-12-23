@@ -332,7 +332,7 @@ class PublishService:
         report.sent += 1
         return False
 
-    async def send(self, chat: ChatRef, text: str) -> list[int]:
+    async def send(self, chat: ChatRef, text: str, *, reply_to: int | None = None) -> list[int]:
         assert self._bot is not None
         ids: list[int] = []
         for chunk in split_html(text, self._cfg.pipeline.publish.message_limit):
@@ -346,6 +346,11 @@ class PublishService:
             }
             if ids:
                 payload["reply_parameters"] = {"message_id": ids[0]}
+            elif reply_to is not None:  # the story's post may have been deleted since
+                payload["reply_parameters"] = {
+                    "message_id": reply_to,
+                    "allow_sending_without_reply": True,
+                }
             try:
                 result = await self._bot.call("sendMessage", payload)
             except TelegramNotSent as exc:

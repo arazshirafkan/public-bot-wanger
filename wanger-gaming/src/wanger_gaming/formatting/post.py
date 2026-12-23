@@ -8,11 +8,13 @@ and the link are never dropped: only the summary and the title are shortened.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
+from typing import Any
 
 from wanger_gaming.domain.base_text import Certainty
 from wanger_gaming.domain.enums import EventType
 from wanger_gaming.domain.languages import LanguageRules, PartialDate
+from wanger_gaming.domain.releases import date_of
 from wanger_gaming.domain.text import truncate
 from wanger_gaming.domain.urls import domain_of
 from wanger_gaming.formatting.telegram_html import esc, link, utf16_len
@@ -84,6 +86,31 @@ def language_tag(rules: LanguageRules) -> str:
     return f"🌐 {esc(rules.cfg.native)} ({esc(rules.code)})"
 
 
+def difference_value(rules: LanguageRules, kind: str, side: Mapping[str, Any]) -> str:
+    """What one source states, in this language."""
+    if kind == "release":
+        date = date_of(side.get("value"))
+        return rules.format_date(date) if date else ""
+    if kind == "denial":
+        return rules.cfg.labels["denies" if side.get("denies") else "rumor"]
+    value = side.get("value") or {}
+    return rules.format_number(round(float(value["value"]))) + str(value.get("currency") or "")
+
+
+def difference_line(rules: LanguageRules, found: Sequence[Mapping[str, Any]]) -> str:
+    """``⚠️ Reports differ: IGN: March 2027 · VGC: April 2027``. Every side, no verdict."""
+    sides: list[str] = []
+    for d in found:
+        for side in (d["a"], d["b"]):
+            value = difference_value(rules, str(d["kind"]), side)
+            text = f"{side['source']}: {value}"
+            if value and text not in sides:
+                sides.append(text)
+    if len(sides) < 2:
+        return ""
+    return f"⚠️ {esc(rules.cfg.labels['differs'])}: {esc(' · '.join(sides[:4]))}"
+
+
 def render_language_post(
     *,
     rules: LanguageRules,
@@ -97,6 +124,8 @@ def render_language_post(
     release: PartialDate | None = None,
     hashtags: Sequence[str] = (),
     tag: bool = False,
+    more_sources: Sequence[tuple[str, str]] = (),
+    differs: Sequence[Mapping[str, Any]] = (),
     limit: int = 4096,
 ) -> str:
     cfg, labels = rules.cfg, rules.cfg.labels
@@ -109,7 +138,10 @@ def render_language_post(
     if release is not None and (when := rules.format_date(release)):
         tail.append(f"📅 {esc(labels['release'])}: {esc(when)}")
     tail.append(f"📌 {esc(labels['status'])}: {esc(labels[certainty.value])}")
-    tail.append(f"🔗 {esc(labels['source'])}: {link(url, source_name)}")
+    if line := difference_line(rules, differs):
+        tail.append(line)
+    sources = " · ".join(link(u, name) for name, u in [(source_name, url), *more_sources])
+    tail.append(f"🔗 {esc(labels['source'])}: {sources}")
     names = [cfg.hashtags.get(h, h) for h in list(hashtags)[:MAX_HASHTAGS]]
     if tags := " ".join(t for t in map(hashtag, names) if t):
         tail.append(tags)
