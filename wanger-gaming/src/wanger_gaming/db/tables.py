@@ -1,9 +1,9 @@
-"""Phase 1 tables. ALL state lives here (GitHub Actions runs are stateless).
+"""All tables. ALL state lives here (GitHub Actions runs are stateless).
 
-sources, source_health, channels, articles, published_posts, processing_jobs, system_logs,
-settings. The taxonomy (platforms, publishers, series) is config, not a table (ADR-003). The
-tables of later phases (texts and translations, reviews, stories, claims, release dates …) get
-their own migrations in their phase.
+Phase 1: sources, source_health, channels, articles, published_posts, processing_jobs,
+system_logs, settings. Phase 2: base_texts, translations, deliveries, name_glossary, ai_runs,
+review_requests, telegram_updates. The taxonomy (platforms, publishers, series) is config, not a
+table (ADR-003). Later phases (stories, claims, release history …) bring their own migrations.
 """
 
 from __future__ import annotations
@@ -124,6 +124,16 @@ class Article(Base):
     duplicate_of_id: Mapped[int | None] = mapped_column(sa.BigInteger, index=True)
     dedup_level: Mapped[str | None] = mapped_column(sa.String(8))
     dedup_score: Mapped[float | None] = mapped_column(sa.Float)
+    # Phase 2: the current English base text, scores, review
+    base_text_id: Mapped[int | None] = mapped_column(sa.BigInteger)
+    #: official | report | rumor: the status line, the same in every language
+    certainty: Mapped[str | None] = mapped_column(sa.String(16))
+    importance_score: Mapped[int | None] = mapped_column(sa.Integer)
+    confidence_score: Mapped[int | None] = mapped_column(sa.Integer)
+    scores: Mapped[dict[str, Any] | None] = mapped_column(JSONType)
+    review_reason: Mapped[str | None] = mapped_column(sa.String(300))
+    approved_by: Mapped[int | None] = mapped_column(sa.BigInteger)
+    approved_at: Mapped[datetime | None] = mapped_column()
     created_at: Mapped[datetime] = mapped_column(server_default=_now)
     updated_at: Mapped[datetime] = mapped_column(server_default=_now)
 
@@ -208,3 +218,145 @@ class Setting(Base):
     key: Mapped[str] = mapped_column(sa.String(100), primary_key=True)
     value: Mapped[Any] = mapped_column(JSONType)
     updated_at: Mapped[datetime] = mapped_column(server_default=_now)
+
+
+# ------------------------------------------------------------------------------ Phase 2
+
+
+class BaseTextRow(Base):
+    """The English base text every language is made from. An edit is a new row, never an update:
+    its translations belong to it, so an edited text can never go out with old translations."""
+
+    __tablename__ = "base_texts"
+    id: Mapped[int] = mapped_column(BigId, primary_key=True, autoincrement=True)
+    article_id: Mapped[int] = mapped_column(
+        sa.BigInteger, sa.ForeignKey("articles.id", ondelete="CASCADE"), index=True
+    )
+    origin: Mapped[str] = mapped_column(sa.String(16))  # ai | rewrite | human
+    prompt_version: Mapped[str] = mapped_column(sa.String(64))
+    model: Mapped[str | None] = mapped_column(sa.String(64))
+    title: Mapped[str] = mapped_column(sa.Text)
+    summary: Mapped[str] = mapped_column(sa.Text)
+    platforms: Mapped[list[str]] = mapped_column(JSONType, default=list)
+    release: Mapped[dict[str, Any] | None] = mapped_column(JSONType)  # year, month, day, quarter
+    game: Mapped[str | None] = mapped_column(sa.String(200), index=True)
+    names: Mapped[list[str]] = mapped_column(JSONType, default=list)  # kept in every language
+    draft: Mapped[dict[str, Any] | None] = mapped_column(JSONType)  # claims, quotes, evidence
+    guard: Mapped[dict[str, Any] | None] = mapped_column(JSONType)
+    created_by: Mapped[int | None] = mapped_column(sa.BigInteger)
+    created_at: Mapped[datetime] = mapped_column()
+
+
+class Translation(Base):
+    """One text per (base text, language, prompt version): made once, then only read."""
+
+    __tablename__ = "translations"
+    __table_args__ = (sa.UniqueConstraint("base_text_id", "language", "prompt_version"),)
+    id: Mapped[int] = mapped_column(BigId, primary_key=True, autoincrement=True)
+    base_text_id: Mapped[int] = mapped_column(
+        sa.BigInteger, sa.ForeignKey("base_texts.id", ondelete="CASCADE")
+    )
+    language: Mapped[str] = mapped_column(sa.String(8))
+    prompt_version: Mapped[str] = mapped_column(sa.String(64))
+    model: Mapped[str | None] = mapped_column(sa.String(64))
+    title: Mapped[str] = mapped_column(sa.Text)
+    summary: Mapped[str] = mapped_column(sa.Text)
+    status: Mapped[str] = mapped_column(sa.String(16))  # unchecked | ok | rejected
+    reason: Mapped[str | None] = mapped_column(sa.String(300))
+    created_at: Mapped[datetime] = mapped_column()
+
+
+class Delivery(Base):
+    """The queue of one language: one row per (article, language). No language waits for another."""
+
+    __tablename__ = "deliveries"
+    __table_args__ = (
+        sa.UniqueConstraint("article_id", "language"),
+        sa.Index("ix_deliveries_status_language_priority", "status", "language", "priority"),
+    )
+    id: Mapped[int] = mapped_column(BigId, primary_key=True, autoincrement=True)
+    article_id: Mapped[int] = mapped_column(
+        sa.BigInteger, sa.ForeignKey("articles.id", ondelete="CASCADE")
+    )
+    language: Mapped[str] = mapped_column(sa.String(8))
+    base_text_id: Mapped[int] = mapped_column(
+        sa.BigInteger, sa.ForeignKey("base_texts.id", ondelete="CASCADE")
+    )
+    status: Mapped[str] = mapped_column(sa.String(16))
+    priority: Mapped[int] = mapped_column(sa.Integer, server_default="50")
+    attempts: Mapped[int] = mapped_column(sa.Integer, server_default="0")
+    available_at: Mapped[datetime] = mapped_column()
+    reason: Mapped[str | None] = mapped_column(sa.String(300))
+    created_at: Mapped[datetime] = mapped_column()
+    updated_at: Mapped[datetime] = mapped_column()
+
+
+class NameGlossary(Base):
+    """Official local names. Only a human verifies one; an unverified name is never used."""
+
+    __tablename__ = "name_glossary"
+    __table_args__ = (sa.UniqueConstraint("key", "language"),)
+    id: Mapped[int] = mapped_column(BigId, primary_key=True, autoincrement=True)
+    key: Mapped[str] = mapped_column(sa.String(200))  # the normalized official name
+    name: Mapped[str] = mapped_column(sa.String(200))
+    kind: Mapped[str] = mapped_column(sa.String(16))
+    aliases: Mapped[list[str]] = mapped_column(JSONType, default=list)
+    language: Mapped[str] = mapped_column(sa.String(8))
+    local_name: Mapped[str] = mapped_column(sa.String(200))
+    verified: Mapped[bool] = mapped_column(sa.Boolean, server_default=sa.false())
+    verified_by: Mapped[int | None] = mapped_column(sa.BigInteger)  # set: the file cannot undo it
+    created_at: Mapped[datetime] = mapped_column()
+    updated_at: Mapped[datetime] = mapped_column()
+
+
+class AIRun(Base):
+    """Every AI request: items, model, prompt version, tokens, estimated cost, result."""
+
+    __tablename__ = "ai_runs"
+    id: Mapped[int] = mapped_column(BigId, primary_key=True, autoincrement=True)
+    run_id: Mapped[str | None] = mapped_column(sa.String(64), index=True)
+    provider: Mapped[str] = mapped_column(sa.String(32))
+    model: Mapped[str] = mapped_column(sa.String(64))
+    operation: Mapped[str] = mapped_column(sa.String(32))
+    prompt_version: Mapped[str] = mapped_column(sa.String(64))
+    article_ids: Mapped[list[int]] = mapped_column(JSONType, default=list)
+    status: Mapped[str] = mapped_column(sa.String(24))
+    started_at: Mapped[datetime] = mapped_column(index=True)
+    finished_at: Mapped[datetime | None] = mapped_column()
+    input_tokens: Mapped[int] = mapped_column(sa.Integer, server_default="0")
+    output_tokens: Mapped[int] = mapped_column(sa.Integer, server_default="0")
+    thinking_tokens: Mapped[int] = mapped_column(sa.Integer, server_default="0")
+    cost_usd: Mapped[float] = mapped_column(sa.Float, server_default="0")
+    error: Mapped[str | None] = mapped_column(sa.Text)
+
+
+class ReviewRequest(Base):
+    """A review card (or an edit prompt) sent to an admin's private chat."""
+
+    __tablename__ = "review_requests"
+    __table_args__ = (sa.Index("ix_review_requests_status_kind", "status", "kind"),)
+    id: Mapped[int] = mapped_column(BigId, primary_key=True, autoincrement=True)
+    article_id: Mapped[int] = mapped_column(
+        sa.BigInteger, sa.ForeignKey("articles.id", ondelete="CASCADE"), index=True
+    )
+    kind: Mapped[str] = mapped_column(sa.String(16))  # card | edit_prompt
+    chat_id: Mapped[int] = mapped_column(sa.BigInteger)  # the admin
+    message_id: Mapped[int | None] = mapped_column(sa.BigInteger)
+    status: Mapped[str] = mapped_column(sa.String(16))  # open | closed
+    outcome: Mapped[str | None] = mapped_column(sa.String(32))
+    closed_by: Mapped[int | None] = mapped_column(sa.BigInteger)
+    created_at: Mapped[datetime] = mapped_column()
+    closed_at: Mapped[datetime | None] = mapped_column()
+
+
+class TelegramUpdate(Base):
+    """Inbox of getUpdates; stored before the offset is confirmed to Telegram. The content of a
+    message is kept only when an admin sent it."""
+
+    __tablename__ = "telegram_updates"
+    update_id: Mapped[int] = mapped_column(sa.BigInteger, primary_key=True, autoincrement=False)
+    kind: Mapped[str] = mapped_column(sa.String(24))
+    payload: Mapped[dict[str, Any]] = mapped_column(JSONType)
+    received_at: Mapped[datetime] = mapped_column()
+    processed_at: Mapped[datetime | None] = mapped_column(index=True)
+    outcome: Mapped[str | None] = mapped_column(sa.String(64))

@@ -11,7 +11,7 @@ from typing import Any
 
 from wanger_gaming.config.models import AppConfig
 from wanger_gaming.db.repositories import Repositories
-from wanger_gaming.ports import Clock
+from wanger_gaming.ports import BotApi, Clock
 
 log = logging.getLogger("wanger_gaming")
 
@@ -26,6 +26,9 @@ class RunContext:
     counters: Counter[str] = field(default_factory=Counter)
     errors: list[str] = field(default_factory=list)
     only_sources: frozenset[str] | None = None
+    bot: BotApi | None = None
+    owner_id: int | None = None
+    admin_ids: frozenset[int] = frozenset()  # the owner included
 
     def now(self) -> datetime:
         return self.clock.now()

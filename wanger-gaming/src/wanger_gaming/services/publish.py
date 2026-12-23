@@ -1,4 +1,7 @@
-"""PUBLISH: publish jobs → the target channel, at most once per (article, channel, language).
+"""PUBLISH without the AI (Phase 1): publish jobs → the test channel, the source's own title.
+
+Used only while no AI key exists; services/deliver.py publishes the checked language texts with
+the same protocol, at most once per (article, channel, language).
 
 Protocol per item (from the core, ADR-004 of Wanger News):
 claim (unique keys in ``published_posts``, committed) → send → record (committed).
@@ -7,14 +10,13 @@ claim (unique keys in ``published_posts``, committed) → send → record (commi
 - a claim left behind by a crashed run → ``uncertain`` as well
 - channel-level errors (bot not admin, chat not found) stop publishing for the run
 
-Phase 1 targets: ``dry_run`` (default; the post is printed and the slot is recorded as
-``dry_run`` so it is never sent later) or ``test`` (the test channel only). ``main`` is refused.
+A dry run prints the post and records the slot as ``dry_run``, so it is never sent later.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Any
 
 from wanger_gaming.adapters.telegram.client import (
@@ -28,9 +30,10 @@ from wanger_gaming.db.repositories import ORIGINAL_LANGUAGE, Repositories, idemp
 from wanger_gaming.db.tables import Article, Channel, ProcessingJob, PublishedPost
 from wanger_gaming.domain.chatref import ChatRef
 from wanger_gaming.domain.enums import (
+    OPEN_DELIVERIES,
     PUBLISHED_LIKE,
     ArticleStatus,
-    ChannelRole,
+    DeliveryStatus,
     EventType,
     JobStatus,
     PostStatus,
@@ -44,8 +47,8 @@ from wanger_gaming.formatting.post import render_post
 from wanger_gaming.formatting.telegram_html import split_html
 from wanger_gaming.ports import BotApi, RateLimiter
 from wanger_gaming.services.context import RunContext
+from wanger_gaming.services.targets import PublishSetupError, Target
 
-PREVIEW_CHAT = "preview"
 #: Telegram error descriptions that concern the channel, not the post: stop, don't burn attempts.
 CHAT_LEVEL_ERRORS = (
     "chat not found",
@@ -67,36 +70,26 @@ def is_chat_level(exc: TelegramNotSent) -> bool:
     return any(marker in description for marker in CHAT_LEVEL_ERRORS)
 
 
-class PublishSetupError(Exception):
-    """Publishing cannot run (wrong mode, no channel, bot not admin). Nothing was sent."""
+#: how the article ends when no language is open any more: the first match wins
+_ENDINGS = (
+    (DeliveryStatus.SENT, ArticleStatus.PUBLISHED, "sent"),
+    (DeliveryStatus.PREVIEWED, ArticleStatus.PREVIEWED, "dry run"),
+    (DeliveryStatus.UNCERTAIN, ArticleStatus.UNCERTAIN, "unknown outcome"),
+    (DeliveryStatus.FAILED, ArticleStatus.FAILED, "Telegram refused it"),
+    (DeliveryStatus.REJECTED, ArticleStatus.FAILED, "no translation passed the checks"),
+    (DeliveryStatus.EXPIRED, ArticleStatus.EXPIRED, "too old to publish"),
+)
 
 
-@dataclass(frozen=True, slots=True)
-class Target:
-    mode: PublishMode
-    chat: ChatRef | None  # None: the virtual preview channel (dry run without a channel)
-
-    @property
-    def key(self) -> str:
-        return PREVIEW_CHAT if self.chat is None else str(self.chat.api_value).lower()
-
-    @property
-    def role(self) -> ChannelRole:
-        return ChannelRole.PREVIEW if self.chat is None else ChannelRole.TEST
-
-
-def resolve_target(mode: PublishMode, test: ChatRef | None, *, dry_run: bool) -> Target:
-    """Where Phase 1 may post. The language channels are never a target before Phase 2."""
-    if dry_run or mode is PublishMode.DRY_RUN:
-        return Target(PublishMode.DRY_RUN, test)
-    if mode is PublishMode.MAIN:
-        raise PublishSetupError(
-            "PUBLISH_MODE=main is refused in Phase 1: the language channels open only after the "
-            "checked translations (Phase 2) and the owner's approval. Use dry_run or test."
-        )
-    if test is None:
-        raise PublishSetupError("PUBLISH_MODE=test needs WANGER_GAMING_TELEGRAM_TEST_CHANNEL_ID")
-    return Target(PublishMode.TEST, test)
+async def settle(repos: Repositories, article: Article, now: datetime) -> None:
+    """Close an item once no language of it is open any more."""
+    found = {row.status for row in await repos.deliveries.of(article.id)}
+    if article.status != ArticleStatus.QUEUED.value or found & {s.value for s in OPEN_DELIVERIES}:
+        return
+    for delivery, status, reason in _ENDINGS:
+        if delivery.value in found:
+            await repos.articles.set_status(article, status, now, reason)
+            return
 
 
 @dataclass(slots=True)
@@ -129,20 +122,22 @@ class PublishService:
     # ---------------------------------------------------------------- setup checks
     async def check_channel(self, target: Target) -> None:
         """The bot must be an admin of the channel with the right to post."""
-        if target.mode is PublishMode.DRY_RUN or target.chat is None:
-            return
+        if target.mode is not PublishMode.DRY_RUN and target.chat is not None:
+            await self.check_chat(target.chat)
+
+    async def check_chat(self, chat: ChatRef) -> None:
         if self._bot is None:
-            raise PublishSetupError("PUBLISH_MODE=test needs WANGER_GAMING_BOT_TOKEN")
+            raise PublishSetupError("publishing needs WANGER_GAMING_BOT_TOKEN")
         try:
             me = await self._bot.call("getMe", idempotent=True)
             member = await self._bot.call(
                 "getChatMember",
-                {"chat_id": target.chat.api_value, "user_id": int(me["id"])},
+                {"chat_id": chat.api_value, "user_id": int(me["id"])},
                 idempotent=True,
             )
         except TelegramError as exc:
             raise PublishSetupError(
-                f"cannot check the channel {target.chat}: {exc.description[:200]} "
+                f"cannot check the channel {chat}: {exc.description[:200]} "
                 "(is the id right, and is the bot a member?)"
             ) from None
         status = str(member.get("status", ""))
@@ -150,11 +145,11 @@ class PublishService:
             return
         if status != "administrator":
             raise PublishSetupError(
-                f"the bot is not an admin of {target.chat} (status: {status or 'unknown'}). "
+                f"the bot is not an admin of {chat} (status: {status or 'unknown'}). "
                 "Add it as an administrator with the 'Post messages' right."
             )
         if member.get("can_post_messages") is False:
-            raise PublishSetupError(f"the bot is an admin of {target.chat} but cannot post")
+            raise PublishSetupError(f"the bot is an admin of {chat} but cannot post")
 
     async def channel_row(self, repos: Repositories, ctx: RunContext, target: Target) -> Channel:
         name = "dry-run preview" if target.chat is None else f"test channel {target.chat}"
@@ -294,7 +289,8 @@ class PublishService:
 
         try:
             await self._limiter.wait(f"chat:{target.key}")
-            message_ids = await self._send(target, text)
+            assert target.chat is not None
+            message_ids = await self.send(target.chat, text)
         except TelegramRateLimited as exc:
             await self._failed(repos, ctx, post, job, article, exc, count_attempt=False)
             report.errors.append(f"rate limited {exc.retry_after}s")
@@ -336,13 +332,12 @@ class PublishService:
         report.sent += 1
         return False
 
-    async def _send(self, target: Target, text: str) -> list[int]:
+    async def send(self, chat: ChatRef, text: str) -> list[int]:
         assert self._bot is not None
-        assert target.chat is not None
         ids: list[int] = []
         for chunk in split_html(text, self._cfg.pipeline.publish.message_limit):
             payload: dict[str, Any] = {
-                "chat_id": target.chat.api_value,
+                "chat_id": chat.api_value,
                 "text": chunk,
                 "parse_mode": "HTML",
                 "link_preview_options": {
@@ -396,7 +391,14 @@ class PublishService:
                 post, PostStatus.UNCERTAIN, now, error="claim expired: a run stopped mid-send"
             )
             article = await repos.articles.get(post.article_id) if post.article_id else None
-            if article is not None and article.status not in {s.value for s in PUBLISHED_LIKE}:
+            if article is not None and post.language != ORIGINAL_LANGUAGE:
+                for row in await repos.deliveries.of(article.id):
+                    if row.language == post.language:
+                        await repos.deliveries.set(
+                            row, DeliveryStatus.UNCERTAIN, now, "claim expired"
+                        )
+                await settle(repos, article, now)
+            elif article is not None and article.status not in {s.value for s in PUBLISHED_LIKE}:
                 await repos.articles.set_status(
                     article, ArticleStatus.UNCERTAIN, now, "claim expired"
                 )

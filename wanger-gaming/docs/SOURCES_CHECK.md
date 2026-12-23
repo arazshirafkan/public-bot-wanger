@@ -5,7 +5,8 @@ the build machine (a cloud server in the bot's own HTTP client: SSRF guard, robo
 **22 of 30 work.** Times are Tehran time. "rules" is what the Phase 1 classification says
 about the items in the feed at that moment; nothing was sent anywhere.
 
-`reliability_score`, `priority` and `owner_group` are **proposals: the owner confirms them**.
+`reliability_score`, `priority` and `owner_group` were proposals; **the owner approved them on
+2026-12-23** ("تایید میکنم"), together with the sources added beyond the task's list.
 
 ## Active (22)
 

@@ -1,0 +1,496 @@
+"""Admin commands in the bot's private chat. Only the owner and WANGER_GAMING_ADMIN_IDS are
+answered. What a command changes is stored in ``settings`` (domain/admin_settings.py) and applies
+from the same run on; the config files are never rewritten.
+"""
+
+from __future__ import annotations
+
+import contextlib
+from collections.abc import Awaitable, Callable, Sequence
+from datetime import timedelta
+from typing import Any
+from zoneinfo import ZoneInfo
+
+from wanger_gaming.adapters.telegram.client import TelegramError
+from wanger_gaming.adapters.telegram.types import Message
+from wanger_gaming.config.models import AppConfig
+from wanger_gaming.db.repositories import Repositories
+from wanger_gaming.domain.admin_settings import (
+    LANGUAGES_KEY,
+    OVERRIDES,
+    OVERRIDES_KEY,
+    PAUSED_KEY,
+    SOURCES_OFF_KEY,
+)
+from wanger_gaming.domain.editorial import EVENT_FA, reason_fa
+from wanger_gaming.domain.enums import ArticleStatus, PublishMode, ReviewAction
+from wanger_gaming.domain.languages import PartialDate
+from wanger_gaming.domain.text import normalize_for_match, to_persian_digits, truncate
+from wanger_gaming.domain.translation import reason_fa as rejection_fa
+from wanger_gaming.formatting.telegram_html import esc
+from wanger_gaming.services.budget import daily_quota, quota_day_start
+from wanger_gaming.services.context import RunContext
+from wanger_gaming.services.deliver import release_of
+from wanger_gaming.services.languages import Rules
+from wanger_gaming.services.review import ReviewService
+from wanger_gaming.services.server import read_heartbeat, status_line
+from wanger_gaming.services.targets import Target
+
+HELP = """🎮 <b>Wanger Gaming News — دستورهای ادمین</b>
+
+/status — وضعیت ربات و صف‌ها
+/pending — خبرهای منتظر تصمیم
+/approve N · /publish N · /edit N · /reject N — تأیید، انتشار فوری، ویرایش، رد
+/languages — وضعیت و صف هر زبان
+/lang on کد · /lang off کد — روشن یا خاموش کردن یک زبان
+/game نام — خبرها و تاریخچهٔ یک بازی
+/releases — تاریخ‌های انتشار پیش رو
+/names — نام‌های محلی تأییدنشده · /name ID [نام درست] — تأیید
+/pause · /resume — توقف و ادامهٔ همهٔ پست‌ها
+/settings — تنظیمات · /settings کلید مقدار · /settings کلید reset
+/sources — منابع · /sources off ID · /sources on ID
+/channel — کانال‌ها · /stats — آمار ۲۴ ساعت · /ai — مصرف AI
+
+دستورها و دکمه‌ها در اجرای بعدی ربات خوانده می‌شوند."""
+
+STATUS_FA = {
+    "ai_pending": "منتظر AI",
+    "pending_review": "منتظر بررسی",
+    "held": "نگه‌داشته",
+    "queued": "در صف ترجمه یا انتشار",
+    "published": "منتشرشده",
+    "previewed": "پیش‌نمایش",
+    "rejected": "ردشده",
+    "expired": "منقضی",
+    "duplicate": "تکراری",
+    "failed": "ناموفق",
+    "uncertain": "نامعلوم",
+    "filtered": "کنارگذاشته",
+    "irrelevant": "نامرتبط",
+    "baseline": "خط پایه",
+    "stale": "قدیمی",
+}
+STATE_FA = {"closed": "سالم", "open": "قطع موقت", "half_open": "در حال آزمایش"}
+
+Handler = Callable[[Repositories, RunContext, int, str], Awaitable[str]]
+
+
+def fa(n: object) -> str:
+    return to_persian_digits(str(n))
+
+
+class CommandService:
+    def __init__(
+        self,
+        config: AppConfig,
+        base: AppConfig,
+        review: ReviewService,
+        target: Target,
+        rules: Rules,
+        languages: Sequence[str],
+    ) -> None:
+        self._cfg = config  # the files plus the admin's changes
+        self._base = base  # the files only
+        self._review = review
+        self._target = target
+        self._rules = rules
+        self._active = set(languages)
+        self._handlers: dict[str, Handler] = {
+            "start": self._help,
+            "help": self._help,
+            "status": self._status,
+            "pending": self._pending,
+            **{a.value: self._decision(a) for a in ReviewAction},
+            "languages": self._languages,
+            "lang": self._lang,
+            "game": self._game,
+            "releases": self._releases,
+            "names": self._names,
+            "name": self._name,
+            "pause": self._pause,
+            "resume": self._resume,
+            "settings": self._settings,
+            "sources": self._sources,
+            "channel": self._channel,
+            "stats": self._stats,
+            "ai": self._ai,
+        }
+
+    async def handle(self, repos: Repositories, ctx: RunContext, message: Message) -> str:
+        sender = message.from_user.id if message.from_user else None
+        if sender is None or sender not in ctx.admin_ids or message.chat.type != "private":
+            return "ignored:not_admin"
+        head, _, args = message.body.strip().partition(" ")
+        if not head.startswith("/"):
+            return "ignored:text"
+        command = head[1:].split("@", 1)[0].lower()
+        handler = self._handlers.get(command)
+        if handler is None:
+            await self._reply(ctx, message.chat.id, "دستور ناشناخته. /help")
+            return "command:unknown"
+        await self._reply(ctx, message.chat.id, await handler(repos, ctx, sender, args.strip()))
+        return f"command:{command}"
+
+    @staticmethod
+    async def _reply(ctx: RunContext, chat_id: int, lines: str) -> None:
+        if ctx.bot is None:
+            return
+        text = ""
+        for line in lines.split("\n"):  # cut between lines, never inside a tag
+            if len(text) + len(line) > 3900:
+                text += "…"
+                break
+            text += line + "\n"
+        payload: dict[str, Any] = {
+            "chat_id": chat_id,
+            "text": text.strip(),
+            "parse_mode": "HTML",
+            "link_preview_options": {"is_disabled": True},
+        }
+        with contextlib.suppress(TelegramError):
+            await ctx.bot.call("sendMessage", payload)
+
+    # ---------------------------------------------------------------- status and review
+    async def _help(self, repos: Repositories, ctx: RunContext, sender: int, args: str) -> str:
+        return HELP
+
+    async def _status(self, repos: Repositories, ctx: RunContext, sender: int, args: str) -> str:
+        counts = await repos.articles.status_counts()
+        ai = self._cfg.pipeline.ai
+        used = await repos.ai_runs.count_since(quota_day_start(ctx.now(), ai.quota_reset_timezone))
+        lines = [
+            "📊 <b>وضعیت Wanger Gaming News</b>",
+            f"حالت انتشار: {self._target.mode.value}",
+            f"زبان‌های فعال: {', '.join(sorted(self._active)) or '—'}",
+            f"AI امروز: {fa(used)} از {fa(await daily_quota(repos, ai))} درخواست",
+            status_line(await read_heartbeat(repos), ctx.now(), self._cfg.pipeline.worker),
+        ]
+        if await repos.settings.get(PAUSED_KEY):
+            lines.append("⏸ انتشار متوقف است (/resume)")
+        for status in (
+            "ai_pending",
+            "pending_review",
+            "held",
+            "queued",
+            "published",
+            "rejected",
+            "expired",
+        ):
+            if counts.get(status):
+                lines.append(f"{STATUS_FA[status]}: {fa(counts[status])}")
+        return "\n".join(lines)
+
+    async def _pending(self, repos: Repositories, ctx: RunContext, sender: int, args: str) -> str:
+        waiting = await repos.articles.waiting(
+            [ArticleStatus.PENDING_REVIEW, ArticleStatus.HELD], 10
+        )
+        if not waiting:
+            return "خبری منتظر تصمیم نیست."
+        lines = ["🧐 <b>منتظر تصمیم</b>"]
+        for article in waiting:
+            base = await repos.texts.base(article.base_text_id)
+            title = base.title if base else article.title_original
+            why = article.review_reason or article.status_reason
+            lines.append(f"#{article.id} · {esc(truncate(title, 90))}\n   {esc(reason_fa(why))}")
+        lines.append("\n/approve N · /publish N · /edit N · /reject N")
+        return "\n".join(lines)
+
+    def _decision(self, action: ReviewAction) -> Handler:
+        async def run(repos: Repositories, ctx: RunContext, sender: int, args: str) -> str:
+            try:
+                article_id = int(args.split()[0].lstrip("#"))
+            except (IndexError, ValueError):
+                return f"شمارهٔ خبر لازم است: /{action.value} N"
+            return esc(await self._review.decide(repos, ctx, article_id, action, sender))
+
+        return run
+
+    # ---------------------------------------------------------------- languages
+    async def _languages(self, repos: Repositories, ctx: RunContext, sender: int, args: str) -> str:
+        since = ctx.now() - timedelta(hours=24)
+        counts = await repos.deliveries.counts(since)
+        rejected = await repos.deliveries.last_rejections(since)
+        lines = ["🌐 <b>زبان‌ها</b> (صف · ۲۴ ساعت گذشته)"]
+        for code, pack in self._cfg.languages.languages.items():
+            has_channel = code in self._target.channels
+            if code in self._active:
+                mark, state = "✅", "فعال"
+            elif pack.enabled:
+                mark, state = "⚠️", f"روشن، بدون کانال ({pack.chat_env})"
+            else:
+                mark, state = "⏹", "خاموش" + (" · کانال دارد" if has_channel else "")
+            line = f"{mark} <code>{code}</code> {esc(pack.native)} — {esc(state)}"
+            row = counts.get(code, {})
+            parts = [
+                f"{label} {fa(row[status])}"
+                for status, label in (
+                    ("translate", "منتظر ترجمه"),
+                    ("ready", "آمادهٔ انتشار"),
+                    ("sent", "منتشرشده"),
+                    ("rejected", "ترجمهٔ ردشده"),
+                    ("expired", "منقضی"),
+                    ("failed", "ناموفق"),
+                    ("uncertain", "نامعلوم"),
+                )
+                if row.get(status)
+            ]
+            if parts:
+                line += "\n   " + " · ".join(parts)
+            if code in rejected:
+                line += f"\n   آخرین رد: {esc(rejection_fa(rejected[code]))}"
+            lines.append(line)
+        lines.append("\n/lang on کد · /lang off کد")
+        return "\n".join(lines)
+
+    async def _lang(self, repos: Repositories, ctx: RunContext, sender: int, args: str) -> str:
+        parts = args.lower().split()
+        packs = self._cfg.languages.languages
+        if len(parts) != 2 or parts[0] not in ("on", "off"):
+            return "شکل درست: /lang on کد یا /lang off کد — کدها در /languages"
+        op, code = parts
+        if code not in packs:
+            return f"زبانی با کد {esc(code)} نیست. کدها: {', '.join(packs)}"
+        stored = dict(await repos.settings.get(LANGUAGES_KEY) or {})
+        stored[code] = op == "on"
+        await repos.settings.set(LANGUAGES_KEY, stored, ctx.now())
+        await ctx.event(repos, "info", "admin_language", language=code, op=op, by=sender)
+        await repos.commit()
+        name = esc(packs[code].native)
+        if op == "off":
+            return f"⏹ {name} خاموش شد. زبان‌های دیگر تغییری نمی‌کنند."
+        note = ""
+        if self._target.mode is PublishMode.MAIN and code not in self._target.channels:
+            note = f"\n⚠️ کانالش هنوز تعریف نشده ({packs[code].chat_env})؛ تا آن موقع منتشر نمی‌شود."
+        return f"✅ {name} روشن شد.{note}"
+
+    # ---------------------------------------------------------------- games
+    def _when(self, moment: Any) -> str:
+        local = moment.astimezone(ZoneInfo(self._cfg.pipeline.timezone))
+        date = PartialDate(local.year, local.month, local.day)
+        return self._rules["fa"].format_date(date)
+
+    async def _game(self, repos: Repositories, ctx: RunContext, sender: int, args: str) -> str:
+        words = args.strip()[:100]
+        if len(words) < 2:
+            return "نام بازی لازم است: /game نام (انگلیسی)"
+        wanted = normalize_for_match(words)
+        series = [
+            f.id for f in self._cfg.gaming.franchises if wanted in normalize_for_match(f.name)
+        ]
+        found = await repos.articles.about(words, series, 15)
+        if not found:
+            return f"خبری دربارهٔ «{esc(words)}» ذخیره نشده."
+        lines = [f"🎮 <b>{esc(words)}</b> — تازه‌ترین خبرها"]
+        for article in found:
+            base = await repos.texts.base(article.base_text_id)
+            title = base.title if base else article.title_original
+            facts = [
+                self._when(article.effective_at),
+                EVENT_FA.get(article.event_type, article.event_type),
+                STATUS_FA.get(article.status, article.status),
+            ]
+            if article.certainty == "rumor":
+                facts.append("شایعه")
+            release = release_of(base) if base else None
+            if release is not None:
+                facts.append(f"انتشار بازی: {self._rules['fa'].format_date(release)}")
+            lines.append(
+                f"• #{article.id} {esc(truncate(title, 110))}\n   {esc(' · '.join(facts))}"
+            )
+        return "\n".join(lines)
+
+    async def _releases(self, repos: Repositories, ctx: RunContext, sender: int, args: str) -> str:
+        """Upcoming dates from published news: the newest news of each game wins."""
+        today = ctx.now().date()
+        seen: set[str] = set()
+        upcoming: list[tuple[tuple[int, int, int], str]] = []
+        for base, article in await repos.texts.releases():
+            game, date = str(base.game), release_of(base)
+            key = normalize_for_match(game)
+            if key in seen or date is None:
+                continue
+            seen.add(key)
+            if date.year is None:
+                continue
+            order = (date.year, date.month or (date.quarter or 4) * 3, date.day or 31)
+            if order < (today.year, today.month, today.day):
+                continue
+            platforms = f" · {', '.join(base.platforms)}" if base.platforms else ""
+            when = self._rules["fa"].format_date(date)
+            upcoming.append((order, f"• {when} — <b>{esc(game)}</b>{esc(platforms)}"))
+            upcoming[-1] = (order, f"{upcoming[-1][1]} (#{article.id})")
+        if not upcoming:
+            return "هنوز تاریخ انتشاری از خبرهای منتشرشده ذخیره نشده."
+        lines = ["📅 <b>انتشارهای پیش رو</b> (از خبرهای همین ربات؛ شایعه‌ها نیستند)"]
+        return "\n".join(lines + [line for _, line in sorted(upcoming)[:30]])
+
+    # ---------------------------------------------------------------- glossary
+    async def _names(self, repos: Repositories, ctx: RunContext, sender: int, args: str) -> str:
+        rows = await repos.glossary.unverified(30)
+        if not rows:
+            return "نام محلی تأییدنشده‌ای نیست."
+        lines = ["🔤 <b>نام‌های محلی پیشنهادی</b> (تا تأیید نشوند استفاده نمی‌شوند)"]
+        lines += [
+            f"{row.id}. {esc(row.name)} → {esc(row.local_name)} ({esc(row.language)})"
+            for row in rows
+        ]
+        lines.append("\nتأیید: /name ID — یا با املای درست: /name ID نام")
+        return "\n".join(lines)
+
+    async def _name(self, repos: Repositories, ctx: RunContext, sender: int, args: str) -> str:
+        number, _, local = args.partition(" ")
+        row = await repos.glossary.get(int(number)) if number.isdecimal() else None
+        if row is None:
+            return "شمارهٔ درست لازم است: /name ID [نام درست] — شماره‌ها در /names"
+        await repos.glossary.verify(row, sender, ctx.now(), local.strip() or None)
+        await repos.commit()
+        return f"✅ تأیید شد: {esc(row.name)} → {esc(row.local_name)} ({esc(row.language)})"
+
+    # ---------------------------------------------------------------- settings
+    async def _pause(self, repos: Repositories, ctx: RunContext, sender: int, args: str) -> str:
+        await repos.settings.set(PAUSED_KEY, True, ctx.now())
+        await ctx.event(repos, "warning", "admin_paused", by=sender)
+        await repos.commit()
+        return "⏸ انتشار در همهٔ کانال‌ها متوقف شد. جمع‌آوری و کارت‌ها ادامه دارند. ادامه: /resume"
+
+    async def _resume(self, repos: Repositories, ctx: RunContext, sender: int, args: str) -> str:
+        await repos.settings.set(PAUSED_KEY, False, ctx.now())
+        await repos.commit()
+        return "▶️ انتشار ادامه پیدا می‌کند."
+
+    async def _settings(self, repos: Repositories, ctx: RunContext, sender: int, args: str) -> str:
+        stored = dict(await repos.settings.get(OVERRIDES_KEY) or {})
+        parts = args.split()
+        if not parts:
+            lines = ["⚙️ <b>تنظیمات</b> (مقدار فعلی · مقدار فایل)"]
+            for key, value in self._file_values().items():
+                mark = " ✏️" if key in stored else ""
+                lines.append(
+                    f"• <code>{key}</code> — {esc(OVERRIDES[key].label_fa)}: "
+                    f"<b>{esc(fa(stored.get(key, value)))}</b> · {esc(fa(value))}{mark}"
+                )
+            lines.append("\nتغییر: /settings کلید مقدار · برگشت: /settings کلید reset")
+            lines.append("حداقل اطمینان زیر ۵۰ نمی‌رود و خبر حساس همیشه تأیید می‌خواهد.")
+            return "\n".join(lines)
+        key = parts[0].lower()
+        spec = OVERRIDES.get(key)
+        if spec is None:
+            return f"کلید ناشناخته: {esc(key)}\nکلیدها: {', '.join(OVERRIDES)}"
+        if len(parts) < 2:
+            return f"مقدار لازم است: /settings {key} مقدار (یا reset)"
+        if parts[1].lower() == "reset":
+            stored.pop(key, None)
+            shown = "مقدار فایل"
+        else:
+            try:
+                stored[key] = spec.parse(parts[1])
+            except ValueError as exc:
+                return f"مقدار نامعتبر برای {key}: {esc(str(exc))}"
+            shown = fa(stored[key])
+        await repos.settings.set(OVERRIDES_KEY, stored, ctx.now())
+        await ctx.event(repos, "info", "admin_setting", key=key, value=stored.get(key), by=sender)
+        await repos.commit()
+        return f"✅ {esc(spec.label_fa)} ← {esc(shown)}"
+
+    def _file_values(self) -> dict[str, Any]:
+        editorial, pipeline = self._base.editorial, self._base.pipeline
+        return {
+            "mode": editorial.default_mode,
+            "min_confidence": editorial.auto_publish.min_confidence,
+            "min_importance": editorial.auto_publish.min_importance,
+            "max_posts": pipeline.publish.max_posts_per_run,
+            "ai_calls": pipeline.ai.max_calls_per_run,
+            "review_cards": editorial.review.max_cards_per_run,
+        }
+
+    async def _sources(self, repos: Repositories, ctx: RunContext, sender: int, args: str) -> str:
+        parts = args.lower().split()
+        off = set(await repos.settings.get(SOURCES_OFF_KEY) or [])
+        if len(parts) == 2 and parts[0] in ("on", "off"):
+            source = self._base.source(parts[1])
+            if source is None:
+                return f"منبعی با شناسهٔ {esc(parts[1])} نیست."
+            if not source.active:
+                return f"⛔ {esc(source.name)} در sources.yaml غیرفعال است؛ فقط با ویرایش فایل."
+            if parts[0] == "off":
+                off.add(source.id)
+            else:
+                off.discard(source.id)
+            await repos.settings.set(SOURCES_OFF_KEY, sorted(off), ctx.now())
+            await ctx.event(repos, "info", "admin_source", source=source.id, op=parts[0], by=sender)
+            await repos.commit()
+            return f"✅ {esc(source.name)} {'خاموش' if parts[0] == 'off' else 'روشن'} شد."
+        health = await repos.sources.all_health()
+        lines = ["📡 <b>منابع</b> (اعتبار · وضعیت)"]
+        for source in self._base.sources.sources:
+            row = health.get(source.id)
+            if not source.active:
+                state = "⛔ غیرفعال در فایل"
+            elif source.id in off:
+                state = "⏹ خاموش (ادمین)"
+            elif row is None:
+                state = "⏳ هنوز خوانده نشده"
+            else:
+                mark = "✅" if row.state == "closed" else "⚠️"
+                state = f"{mark} {STATE_FA.get(row.state, row.state)}"
+                if row.consecutive_failures:
+                    state += f" · {fa(row.consecutive_failures)} خطای پیاپی"
+            lines.append(f"• <code>{source.id}</code> · {fa(source.reliability_score)} · {state}")
+        lines.append("\n/sources off ID · /sources on ID")
+        return "\n".join(lines)
+
+    async def _channel(self, repos: Repositories, ctx: RunContext, sender: int, args: str) -> str:
+        target = self._target
+        lines = ["📣 <b>کانال‌ها</b>", f"حالت: {target.mode.value}"]
+        if target.mode is PublishMode.MAIN:
+            lines += [f"• {code}: {esc(str(chat))}" for code, chat in target.channels.items()]
+        else:
+            lines.append(f"کانال آزمایشی: {esc(str(target.chat))} (همهٔ زبان‌ها با برچسب)")
+        if await repos.settings.get(PAUSED_KEY):
+            lines.append("⏸ متوقف (/resume)")
+        lines.append("کانال و حالت فقط با متغیرهای WANGER_GAMING_… و به دست مالک عوض می‌شوند.")
+        return "\n".join(lines)
+
+    # ---------------------------------------------------------------- numbers
+    async def _stats(self, repos: Repositories, ctx: RunContext, sender: int, args: str) -> str:
+        since = ctx.now() - timedelta(hours=24)
+        status = await repos.articles.status_counts(since)
+        posts = await repos.posts.sent_by_language(since)
+        status.pop(ArticleStatus.BASELINE.value, None)
+        lines = [
+            "📈 <b>آمار ۲۴ ساعت گذشته</b>",
+            f"خبر تازه: {fa(sum(status.values()))} · پست: {fa(sum(posts.values()))}",
+        ]
+        if posts:
+            lines.append("پست هر زبان: " + "، ".join(f"{k} {fa(n)}" for k, n in posts.items()))
+        lines += [f"• {STATUS_FA[k]}: {fa(n)}" for k, n in status.items() if k in STATUS_FA]
+        sources = await repos.articles.counts_by("source", since)
+        events = await repos.articles.counts_by("event", since)
+        for label, found, names in (
+            ("منابع پرکار", sources, {}),
+            ("نوع خبر", events, EVENT_FA),
+        ):
+            top = [f"{esc(names.get(k, k))} {fa(n)}" for k, n in list(found.items())[:6]]
+            if top:
+                lines.append(f"{label}: " + "، ".join(top))
+        return "\n".join(lines)
+
+    async def _ai(self, repos: Repositories, ctx: RunContext, sender: int, args: str) -> str:
+        ai = self._cfg.pipeline.ai
+        today = quota_day_start(ctx.now(), ai.quota_reset_timezone)
+        lines = ["🤖 <b>مصرف AI</b>"]
+        for label, since in (("امروز", today), ("۷ روز", ctx.now() - timedelta(days=7))):
+            usage = await repos.ai_runs.usage(since)
+            tokens = sum(u.input_tokens + u.output_tokens for u in usage)
+            cost = sum(u.cost_usd for u in usage)
+            lines.append(
+                f"\n<b>{label}</b>: {fa(sum(u.calls for u in usage))} درخواست · "
+                f"{fa(tokens)} توکن · برآورد ${cost:.4f}"
+            )
+            for u in usage:
+                bad = f" ({fa(u.failed)} ناموفق)" if u.failed else ""
+                lines.append(f"• {esc(u.operation)}: {fa(u.calls)}{bad}")
+        used = await repos.ai_runs.count_since(today)
+        lines.append(f"\nسهمیهٔ امروز: {fa(used)} از {fa(await daily_quota(repos, ai))}")
+        lines.append("هزینه فقط برآورد است؛ لایهٔ رایگان پولی نمی‌گیرد.")
+        return "\n".join(lines)

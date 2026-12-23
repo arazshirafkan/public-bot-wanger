@@ -1,0 +1,116 @@
+"""Where a prepared item goes next. Pure. Safety reasons always win over the publish mode."""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+from dataclasses import dataclass
+
+from wanger_gaming.config.models import NEVER_AUTO_BELOW, EditorialFile
+from wanger_gaming.domain.enums import ALWAYS_SENSITIVE, ArticleStatus, EventType
+
+
+@dataclass(frozen=True, slots=True)
+class Route:
+    status: ArticleStatus
+    reason: str
+
+
+def sensitive_reasons(
+    editorial: EditorialFile,
+    *,
+    events: Sequence[EventType],
+    rules_reason: str,
+    rumor: bool,
+    accusation: bool,
+) -> list[str]:
+    """Why a human must decide. ``rules_reason``: what the keyword rules found; ``events``: the
+    event types of the rules and of the AI. Either one is enough."""
+    reasons = []
+    if rules_reason.startswith("sensitive:"):
+        reasons.append(rules_reason.removeprefix("sensitive:"))
+    sensitive = ALWAYS_SENSITIVE | set(editorial.extra_sensitive)
+    reasons += [e.value for e in events if e in sensitive]
+    if rumor:
+        reasons.append(EventType.RUMOR_LEAK.value)
+    if accusation:
+        reasons.append("accusation")
+    return list(dict.fromkeys(reasons))
+
+
+def route(
+    *,
+    editorial: EditorialFile,
+    event: EventType,
+    guard_passed: bool,
+    insufficient: bool,
+    sensitive: list[str],
+    confidence: int,
+    importance: int,
+) -> Route:
+    review = ArticleStatus.PENDING_REVIEW
+    if not guard_passed:
+        return Route(review, "guard_failed")
+    if insufficient:
+        return Route(review, "insufficient_information")
+    if sensitive:
+        return Route(review, "sensitive:" + ",".join(sensitive))
+    if confidence < NEVER_AUTO_BELOW:
+        return Route(review, "low_confidence")
+    mode = editorial.mode_for(event)
+    if mode == "manual":
+        return Route(ArticleStatus.HELD, "manual_mode")
+    if mode == "semi":
+        return Route(review, "semi_auto")
+    auto = editorial.auto_publish
+    if confidence < auto.min_confidence or importance < auto.min_importance:
+        return Route(review, "below_auto_threshold")
+    return Route(ArticleStatus.QUEUED, "auto")
+
+
+REASONS_FA = {
+    "guard_failed": "بررسی دقت رد شد",
+    "insufficient_information": "اطلاعات کافی نیست",
+    "low_confidence": "اطمینان کم",
+    "semi_auto": "حالت نیمه‌خودکار",
+    "manual_mode": "حالت دستی",
+    "below_auto_threshold": "زیر آستانهٔ انتشار خودکار",
+    "human_edit": "ویرایش انسانی (نیاز به تأیید)",
+    "being_edited": "در حال ویرایش",
+    "ai_failed": "AI متن مبنا را نساخت",
+}
+EVENT_FA = {
+    "announcement": "معرفی",
+    "release": "انتشار",
+    "release_date": "تاریخ انتشار",
+    "delay": "تأخیر",
+    "cancellation": "لغو",
+    "update_patch": "آپدیت",
+    "dlc": "محتوای اضافی",
+    "trailer": "تریلر",
+    "review_roundup": "جمع‌بندی نقدها",
+    "free_game": "بازی رایگان",
+    "sale": "تخفیف",
+    "hardware": "سخت‌افزار",
+    "subscription": "اشتراک",
+    "studio_business": "کسب‌وکار استودیو",
+    "acquisition": "خرید شرکت",
+    "layoffs": "تعدیل نیرو",
+    "server_shutdown": "خاموشی سرور",
+    "esports": "ورزش الکترونیک",
+    "rumor_leak": "شایعه یا لو رفته",
+    "legal": "حقوقی",
+    "security_breach": "نفوذ امنیتی",
+    "obituary": "درگذشت",
+    "accusation": "اتهام",
+    "other": "دیگر",
+}
+
+
+def reason_fa(reason: str | None) -> str:
+    if not reason:
+        return "—"
+    if reason.startswith("sensitive:"):
+        parts = reason.removeprefix("sensitive:").split(",")
+        return "حساس — " + "، ".join(EVENT_FA.get(p, p) for p in parts)
+    kind, _, detail = reason.partition(":")
+    return REASONS_FA.get(kind, kind) + (f" ({detail.strip()})" if detail.strip() else "")

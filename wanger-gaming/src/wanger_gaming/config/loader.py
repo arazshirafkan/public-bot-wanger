@@ -12,11 +12,26 @@ import yaml
 from dotenv import dotenv_values
 from pydantic import ValidationError
 
-from wanger_gaming.config.models import AppConfig, GamingFile, PipelineConfig, SourcesFile
+from wanger_gaming.config.models import (
+    AppConfig,
+    EditorialFile,
+    GamingFile,
+    GlossaryFile,
+    LanguagesFile,
+    PipelineConfig,
+    SourcesFile,
+)
 
 _VAR = re.compile(r"\$\{([A-Z][A-Z0-9_]*)(?::-([^}]*))?\}")
 
-FILES = {"sources": "sources.yaml", "gaming": "gaming.yaml", "pipeline": "pipeline.yaml"}
+FILES = {
+    "sources": "sources.yaml",
+    "gaming": "gaming.yaml",
+    "languages": "languages.yaml",
+    "glossary": "glossary.yaml",
+    "editorial": "editorial.yaml",
+    "pipeline": "pipeline.yaml",
+}
 
 
 class ConfigError(Exception):
@@ -59,6 +74,9 @@ def load_config(config_dir: Path, env: Mapping[str, str] | None = None) -> AppCo
         return AppConfig(
             sources=SourcesFile.model_validate(raw["sources"]),
             gaming=GamingFile.model_validate(raw["gaming"]),
+            languages=LanguagesFile.model_validate(raw["languages"]),
+            glossary=GlossaryFile.model_validate(raw["glossary"]),
+            editorial=EditorialFile.model_validate(raw["editorial"]),
             pipeline=PipelineConfig.model_validate(raw["pipeline"]),
         )
     except ValidationError as exc:

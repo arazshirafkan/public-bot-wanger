@@ -1,8 +1,9 @@
 """Ports (interfaces) the services depend on. Adapters implement them; tests fake them.
 
-Phase 1 implements Clock, FeedFetcher (adapters/http), BotApi (adapters/telegram), and the run
+Implemented: Clock, FeedFetcher (adapters/http), BotApi (adapters/telegram), and the run
 lock and the rate limiter on PostgreSQL (``services/coordination.py``), so a Redis version could
-be added without touching the services. The AI provider port arrives with Phase 2.
+be added without touching the services. The AI provider port is in
+``ai/provider.py``.
 """
 
 from __future__ import annotations
@@ -43,6 +44,6 @@ class RunLock(Protocol):
 
 
 class RateLimiter(Protocol):
-    """Waits until one more call of ``key`` is allowed (Telegram sends in Phase 1)."""
+    """Waits until one more call of ``key`` is allowed (Telegram sends)."""
 
     async def wait(self, key: str) -> None: ...

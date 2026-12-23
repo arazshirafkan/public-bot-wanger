@@ -11,12 +11,14 @@ from wanger_gaming.adapters.http.fetcher import SafeFetcher
 from wanger_gaming.adapters.http.robots import RobotsChecker
 from wanger_gaming.adapters.http.ssrf import SystemResolver, UrlGuard
 from wanger_gaming.adapters.telegram.client import TelegramClient
+from wanger_gaming.ai.gemini import GeminiProvider
+from wanger_gaming.ai.prompts import PromptLibrary
 from wanger_gaming.config.models import AppConfig
 from wanger_gaming.db.engine import MEMORY_URL, create_all, create_engine
 from wanger_gaming.ports import SystemClock
 from wanger_gaming.services.coordination import DbRunLock, IntervalRateLimiter
 from wanger_gaming.services.pipeline import Deps
-from wanger_gaming.services.publish import resolve_target
+from wanger_gaming.services.targets import resolve_target
 from wanger_gaming.settings import Settings
 
 
@@ -58,10 +60,15 @@ async def build(
     out: Callable[[str], None] = print,
 ) -> AsyncIterator[Deps]:
     config = effective_config(settings, config)
+    ai_cfg = config.pipeline.ai
+    use_ai = settings.gemini_api_key is not None and ai_cfg.enabled
+    packs = config.languages.languages
     target = resolve_target(
         settings.publish_mode,
         settings.test_channel_ref,
         dry_run=dry_run,
+        channels=settings.language_channels({c: p.chat_env for c, p in packs.items()}),
+        ai=use_ai,
     )
     if settings.database_url is None:
         if target.mode.value != "dry_run":
@@ -83,6 +90,9 @@ async def build(
         httpx.AsyncClient(
             timeout=httpx.Timeout(tg_timeout, connect=5), follow_redirects=False
         ) as tg_http,
+        httpx.AsyncClient(
+            timeout=httpx.Timeout(ai_cfg.timeout_seconds, connect=10), follow_redirects=False
+        ) as ai_http,
     ):
         fetcher = safe_fetcher(config, feeds)
         http = config.pipeline.http
@@ -95,6 +105,10 @@ async def build(
                 base_url=settings.telegram_api_base,
                 rate_limit_max_wait=config.pipeline.telegram.rate_limit_max_wait_seconds,
             )
+        ai = None
+        if use_ai and settings.gemini_api_key is not None:
+            prompts = PromptLibrary.load(settings.prompts_dir)
+            ai = GeminiProvider(settings.gemini_api_key, ai_http, ai_cfg, prompts)
         try:
             yield Deps(
                 config=config,
@@ -107,6 +121,9 @@ async def build(
                 lock=DbRunLock(engine, clock),
                 limiter=IntervalRateLimiter(config.pipeline.publish.min_interval_seconds),
                 out=out,
+                ai=ai,
+                owner_id=settings.owner_id,
+                admin_ids=settings.admin_id_set,
             )
         finally:
             await engine.dispose()

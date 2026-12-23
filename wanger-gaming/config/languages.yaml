@@ -1,0 +1,318 @@
+# One pack per language. No language is the main one: turning one off never affects another.
+#
+# A language is active when it is on (`enabled`, or /lang on|off in the bot) and, in main mode, its
+# channel variable (`chat_env`) exists. In test mode every language that is on goes to the test
+# channel with a language tag.
+#
+# decimal / group: how the language writes 1.5 and 1,250 (" " = any space). They decide how a
+#   number is READ, so "1.250" is 1250 in German and 1.25 in English.
+# scales: words after a number → power of ten ("2 mil millones" = 2 × 10^9). number_words: sources.
+# months: used to WRITE a date; month_words: used to FIND one (a trailing * = any ending).
+# hedges: words that keep a rumour a rumour. A translated rumour without one is not published.
+# certain: words that would turn a rumour into a fact.
+# common_words / min_share / required_any / forbidden_chars: is the text really in this language?
+# prefixes: letters that are written together with the next word (Arabic).
+version: 1
+languages:
+  fa:
+    name: Persian
+    native: فارسی
+    enabled: true
+    chat_env: WANGER_GAMING_CHANNEL_FA
+    timezone: Asia/Tehran
+    script: arabic
+    digits: "۰۱۲۳۴۵۶۷۸۹"
+    decimal: ["٫", "."]
+    group: ["٬", ",", "،"]
+    scales: {هزار: 3, میلیون: 6, میلیارد: 9, تریلیون: 12}
+    percent: ["%", "٪", درصد]
+    months: [ژانویهٔ, فوریهٔ, مارس, آوریل, مهٔ, ژوئن, ژوئیهٔ, اوت, سپتامبر, اکتبر, نوامبر, دسامبر]
+    month_words: [[ژانویه, ژانویهٔ], [فوریه, فوریهٔ], [مارس], [آوریل, اوریل], [مه, مهٔ, "ماه می"], [ژوئن], [ژوئیه, ژوئیهٔ, جولای], [اوت, آگوست], [سپتامبر], [اکتبر], [نوامبر], [دسامبر]]
+    dates: {ymd: "{d} {month} {y}", ym: "{month} {y}", md: "{d} {month}", m: "{month}", y: "{y}", yq: "سه‌ماههٔ {q} سال {y}"}
+    hedges: [شایعه*, شایعات, احتمال*, احتمالا, احتمالاً, "ممکن است", شاید, گویا, ظاهرا, ظاهراً, ادعا*, "گفته می‌شود", "گفته شده", "لو رفت*", "لو رفته", لورفته, افشا*, "می‌تواند", گمانه*, تأییدنشده, "تأیید نشده", "به گزارش", منابع, "به نظر می‌رسد", انتظار]
+    certain: [رسما, رسماً, "به طور رسمی", "تأیید کرد", "تأیید شد", قطعی, قطعا, قطعاً]
+    min_share: 0.4
+    required_any: "یپچژگک"
+    labels: {platform: پلتفرم, release: انتشار, source: منبع, status: وضعیت, official: رسمی, report: گزارش, rumor: شایعه}
+    hashtags: {Gaming: گیم, MobileGaming: بازی_موبایل}
+    platform_names: {Mobile: موبایل}
+    notes: "Fluent news Persian with correct half-spaces (ZWNJ), Persian ی and ک. Persian or Latin digits; decimals as ۱٫۵, thousands as ۱٬۲۵۰. Keep Gregorian dates, never convert to the Jalali calendar."
+  en:
+    name: English
+    native: English
+    enabled: true
+    chat_env: WANGER_GAMING_CHANNEL_EN
+    timezone: UTC
+    script: latin
+    decimal: ["."]
+    group: [","]
+    scales: {thousand: 3, k: 3, million: 6, m: 6, mn: 6, billion: 9, bn: 9, b: 9, trillion: 12}
+    number_words: {a: 1, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12, thirteen: 13, fourteen: 14, fifteen: 15, sixteen: 16, eighteen: 18, twenty: 20, thirty: 30, forty: 40, fifty: 50, sixty: 60, hundred: 100, thousand: 1000, first: 1, second: 2, third: 3, fourth: 4, fifth: 5, sixth: 6, seventh: 7, eighth: 8, ninth: 9, tenth: 10, once: 1, twice: 2, dozen: 12}
+    percent: ["%", percent, "per cent"]
+    months: [January, February, March, April, May, June, July, August, September, October, November, December]
+    month_words: [[January, Jan], [February, Feb], [March, Mar], [April, Apr], [May], [June, Jun], [July, Jul], [August, Aug], [September, Sep, Sept], [October, Oct], [November, Nov], [December, Dec]]
+    month_case: true          # "May" is a month, "may" is not
+    dates: {ymd: "{month} {d}, {y}", ym: "{month} {y}", md: "{month} {d}", m: "{month}", y: "{y}", yq: "Q{q} {y}"}
+    hedges: [rumor*, rumour*, reportedly, allegedly, alleged, leak*, could, might, "may be", "may have", "may come", "may get", "may not", "may launch", "may arrive", "may return", "may release", insider*, unconfirmed, speculat*, apparently, seemingly, possibly, suggest*, claim*, datamin*, "sources say", "according to sources", "appears to"]
+    certain: [official*, confirm*, unconfirmed]
+    common_words: [the, a, an, and, of, to, in, is, for, with, "on", that, will, by, its, it, has, from, at, as, are]
+    min_share: 0.9
+    labels: {platform: Platforms, release: Release, source: Source, status: Status, official: Official, report: Report, rumor: Rumor}
+    hashtags: {}
+    notes: ""
+  ru:
+    name: Russian
+    native: Русский
+    enabled: true
+    chat_env: WANGER_GAMING_CHANNEL_RU
+    timezone: Europe/Moscow
+    script: cyrillic
+    decimal: [","]
+    group: [" "]
+    scales: {тыс: 3, тысяч*: 3, млн: 6, миллион*: 6, млрд: 9, миллиард*: 9, трлн: 12, триллион*: 12}
+    number_words: {один: 1, одна: 1, два: 2, две: 2, три: 3, четыре: 4, пять: 5, шесть: 6, семь: 7, восемь: 8, девять: 9, десять: 10, первый: 1, второй: 2, третий: 3}
+    percent: ["%", процент*]
+    months: [января, февраля, марта, апреля, мая, июня, июля, августа, сентября, октября, ноября, декабря]
+    months_alone: [январь, февраль, март, апрель, май, июнь, июль, август, сентябрь, октябрь, ноябрь, декабрь]
+    month_words: [[январ*], [феврал*], [март, марта, марте, марту, мартом], [апрел*], [май, мая, мае, маю, маем], [июн*], [июл*], [август*], [сентябр*], [октябр*], [ноябр*], [декабр*]]
+    dates: {ymd: "{d} {month} {y}", ym: "{month_alone} {y}", md: "{d} {month}", m: "{month_alone}", y: "{y}", yq: "{q}-й квартал {y}"}
+    hedges: [слух*, возможно, якобы, предположительно, "может", "могут", "мог*", утечк*, инсайдер*, вероятно, "по данным источников", источник*, "по неподтверждённым", неподтвержд*, утвержда*, предполага*, "судя по", похоже, сообщается, "по сообщениям", датамайн*, намека*, слив*]
+    certain: [официально, подтвердил*, подтверждено, подтверждён*, подтверждает]
+    min_share: 0.4
+    forbidden_chars: "іїєґ"
+    labels: {platform: Платформы, release: Релиз, source: Источник, status: Статус, official: Официально, report: Сообщение СМИ, rumor: Слух}
+    hashtags: {Gaming: игры, MobileGaming: мобильные_игры}
+    platform_names: {Mobile: Мобильные}
+    notes: "Decimals with a comma (1,5), thousands with a space (1 250)."
+  ar:
+    name: Arabic
+    native: العربية
+    enabled: false
+    chat_env: WANGER_GAMING_CHANNEL_AR
+    timezone: Asia/Riyadh
+    script: arabic
+    decimal: ["٫", "."]
+    group: ["٬", ","]
+    scales: {ألف: 3, آلاف: 3, ألفا: 3, مليون: 6, مليونا: 6, ملايين: 6, مليار: 9, مليارات: 9, تريليون: 12}
+    percent: ["%", "٪", بالمئة, بالمائة, "في المئة", "في المائة"]
+    prefixes: [و, ب, ل, ف, ال, وال, بال, لل, ول, وب]
+    months: [يناير, فبراير, مارس, أبريل, مايو, يونيو, يوليو, أغسطس, سبتمبر, أكتوبر, نوفمبر, ديسمبر]
+    month_words: [[يناير, "كانون الثاني"], [فبراير, شباط], [مارس, آذار], [أبريل, إبريل, نيسان], [مايو, أيار], [يونيو, حزيران], [يوليو, تموز], [أغسطس, آب], [سبتمبر, أيلول], [أكتوبر, "تشرين الأول"], [نوفمبر, "تشرين الثاني"], [ديسمبر, "كانون الأول"]]
+    dates: {ymd: "{d} {month} {y}", ym: "{month} {y}", md: "{d} {month}", m: "{month}", y: "{y}", yq: "الربع {q} من {y}"}
+    hedges: [شائعة, شائعات, إشاعة, إشاعات, يقال, يُقال, يزعم, يُزعم, مزاعم, زعم*, قد, ربما, محتمل*, يحتمل, يُحتمل, تسريب*, مسرب*, "غير مؤكد*", "غير مؤكدة", مصادر, "وفقا لمصادر", يشير, تشير, يبدو, يفترض, تكهنات]
+    certain: [رسميا, رسمياً, "بشكل رسمي", أكد, أكدت, تأكيد, مؤكد]
+    min_share: 0.4
+    required_any: "يةىأإ"
+    forbidden_chars: "پچژگ"
+    labels: {platform: المنصات, release: الإصدار, source: المصدر, status: الحالة, official: رسمي, report: تقرير, rumor: شائعة}
+    hashtags: {Gaming: ألعاب, MobileGaming: ألعاب_الجوال}
+    platform_names: {Mobile: الجوال}
+    notes: "Modern Standard Arabic. Use the digits 0-9; decimals as 1.5, thousands as 1,250. Gregorian month names (يناير، فبراير)."
+  zh:
+    name: Simplified Chinese
+    native: 简体中文
+    enabled: false
+    chat_env: WANGER_GAMING_CHANNEL_ZH
+    timezone: Asia/Shanghai
+    script: han
+    word_boundaries: false
+    decimal: ["."]
+    group: [","]
+    scales: {千: 3, 万: 4, 百万: 6, 千万: 7, 亿: 8, 十亿: 9}
+    percent: ["%"]
+    percent_before: [百分之]
+    months: [1月, 2月, 3月, 4月, 5月, 6月, 7月, 8月, 9月, 10月, 11月, 12月]
+    month_words: [[1月], [2月], [3月], [4月], [5月], [6月], [7月], [8月], [9月], [10月], [11月], [12月]]
+    dates: {ymd: "{y}年{month}{d}日", ym: "{y}年{month}", md: "{month}{d}日", m: "{month}", y: "{y}年", yq: "{y}年第{q}季度"}
+    hedges: [传闻, 据传, 传言, 据称, 据悉, 据报道, 可能, 或将, 或许, 疑似, 泄露, 爆料, 消息人士, 未经证实, 尚未证实, 似乎, 猜测, 推测, 有望]
+    certain: [官方, 确认, 证实, 正式]
+    min_share: 0.25
+    forbidden_chars: "這個們來時會說為國發與戰遊戲開關於對應該給從電腦灣種類樂團隊體驗還將過後裡麼讓點實現們見觀"
+    labels: {platform: 平台, release: 发售, source: 来源, status: 状态, official: 官方, report: 报道, rumor: 传闻}
+    hashtags: {Gaming: 游戏, MobileGaming: 手机游戏}
+    platform_names: {Mobile: 手机}
+    notes: "Simplified characters only. Always write numbers with the digits 0-9 (120万, 1.5亿, 2027年2月), never with Chinese numerals."
+  uz:
+    name: Uzbek
+    native: O‘zbekcha
+    enabled: false
+    chat_env: WANGER_GAMING_CHANNEL_UZ
+    timezone: Asia/Tashkent
+    script: latin
+    decimal: [","]
+    group: [" "]
+    scales: {ming*: 3, mln: 6, million*: 6, mlrd: 9, milliard*: 9, trillion*: 12}
+    percent: ["%", foiz*]
+    months: [yanvar, fevral, mart, aprel, may, iyun, iyul, avgust, sentabr, oktabr, noyabr, dekabr]
+    month_words: [[yanvar*], [fevral*], [mart, martda, martdan, martga, martning], [aprel*], [may, mayda, maydan, mayning], [iyun*], [iyul*], [avgust*], [sentabr*, sentyabr*], [oktabr*, oktyabr*], [noyabr*], [dekabr*]]
+    dates: {ymd: "{y}-yil {d}-{month}", ym: "{y}-yil {month}", md: "{d}-{month}", m: "{month}", y: "{y}-yil", yq: "{y}-yil {q}-chorak"}
+    hedges: [mish-mish*, "mish mish*", ehtimol*, emish, "go‘yoki", "go'yoki", taxmin*, "bo‘lishi mumkin", "bo'lishi mumkin", mumkin, "sizib chiq*", insayder*, tasdiqlanmagan, manbalar*, "da’vo*", "da'vo*", "aytilishicha", xabarlarga]
+    certain: [rasman, tasdiqladi, tasdiqlandi]
+    common_words: [va, bu, uchun, bilan, ham, bir, "o‘yin*", "o'yin*", yangi, deb, esa, haqida, bo‘yicha, "bo'yicha", keyin, qilindi, "bo‘ladi", "bo'ladi", tomonidan, yil, yilda, yilning, ko‘ra, "ko'ra", chiqadi, uning, ishlab]
+    min_share: 0.9
+    labels: {platform: Platformalar, release: Chiqish sanasi, source: Manba, status: Holati, official: Rasmiy, report: Xabar, rumor: Mish-mish}
+    hashtags: {Gaming: oyinlar, MobileGaming: mobil_oyinlar}
+    platform_names: {Mobile: Mobil}
+    notes: "Latin alphabet only (o‘, g‘, sh, ch), never Cyrillic. Decimals with a comma, thousands with a space."
+  es:
+    name: Spanish
+    native: Español
+    enabled: false
+    chat_env: WANGER_GAMING_CHANNEL_ES
+    timezone: Europe/Madrid
+    script: latin
+    decimal: [","]
+    group: [".", " "]
+    scales: {mil: 3, millón: 6, millones: 6, "mil millones": 9, billón: 12, billones: 12}
+    number_words: {uno: 1, una: 1, dos: 2, tres: 3, cuatro: 4, cinco: 5, seis: 6, siete: 7, ocho: 8, nueve: 9, diez: 10, primer: 1, primero: 1, primera: 1, segundo: 2, segunda: 2, tercer: 3}
+    percent: ["%", "por ciento"]
+    months: [enero, febrero, marzo, abril, mayo, junio, julio, agosto, septiembre, octubre, noviembre, diciembre]
+    month_words: [[enero], [febrero], [marzo], [abril], [mayo], [junio], [julio], [agosto], [septiembre, setiembre], [octubre], [noviembre], [diciembre]]
+    dates: {ymd: "{d} de {month} de {y}", ym: "{month} de {y}", md: "{d} de {month}", m: "{month}", y: "{y}", yq: "{q}.º trimestre de {y}"}
+    hedges: [rumor*, supuest*, presunt*, podría*, "puede que", quizá*, "tal vez", filtr*, "según fuentes", fuentes, insider*, "sin confirmar", aparentemente, posible*, posiblemente, sugier*, "al parecer", especula*, "se dice"]
+    certain: [oficialmente, confirma, confirmó, confirmado, confirmada]
+    common_words: [el, la, los, las, de, que, en, un, una, con, para, por, se, del, es, y, su, al, ha]
+    min_share: 0.9
+    forbidden_chars: "ãõç"
+    labels: {platform: Plataformas, release: Lanzamiento, source: Fuente, status: Estado, official: Oficial, report: Informe, rumor: Rumor}
+    hashtags: {Gaming: videojuegos, MobileGaming: juegos_móviles}
+    platform_names: {Mobile: Móviles}
+    notes: "Decimals with a comma (1,5), thousands with a dot (1.250). 1 billion = mil millones."
+  uk:
+    name: Ukrainian
+    native: Українська
+    enabled: false
+    chat_env: WANGER_GAMING_CHANNEL_UK
+    timezone: Europe/Kyiv
+    script: cyrillic
+    decimal: [","]
+    group: [" "]
+    scales: {тис: 3, тисяч*: 3, млн: 6, мільйон*: 6, млрд: 9, мільярд*: 9, трлн: 12, трильйон*: 12}
+    percent: ["%", відсот*]
+    months: [січня, лютого, березня, квітня, травня, червня, липня, серпня, вересня, жовтня, листопада, грудня]
+    months_alone: [січень, лютий, березень, квітень, травень, червень, липень, серпень, вересень, жовтень, листопад, грудень]
+    month_words: [[січень, січн*], [лютий, лютого, лютому, лютим], [березень, березн*], [квітень, квітн*], [травень, травн*], [червень, червн*], [липень, липн*], [серпень, серпн*], [вересень, вересн*], [жовтень, жовтн*], [листопад*], [грудень, грудн*]]
+    dates: {ymd: "{d} {month} {y}", ym: "{month_alone} {y}", md: "{d} {month}", m: "{month_alone}", y: "{y}", yq: "{q}-й квартал {y}"}
+    hedges: [чутк*, можливо, нібито, ймовірно, імовірно, може, можуть, міг, могла, могли, витік*, витоку, інсайдер*, джерел*, непідтвердж*, стверджу*, припуска*, схоже, повідомляється, "за повідомленнями", натяка*, датамайн*]
+    certain: [офіційно, підтвердил*, підтверджено, підтвердив, підтверджує]
+    min_share: 0.4
+    required_any: "іїє"
+    forbidden_chars: "ыэъё"
+    labels: {platform: Платформи, release: Реліз, source: Джерело, status: Статус, official: Офіційно, report: Повідомлення ЗМІ, rumor: Чутка}
+    hashtags: {Gaming: ігри, MobileGaming: мобільні_ігри}
+    platform_names: {Mobile: Мобільні}
+    notes: "Decimals with a comma (1,5), thousands with a space (1 250). Ukrainian, not Russian."
+  fr:
+    name: French
+    native: Français
+    enabled: false
+    chat_env: WANGER_GAMING_CHANNEL_FR
+    timezone: Europe/Paris
+    script: latin
+    decimal: [","]
+    group: [" ", "."]
+    scales: {mille: 3, million: 6, millions: 6, milliard: 9, milliards: 9, billion: 12, billions: 12}
+    number_words: {un: 1, une: 1, deux: 2, trois: 3, quatre: 4, cinq: 5, six: 6, sept: 7, huit: 8, neuf: 9, dix: 10, premier: 1, première: 1, deuxième: 2, second: 2, troisième: 3}
+    percent: ["%", "pour cent"]
+    months: [janvier, février, mars, avril, mai, juin, juillet, août, septembre, octobre, novembre, décembre]
+    month_words: [[janvier], [février], [mars], [avril], [mai], [juin], [juillet], [août], [septembre], [octobre], [novembre], [décembre]]
+    dates: {ymd: "{d} {month} {y}", ym: "{month} {y}", md: "{d} {month}", m: "{month}", y: "{y}", yq: "T{q} {y}"}
+    hedges: [rumeur*, serait, seraient, aurait, auraient, pourrait, pourraient, "peut-être", prétendu*, présumé*, fuite*, fuité*, leak*, insider*, "selon des sources", sources, "non confirmé*", apparemment, possible*, probable*, suggère*, spécul*, "semble", "il semblerait", devrait, devraient]
+    certain: [officiellement, confirme, confirmé, confirmée, "a confirmé"]
+    common_words: [le, la, les, des, un, une, et, est, pour, avec, dans, du, sur, que, de, en, au, sera, a, "l’*", "l'*"]
+    min_share: 0.9
+    labels: {platform: Plateformes, release: Sortie, source: Source, status: Statut, official: Officiel, report: Selon la presse, rumor: Rumeur}
+    hashtags: {Gaming: jeuxvidéo, MobileGaming: jeux_mobiles}
+    platform_names: {Mobile: Mobile}
+    notes: "Decimals with a comma (1,5), thousands with a space (1 250). 1 billion = 1 milliard."
+  id:
+    name: Indonesian
+    native: Bahasa Indonesia
+    enabled: false
+    chat_env: WANGER_GAMING_CHANNEL_ID
+    timezone: Asia/Jakarta
+    script: latin
+    decimal: [","]
+    group: ["."]
+    scales: {ribu: 3, juta: 6, miliar: 9, triliun: 12}
+    percent: ["%", persen]
+    months: [Januari, Februari, Maret, April, Mei, Juni, Juli, Agustus, September, Oktober, November, Desember]
+    month_words: [[Januari], [Februari], [Maret], [April], [Mei], [Juni], [Juli], [Agustus], [September], [Oktober], [November], [Desember]]
+    dates: {ymd: "{d} {month} {y}", ym: "{month} {y}", md: "{d} {month}", m: "{month}", y: "{y}", yq: "kuartal {q} {y}"}
+    hedges: [rumor*, kabarnya, konon, dikabarkan, diduga, mungkin, kemungkinan, bocor*, dibocorkan, "orang dalam", insider*, "belum dikonfirmasi", "belum terkonfirmasi", tampaknya, sepertinya, disebut-sebut, menurut sumber, spekulasi, isu, klaim, mengklaim, diklaim, berpotensi]
+    certain: [resmi, dikonfirmasi, mengonfirmasi, memastikan]
+    common_words: [yang, dan, di, untuk, dengan, ini, itu, akan, dari, pada, dalam, adalah, telah, ke, oleh, sebagai, juga]
+    min_share: 0.9
+    labels: {platform: Platform, release: Rilis, source: Sumber, status: Status, official: Resmi, report: Laporan, rumor: Rumor}
+    hashtags: {Gaming: game, MobileGaming: game_mobile}
+    platform_names: {Mobile: Mobile}
+    notes: "Decimals with a comma (1,5), thousands with a dot (1.250)."
+  de:
+    name: German
+    native: Deutsch
+    enabled: false
+    chat_env: WANGER_GAMING_CHANNEL_DE
+    timezone: Europe/Berlin
+    script: latin
+    decimal: [","]
+    group: [".", " "]
+    scales: {tausend: 3, Tsd: 3, Million: 6, Millionen: 6, Mio: 6, Milliarde: 9, Milliarden: 9, Mrd: 9, Billion: 12, Billionen: 12}
+    number_words: {ein: 1, eine: 1, zwei: 2, drei: 3, vier: 4, fünf: 5, sechs: 6, sieben: 7, acht: 8, neun: 9, zehn: 10, erste*: 1, zweite*: 2, dritte*: 3}
+    percent: ["%", Prozent]
+    months: [Januar, Februar, März, April, Mai, Juni, Juli, August, September, Oktober, November, Dezember]
+    month_words: [[Januar], [Februar], [März], [April], [Mai], [Juni], [Juli], [August], [September], [Oktober], [November], [Dezember]]
+    dates: {ymd: "{d}. {month} {y}", ym: "{month} {y}", md: "{d}. {month}", m: "{month}", y: "{y}", yq: "{q}. Quartal {y}"}
+    hedges: [Gerücht*, angeblich*, offenbar, vermutlich, womöglich, möglicherweise, könnte*, soll, sollen, Leak*, geleakt*, Insider*, mutmaßlich*, unbestätigt*, Quellen, wohl, anscheinend, Spekulation*, wahrscheinlich, "deutet darauf", "deuten darauf"]
+    certain: [offiziell, bestätigt, bestätigte, bestätigten]
+    common_words: [der, die, das, und, ist, für, mit, ein, eine, auf, von, den, im, nicht, wird, zu, des, dem, am, sich, es]
+    min_share: 0.9
+    labels: {platform: Plattformen, release: Release, source: Quelle, status: Status, official: Offiziell, report: Bericht, rumor: Gerücht}
+    hashtags: {Gaming: Videospiele, MobileGaming: Handyspiele}
+    platform_names: {Mobile: Mobil}
+    notes: "Decimals with a comma (1,5), thousands with a dot (1.250). 1 billion = 1 Milliarde."
+  pt:
+    name: Portuguese
+    native: Português
+    enabled: false
+    chat_env: WANGER_GAMING_CHANNEL_PT
+    timezone: America/Sao_Paulo
+    script: latin
+    decimal: [","]
+    group: [".", " "]
+    scales: {mil: 3, milhão: 6, milhões: 6, bilhão: 9, bilhões: 9, "mil milhões": 9, trilhão: 12, trilhões: 12}
+    percent: ["%", "por cento"]
+    months: [janeiro, fevereiro, março, abril, maio, junho, julho, agosto, setembro, outubro, novembro, dezembro]
+    month_words: [[janeiro], [fevereiro], [março], [abril], [maio], [junho], [julho], [agosto], [setembro], [outubro], [novembro], [dezembro]]
+    dates: {ymd: "{d} de {month} de {y}", ym: "{month} de {y}", md: "{d} de {month}", m: "{month}", y: "{y}", yq: "{q}º trimestre de {y}"}
+    hedges: [rumor*, suposto*, suposta*, supostamente, pode, podem, poderia*, talvez, vaza*, vazou, insider*, fontes, "não confirmad*", aparentemente, possível, possivelmente, provavelmente, suger*, especula*, "ao que parece", teria, teriam, seria, seriam]
+    certain: [oficialmente, confirma, confirmou, confirmado, confirmada]
+    common_words: [o, a, os, as, de, que, em, um, uma, com, para, por, do, da, "no", na, não, é, e, será]
+    min_share: 0.9
+    forbidden_chars: "ñ¿¡"
+    labels: {platform: Plataformas, release: Lançamento, source: Fonte, status: Status, official: Oficial, report: Relato, rumor: Rumor}
+    hashtags: {Gaming: videogames, MobileGaming: jogos_mobile}
+    platform_names: {Mobile: Celular}
+    notes: "Brazilian Portuguese. Decimals with a comma (1,5), thousands with a dot (1.250). 1 billion = 1 bilhão."
+  tr:
+    name: Turkish
+    native: Türkçe
+    enabled: false
+    chat_env: WANGER_GAMING_CHANNEL_TR
+    timezone: Europe/Istanbul
+    script: latin
+    decimal: [","]
+    group: ["."]
+    scales: {bin*: 3, milyon*: 6, milyar*: 9, trilyon*: 12}
+    percent: ["%"]
+    percent_before: ["%", yüzde]
+    months: [Ocak, Şubat, Mart, Nisan, Mayıs, Haziran, Temmuz, Ağustos, Eylül, Ekim, Kasım, Aralık]
+    month_words: [[ocak*], [şubat*], [mart, martta, marta, martın], [nisan*], [mayıs*], [haziran*], [temmuz*], [ağustos*], [eylül*], [ekim*], [kasım*], [aralık*]]
+    dates: {ymd: "{d} {month} {y}", ym: "{month} {y}", md: "{d} {month}", m: "{month}", y: "{y}", yq: "{y} {q}. çeyrek"}
+    hedges: [söylenti*, iddia*, "olabilir", "muhtemelen", belki, sızıntı*, sızdı*, sızdır*, sözde, doğrulanmamış, "doğrulanmadı", kaynaklar*, "içeriden", görünüyor, olası, "öne sürül*", tahmin*, "*ebilir", "*abilir"]
+    certain: [resmen, "resmî olarak", "resmi olarak", doğruladı, doğrulandı]
+    common_words: [ve, bir, bu, için, ile, da, de, olarak, çok, daha, yeni, oyun*, yıl*, tarafından, olan, sonra, göre, çıkacak]
+    min_share: 0.9
+    labels: {platform: Platformlar, release: Çıkış, source: Kaynak, status: Durum, official: Resmî, report: Haber, rumor: Söylenti}
+    hashtags: {Gaming: oyun, MobileGaming: mobil_oyun}
+    platform_names: {Mobile: Mobil}
+    notes: "Decimals with a comma (1,5), thousands with a dot (1.250), percent before the number (%25)."

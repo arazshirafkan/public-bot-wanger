@@ -21,7 +21,7 @@ from wanger_gaming.config.loader import ConfigError, load_config
 from wanger_gaming.domain.chatref import ChatRef
 from wanger_gaming.domain.enums import EventType, PublishMode
 from wanger_gaming.logging_setup import JsonFormatter, Redactor
-from wanger_gaming.services.publish import PublishSetupError, resolve_target
+from wanger_gaming.services.targets import PublishSetupError, resolve_target
 from wanger_gaming.settings import Settings
 
 from .conftest import ROOT
@@ -157,7 +157,8 @@ def test_real_config_is_valid() -> None:
 
 
 def _config_dir(tmp_path: Path, source: str) -> Path:
-    for name in ("gaming.yaml", "pipeline.yaml"):
+    names = ("gaming", "pipeline", "languages", "glossary", "editorial")
+    for name in (f"{n}.yaml" for n in names):
         (tmp_path / name).write_text((ROOT / "config" / name).read_text("utf-8"), "utf-8")
     (tmp_path / "sources.yaml").write_text(f"sources:\n  - {source}\n", "utf-8")
     return tmp_path
@@ -203,12 +204,39 @@ def test_owner_is_not_hard_coded(monkeypatch: pytest.MonkeyPatch) -> None:
     assert Settings(_env_file=None).owner_id is None  # type: ignore[call-arg]
 
 
-def test_only_the_test_channel_is_open_in_phase_one() -> None:
+def test_the_test_channel_and_the_dry_run() -> None:
     test = ChatRef.parse("-1001111111111")
-    with pytest.raises(PublishSetupError, match="Phase 1"):
-        resolve_target(PublishMode.MAIN, test, dry_run=False)
     with pytest.raises(PublishSetupError, match="TEST_CHANNEL_ID"):
         resolve_target(PublishMode.TEST, None, dry_run=False)
     assert resolve_target(PublishMode.TEST, test, dry_run=False).chat == test
     assert resolve_target(PublishMode.TEST, test, dry_run=True).mode is PublishMode.DRY_RUN
     assert resolve_target(PublishMode.MAIN, None, dry_run=True).chat is None
+
+
+def test_main_needs_the_ai_and_a_separate_channel_per_language() -> None:
+    test, fa, en = (ChatRef.parse(f"-100111111111{n}") for n in (1, 2, 3))
+
+    def main(channels: dict[str, ChatRef], ai: bool = True) -> object:
+        return resolve_target(PublishMode.MAIN, test, dry_run=False, channels=channels, ai=ai)
+
+    with pytest.raises(PublishSetupError, match="GEMINI_API_KEY"):
+        main({"fa": fa}, ai=False)
+    with pytest.raises(PublishSetupError, match="at least one language channel"):
+        main({})
+    for channels in ({"fa": fa, "en": fa}, {"fa": test}):
+        with pytest.raises(PublishSetupError, match="same channel"):
+            main(channels)
+    target = resolve_target(
+        PublishMode.MAIN, test, dry_run=False, channels={"fa": fa, "en": en}, ai=True
+    )
+    assert target.chat is None and target.chat_for("fa") == fa and target.chat_for("ru") is None
+
+
+def test_every_language_has_its_channel_variable(monkeypatch: pytest.MonkeyPatch) -> None:
+    packs = load_config(ROOT / "config", env={}).languages.languages
+    envs = {code: pack.chat_env for code, pack in packs.items()}
+    assert len(packs) == 13 and len(set(envs.values())) == 13
+    assert Settings(_env_file=None).language_channels(envs) == {}
+    for n, name in enumerate(envs.values()):
+        monkeypatch.setenv(name, f"-10022222222{n:02}")
+    assert set(Settings(_env_file=None).language_channels(envs)) == set(packs)

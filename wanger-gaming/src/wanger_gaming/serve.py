@@ -31,8 +31,8 @@ from wanger_gaming.domain.server import Heartbeat
 from wanger_gaming.ports import Clock, SystemClock
 from wanger_gaming.runtime import SetupError, build
 from wanger_gaming.services.pipeline import Deps, Pipeline, RunOptions
-from wanger_gaming.services.publish import PublishSetupError
 from wanger_gaming.services.server import HEARTBEAT_KEY, write_heartbeat
+from wanger_gaming.services.targets import PublishSetupError
 from wanger_gaming.settings import Settings
 
 log = logging.getLogger("wanger_gaming.serve")

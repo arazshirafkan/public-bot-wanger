@@ -1,4 +1,5 @@
-"""One full pass (``run-once``): lock → seed → ingest (incl. the gaming rules) → queue → publish.
+"""One full pass (``run-once``): lock → seed → inbox (admins) → ingest (incl. the gaming rules)
+→ queue → AI (translate what is approved, new base texts, translate) → review cards → publish.
 
 Every stage is isolated: a failure is recorded and the next stage still runs. Every stage is
 resumable: its input is a status (or a pending job) in the database, so an interrupted run is
@@ -7,9 +8,10 @@ simply continued by the next one.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import uuid
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from datetime import timedelta
 from typing import Any
@@ -17,18 +19,31 @@ from typing import Any
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from wanger_gaming.adapters.http.robots import RobotsChecker
+from wanger_gaming.adapters.telegram.client import TelegramError
+from wanger_gaming.ai.provider import AIProvider
 from wanger_gaming.config.models import AppConfig
 from wanger_gaming.db.engine import session_factory
 from wanger_gaming.db.repositories import Repositories
-from wanger_gaming.domain.enums import RunStatus
+from wanger_gaming.domain import admin_settings
+from wanger_gaming.domain.admin_settings import AdminState
+from wanger_gaming.domain.enums import PublishMode, RunStatus
 from wanger_gaming.domain.server import alive
 from wanger_gaming.ports import BotApi, Clock, FeedFetcher, RateLimiter, RunLock
+from wanger_gaming.services.ai_stage import BaseTextStage
+from wanger_gaming.services.budget import AICaller
+from wanger_gaming.services.commands import CommandService
 from wanger_gaming.services.context import RunContext
 from wanger_gaming.services.dedup import DedupService
+from wanger_gaming.services.deliver import DeliveryService
+from wanger_gaming.services.inbox import InboxService
 from wanger_gaming.services.ingest import HealthSnapshot, IngestService
-from wanger_gaming.services.publish import PublishService, PublishSetupError, Target
+from wanger_gaming.services.languages import Rules, active_languages
+from wanger_gaming.services.publish import PublishService
 from wanger_gaming.services.queue import QueueService
+from wanger_gaming.services.review import ReviewService
 from wanger_gaming.services.server import STANDBY_TRIGGERS, read_heartbeat
+from wanger_gaming.services.targets import PublishSetupError, Target
+from wanger_gaming.services.translate import TranslateReport, TranslateStage
 
 log = logging.getLogger("wanger_gaming.pipeline")
 LOCK_NAME = "pipeline"
@@ -48,6 +63,8 @@ class RunSummary:
     dry_run: bool
     counters: dict[str, int] = field(default_factory=dict)
     sources: dict[str, Any] = field(default_factory=dict)
+    ai: dict[str, Any] = field(default_factory=dict)
+    review: dict[str, Any] = field(default_factory=dict)
     publish: dict[str, Any] = field(default_factory=dict)
     errors: list[str] = field(default_factory=list)
 
@@ -58,6 +75,8 @@ class RunSummary:
             "dry_run": self.dry_run,
             "counters": self.counters,
             "sources": self.sources,
+            "ai": self.ai,
+            "review": self.review,
             "publish": self.publish,
             "errors": self.errors,
         }
@@ -75,12 +94,17 @@ class Deps:
     lock: RunLock
     limiter: RateLimiter
     out: Callable[[str], None] = print
+    ai: AIProvider | None = None
+    ai_sleep: Callable[[float], Awaitable[None]] = asyncio.sleep
+    owner_id: int | None = None
+    admin_ids: frozenset[int] = frozenset()
 
 
 async def seed(repos: Repositories, config: AppConfig, clock: Clock) -> dict[str, int]:
-    """Mirror config/sources.yaml into the database (idempotent)."""
+    """Mirror config/sources.yaml and glossary.yaml into the database (idempotent)."""
     now = clock.now()
     sources = await repos.sources.sync(config.sources.sources, now)
+    await repos.glossary.sync(config.glossary.names, now)
     return {"sources": sources}
 
 
@@ -88,10 +112,43 @@ class Pipeline:
     def __init__(self, deps: Deps) -> None:
         self.deps = deps
         self._sessions = session_factory(deps.engine)
-        self.dedup = DedupService(deps.config.pipeline.dedup)
-        self.ingest = IngestService(deps.config, deps.fetcher, deps.robots, self.dedup)
-        self.queue = QueueService(deps.config)
-        self.publisher = PublishService(deps.config, deps.bot, deps.limiter)
+        self._wire(AdminState())
+
+    def _wire(self, state: AdminState) -> None:
+        """The services of this run: the config files plus what the admins changed."""
+        deps = self.deps
+        self._state = state
+        self.config = config = admin_settings.apply(deps.config, state)
+        self.languages = active_languages(config, deps.target)
+        rules = Rules(config)
+        self.dedup = DedupService(config.pipeline.dedup)
+        self.ingest = IngestService(config, deps.fetcher, deps.robots, self.dedup)
+        self.queue = QueueService(config)
+        self.publisher = PublishService(config, deps.bot, deps.limiter)
+        self.delivery = DeliveryService(config, self.publisher, deps.limiter, rules)
+        self.base_texts = BaseTextStage(config, rules)
+        self.translator = TranslateStage(config, rules)
+        self.review = ReviewService(config, self.base_texts, self.delivery, rules, self.languages)
+        commands = CommandService(
+            config, deps.config, self.review, deps.target, rules, self.languages
+        )
+        self.inbox = InboxService(commands, self.review)
+
+    @property
+    def ai_on(self) -> bool:
+        return self.deps.ai is not None and self.config.pipeline.ai.enabled
+
+    async def _load_state(self, repos: Repositories, ctx: RunContext) -> None:
+        keys = (
+            admin_settings.OVERRIDES_KEY,
+            admin_settings.PAUSED_KEY,
+            admin_settings.SOURCES_OFF_KEY,
+            admin_settings.LANGUAGES_KEY,
+        )
+        state = AdminState.of({key: await repos.settings.get(key) for key in keys})
+        if state != self._state:
+            self._wire(state)
+        ctx.config = self.config
 
     async def _server_alive(self) -> bool:
         """Is the always-on server running this bot? (Then a scheduled run stands by.)"""
@@ -115,6 +172,9 @@ class Pipeline:
             dry_run=dry_run,
             out=deps.out,
             only_sources=opts.only_sources,
+            bot=deps.bot,
+            owner_id=deps.owner_id,
+            admin_ids=deps.admin_ids,
         )
         ttl = timedelta(minutes=deps.config.pipeline.locks.run_ttl_minutes)
         if opts.trigger in STANDBY_TRIGGERS and await self._server_alive():
@@ -153,8 +213,13 @@ class Pipeline:
             counts = await seed(repos, ctx.config, ctx.clock)
             await repos.commit()
             ctx.count("sources_in_config", counts["sources"])
+            await self._load_state(repos, ctx)
+        await self._stage(ctx, "inbox", self._inbox_stage, summary)
         await self._stage(ctx, "ingest", self._ingest_stage, summary)
         await self._stage(ctx, "queue", self._queue_stage, summary)
+        if self.ai_on:
+            await self._stage(ctx, "ai", self._ai_stage, summary)
+        await self._stage(ctx, "review", self._review_stage, summary)
         await self._stage(ctx, "publish", self._publish_stage, summary)
         await self._stage(ctx, "retention", self._retention_stage, summary)
 
@@ -176,7 +241,8 @@ class Pipeline:
     def _idle(summary: RunSummary) -> bool:
         fetched = any("skipped" not in source for source in summary.sources.values())
         done = any(summary.publish.get(key) for key in ("sent", "previewed", "failed", "uncertain"))
-        return not (fetched or done or summary.errors)
+        asked = summary.ai.get("calls") or summary.review
+        return not (fetched or done or asked or summary.errors)
 
     async def _retention_stage(self, ctx: RunContext, summary: RunSummary) -> None:
         cfg = ctx.config.pipeline.retention
@@ -187,7 +253,12 @@ class Pipeline:
             if await repos.settings.get(RETENTION_KEY) == today:
                 return
             await repos.logs.delete_before(now - timedelta(days=cfg.log_days))
-            await repos.articles.empty_texts_before(now - timedelta(days=cfg.text_days))
+            texts = now - timedelta(days=cfg.text_days)
+            await repos.articles.empty_texts_before(texts)
+            await repos.texts.forget_before(texts)
+            await repos.posts.empty_texts_before(texts)
+            await repos.ai_runs.delete_before(texts)
+            await repos.updates.delete_before(now - timedelta(days=cfg.log_days))
             await repos.settings.set(RETENTION_KEY, today, now)
             await repos.commit()
 
@@ -229,11 +300,59 @@ class Pipeline:
             if not report.ok:
                 ctx.error(f"source {fetch.source.id}: {(report.error or '')[:150]}")
 
+    async def _inbox_stage(self, ctx: RunContext, summary: RunSummary) -> None:
+        """Buttons and commands first: a decision or a changed setting counts in this run."""
+        if ctx.bot is None or ctx.dry_run or not ctx.admin_ids:
+            return
+        async with self._sessions() as session:
+            repos = Repositories(session)
+            try:
+                await self.inbox.poll(repos, ctx)
+            except TelegramError as exc:  # what is already stored is still processed
+                await repos.rollback()
+                ctx.error(f"inbox: {str(exc)[:200]}")
+            handled = await self.inbox.process(repos, ctx)
+            if handled:
+                summary.review["inbox"] = handled
+            await self._load_state(repos, ctx)
+
     async def _queue_stage(self, ctx: RunContext, summary: RunSummary) -> None:
         async with self._sessions() as session:
-            counts = await self.queue.run(Repositories(session), ctx)
+            repos = Repositories(session)
+            counts = await self.queue.run(repos, ctx, ai=self.ai_on)
+            expired = await self.delivery.prepare(repos, ctx, self.languages)
         for event, n in counts.items():
             ctx.count(f"queued:{event}", n)
+        if expired:
+            ctx.count("deliveries_expired", expired)
+
+    async def _ai_stage(self, ctx: RunContext, summary: RunSummary) -> None:
+        """Approved items are translated first, then new base texts are written."""
+        assert self.deps.ai is not None
+        if not self.languages:
+            return
+        caller = AICaller(self.deps.ai, self.config.pipeline.ai, self.deps.ai_sleep)
+        translations = TranslateReport()
+        async with self._sessions() as session:
+            repos = Repositories(session)
+            await caller.start(repos, ctx)
+            await self.translator.run(repos, ctx, caller, self.languages, translations)
+            base = await self.base_texts.run(repos, ctx, caller, self.languages)
+            await self.translator.run(repos, ctx, caller, self.languages, translations)
+        summary.ai = {
+            "calls": caller.calls,
+            "stopped": caller.stopped,
+            "base_texts": base.as_dict(),
+            **translations.as_dict(),
+        }
+        if caller.stopped and caller.stopped != "budget":
+            ctx.error(f"ai: {caller.stopped}")
+
+    async def _review_stage(self, ctx: RunContext, summary: RunSummary) -> None:
+        async with self._sessions() as session:
+            cards = await self.review.send_cards(Repositories(session), ctx)
+        if cards:
+            summary.review["cards"] = cards
 
     async def _publish_stage(self, ctx: RunContext, summary: RunSummary) -> None:
         target = self.deps.target
@@ -248,7 +367,22 @@ class Pipeline:
                 await repos.commit()
             return
         async with self._sessions() as session:
-            report = await self.publisher.run(Repositories(session), ctx, target)
-        summary.publish = {"mode": target.mode.value, "channel": target.key, **report.as_dict()}
-        for error in report.errors:
+            repos = Repositories(session)
+            await self.publisher.reconcile_stale_claims(repos, ctx)
+            report = await self.delivery.run(repos, ctx, target, self.languages)
+            totals = {k: report.total(k) for k in ("sent", "previewed", "failed", "uncertain")}
+            errors = report.errors
+            if not self.ai_on and target.mode is not PublishMode.MAIN:
+                plain = await self.publisher.run(repos, ctx, target)  # Phase 1: no AI key
+                found = plain.as_dict()
+                totals = {k: n + found[k] for k, n in totals.items()}
+                totals["expired"] = plain.expired
+                errors = errors + plain.errors
+        summary.publish = {
+            "mode": target.mode.value,
+            "channel": target.key,
+            **totals,
+            "languages": report.languages,
+        }
+        for error in errors:
             ctx.error(f"publish: {error}")

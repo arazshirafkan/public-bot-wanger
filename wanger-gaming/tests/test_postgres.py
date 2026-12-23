@@ -19,6 +19,7 @@ from wanger_gaming.db.repositories import ORIGINAL_LANGUAGE, Repositories
 from wanger_gaming.db.tables import Article, PublishedPost
 from wanger_gaming.domain.enums import ChannelRole, RunStatus, Stage
 from wanger_gaming.serve import Server
+from wanger_gaming.services.context import RunContext
 from wanger_gaming.services.pipeline import Deps
 from wanger_gaming.services.server import read_heartbeat
 
@@ -34,6 +35,10 @@ from .conftest import (
     make_config,
     rss,
 )
+from .fake_ai import FakeAI
+from .samples import DRAFT, SOURCE_TITLE, TRANSLATIONS
+from .test_multilingual import item, news, queue, with_languages
+from .test_review import OWNER, ask, channel
 
 URL = os.environ.get("WANGER_GAMING_TEST_POSTGRES_URL")
 pytestmark = [
@@ -108,6 +113,55 @@ async def test_pipeline_on_postgres_never_repeats_a_post(pg_harness: Harness) ->
     assert len(posts) == len(h.telegram.sent()) == 4
     assert {p.status for p in posts} == {"sent"}
     assert dups == 2
+
+
+async def _with_languages(h: Harness) -> None:
+    """Persian, English and Russian on, a scripted AI, one story after the baseline."""
+    h.config = make_config(max_posts_per_run=20)
+    h.owner_id = OWNER
+    h.ai = FakeAI()
+    h.ai.drafts["Fable delayed"] = dict(DRAFT)
+    h.ai.translations[SOURCE_TITLE] = dict(TRANSLATIONS)
+    with_languages(h, "fa", "en", "ru")
+    await h.run()
+
+
+async def test_languages_reviews_and_commands_on_postgres(pg_harness: Harness) -> None:
+    h = pg_harness
+    await _with_languages(h)
+    await news(h)
+    assert {s for s, _ in (await queue(h)).values()} == {"sent"} and len(channel(h)) == 3
+    assert "انتشار بازی: ۱۸ فوریهٔ ۲۰۲۷" in await ask(h, "/game fable")
+    assert "<b>Fable</b>" in await ask(h, "/releases")
+    for command in ("/languages", "/status", "/pending", "/stats", "/ai", "/sources", "/names"):
+        assert len(await ask(h, command)) > 20
+    layoffs = {"title": "Fable studio lays off 50 people", "link": "https://mixed.example/n/10"}
+    await news(h, layoffs, url=MIXED_URL)
+    waiting = await item(h, layoffs["title"])
+    assert waiting.status == "pending_review"
+    assert "رد شد" in await ask(h, f"/reject {waiting.id}")
+    h.clock.advance(days=40)
+    assert (await h.run()).status is RunStatus.OK  # the retention queries
+
+
+async def test_two_senders_at_once_send_each_language_once(pg_harness: Harness) -> None:
+    """Even without the run lock: the unique claim in published_posts decides."""
+    h = pg_harness
+    await _with_languages(h)
+    h.config = h.config.with_publish(max_posts_per_run=0)
+    await news(h)
+    assert {s for s, _ in (await queue(h)).values()} == {"ready"}
+    h.config = h.config.with_publish(max_posts_per_run=20)
+
+    async def sender(n: int) -> None:
+        pipeline = h.pipeline()
+        ctx = RunContext(f"run-{n}", h.config, h.clock, dry_run=False)
+        async with h.repos() as repos:
+            await pipeline.delivery.run(repos, ctx, pipeline.deps.target, ["fa", "en", "ru"])
+
+    await asyncio.gather(*(sender(n) for n in range(4)))
+    assert len(channel(h)) == 3
+    assert {s for s, _ in (await queue(h)).values()} == {"sent"}
 
 
 async def _articles(h: Harness, n: int) -> list[int]:

@@ -42,14 +42,17 @@ class Decision(StrEnum):
 
 class ArticleStatus(StrEnum):
     NEW = "new"  # stored, waiting for classification
-    QUEUED = "queued"  # classified, waiting for its publish job
+    AI_PENDING = "ai_pending"  # waiting for its English base text
+    PENDING_REVIEW = "pending_review"  # waiting for an admin (a review card)
+    REJECTED = "rejected"  # an admin said no
+    QUEUED = "queued"  # may be published: waiting for translation or for its turn
     PUBLISHED = "published"  # sent to a channel
     PREVIEWED = "previewed"  # a dry run showed it instead of sending it (never sent later)
     BASELINE = "baseline"  # first fetch of a source: stored and marked seen, never published
     DUPLICATE = "duplicate"
     IRRELEVANT = "irrelevant"  # not about gaming
     FILTERED = "filtered"  # guides, lists, deals, sponsored, columns, piracy
-    HELD = "held"  # sensitive: only a human may publish it (the review arrives in Phase 2)
+    HELD = "held"  # sensitive (no AI key yet) or manual mode: only a human may publish it
     THROTTLED = "throttled"  # the source produced an abnormal burst
     STALE = "stale"  # older than MAX_ARTICLE_AGE_HOURS when first seen
     EXPIRED = "expired"  # older than MAX_ARTICLE_AGE_HOURS when its turn to publish came
@@ -103,6 +106,8 @@ class JobStatus(StrEnum):
 class Stage(StrEnum):
     INGEST = "ingest"
     CLASSIFY = "classify"
+    AI = "ai"
+    REVIEW = "review"
     PUBLISH = "publish"
 
 
@@ -150,3 +155,26 @@ ALWAYS_SENSITIVE: frozenset[EventType] = frozenset(
         EventType.OBITUARY,
     }
 )
+
+
+class DeliveryStatus(StrEnum):
+    """One item in one language. Each language goes its own way."""
+
+    TRANSLATE = "translate"  # waiting for its translation (and the checks of it)
+    READY = "ready"  # the checked text exists, waiting for its turn
+    SENT = "sent"
+    PREVIEWED = "previewed"
+    REJECTED = "rejected"  # the translation failed the checks: only this language stops
+    EXPIRED = "expired"
+    FAILED = "failed"
+    UNCERTAIN = "uncertain"
+
+
+OPEN_DELIVERIES = (DeliveryStatus.TRANSLATE, DeliveryStatus.READY)
+
+
+class ReviewAction(StrEnum):
+    APPROVE = "approve"
+    PUBLISH = "publish"
+    EDIT = "edit"
+    REJECT = "reject"

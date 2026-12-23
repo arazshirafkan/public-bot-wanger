@@ -3,7 +3,7 @@
 | Phase | Scope | Status |
 |---|---|---|
 | 1 | skeleton, database + migrations, tested sources, normalization, classification, dedup, publishing to the **test** channel, CLI, workflow, tests | **done** (2026-12-23) |
-| 2 | AI, verified English base text, multi-language engine, human review, glossary of game names | not started |
+| 2 | AI, verified English base text, multi-language engine, human review, glossary of game names | **done** (2026-12-23) |
 | 3 | story clustering, several sources, contradictions, claims/evidence, release-date history | not started |
 | 4 | free games and big sales, release calendar (free, permitted APIs only) | not started |
 | 5 | breaking, trends, digests, editorial rules, statistics, dashboard, always-on server, mother bot | not started |
@@ -18,31 +18,44 @@ A phase starts only when the owner says so.
   22 event types + `other`, and one of `publish` / `held` / `filtered` / `irrelevant`, with the
   keywords that caused it. 47 real headlines are labelled in `tests/fixtures/classified_titles.yaml`.
 - **Dedup** levels 1 and 2 (below). **Freshness:** baseline, 6-hour age limit, 5 posts per run.
-- **Publishing:** `dry_run` (default) or `test`. `main` is refused.
+- **Publishing:** `dry_run` (default) or `test`; `main` since Phase 2, only when the owner says so.
 - **Runs:** GitHub Actions every 15 minutes (`9-59/15`), or `serve` on the always-on server; Actions
   stands by while the server's heartbeat is fresh.
 - **Retention:** logs 14 days, article texts 30 days; keys are kept for ever.
 
-## Known limits of Phase 1
+## Phase 2 — what exists
 
-- Posts show the source's own title in its own language; no summary and no translation.
-- `held` items wait in the database: the review cards arrive in Phase 2. Nobody is notified yet.
-- Rules have no understanding: columns with an unusual title can pass, and some harmless items are
-  held because their text mentions a sensitive word (on purpose: the safe side).
-- The same event in different languages, or with a different headline, is posted once per outlet
-  until Phase 3 (clustering).
-- Two posts with the same title within 72 hours are taken as duplicates, so a second "Team Fortress 2
-  Update Released" in three days is not posted.
-- "Confidence below 50 → review" needs the AI's confidence (Phase 2).
+- **Base text:** English, structured, checked against the source by rules and by a second AI request.
+- **Languages:** 13 packs in `config/languages.yaml`; `fa`, `en`, `ru` on. `/lang on|off`.
+- **Review:** cards with ✅ 📤 ✏️ ❌ in the admins' private chats; an edit reaches every language.
+- **Commands:** `/languages`, `/lang`, `/game`, `/releases`, `/names`, `/name`, `/pending`, `/settings`,
+  `/pause`, `/sources`, `/channel`, `/stats`, `/ai`, `/status`.
+- **Budget:** 200 requests a day is an assumption. Google publishes no fixed number; the owner reads the
+  project's real one in AI Studio and sets `ai.max_calls_per_day`. A lower limit that Google names in
+  an error is learned.
+
+| Languages | requests per item, full batches | items a day of 200 | items one by one |
+|---|---|---|---|
+| 1 (not English) | 0.67 | ~300 | 4 requests, ~50 |
+| 3 (fa, en, ru) | 0.83 | ~240 | 4 requests, ~50 |
+| 13 | 2.5 | ~80 | 4 requests, ~50 |
+
+A rewrite adds up to 2 requests to its batch. On 2026-12-23 the feeds had 105 items of the last 24 hours
+that need a text (93 `publish`, 12 `held`).
+
+## Known limits
+
+- **No real AI answer has been seen yet:** the build machine has no key. The prompts must be judged on
+  the test channel (`ai-check`, then `test` mode) before any public channel opens.
+- The checks see numbers, months, names, language and words of doubt. A wrong verb or cause is caught
+  only by the AI check, so a bad translation is unlikely, not impossible.
+- Word lists (doubt, months) of the 13 languages were not reviewed by native speakers. A missing word
+  rejects a good translation; it does not let a bad one through.
+- The names in `config/glossary.yaml` are unverified proposals and are not used.
+- The same event from several outlets is posted once per outlet until Phase 3 (clustering).
+- `/releases` and `/game` know only what this bot has published or stored; the history of delays is
+  Phase 3.
 - No Persian source: neither candidate could be reached from the build machine.
-
-## For Phase 2
-
-- `published_posts` already has the language in its key; `channels.language` exists.
-- `config/languages.yaml` (13 languages, `chat_env`), translations in one request per item for all
-  active languages, one stored row per (item, language, prompt version).
-- Number checks per language (`1.250` German, `1 250` Russian, 万/亿 Chinese, Persian/Arabic digits).
-- Budget of the free Gemini quota for 1, 3 and 13 languages, from the quota of the day.
 
 ## Dedup thresholds (`tests/fixtures/dedup_pairs.yaml`)
 

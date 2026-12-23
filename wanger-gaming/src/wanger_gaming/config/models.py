@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import re
-from typing import Any
+from typing import Any, Literal
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -201,8 +202,224 @@ class GamingFile(StrictModel):
 
 
 # --------------------------------------------------------------------------------------------
+# languages.yaml (one pack per language: Phase 2)
+# --------------------------------------------------------------------------------------------
+
+LABELS = frozenset({"platform", "release", "source", "status", "official", "report", "rumor"})
+DATE_SHAPES = frozenset({"ymd", "ym", "md", "m", "y", "yq"})
+
+
+class LanguageConfig(StrictModel):
+    name: str
+    native: str
+    enabled: bool = False
+    #: the environment variable with this language's own channel
+    chat_env: str = Field(pattern=r"^WANGER_GAMING_CHANNEL_[A-Z]{2}$")
+    timezone: str = "UTC"
+    script: Literal["latin", "cyrillic", "arabic", "han"]
+    word_boundaries: bool = True
+    digits: str | None = Field(default=None, min_length=10, max_length=10)
+    decimal: list[str] = Field(min_length=1)
+    group: list[str] = []
+    scales: dict[str, int]
+    number_words: dict[str, int] = {}
+    percent: list[str]
+    percent_before: list[str] = []
+    prefixes: list[str] = []
+    months: list[str] = Field(min_length=12, max_length=12)
+    months_alone: list[str] | None = Field(default=None, min_length=12, max_length=12)
+    month_words: list[list[str]] = Field(min_length=12, max_length=12)
+    month_case: bool = False
+    dates: dict[str, str]
+    hedges: list[str] = Field(min_length=1)
+    certain: list[str] = Field(min_length=1)
+    common_words: list[str] = []
+    min_share: float = Field(gt=0, le=1)
+    required_any: str = ""
+    forbidden_chars: str = ""
+    labels: dict[str, str]
+    hashtags: dict[str, str] = {}
+    platform_names: dict[str, str] = {}
+    notes: str = ""
+
+    @field_validator("timezone")
+    @classmethod
+    def _zone(cls, value: str) -> str:
+        try:
+            ZoneInfo(value)
+        except (ZoneInfoNotFoundError, ValueError) as exc:
+            raise ValueError(f"unknown timezone {value!r}") from exc
+        return value
+
+    @model_validator(mode="after")
+    def _complete(self) -> LanguageConfig:
+        if missing := LABELS - set(self.labels):
+            raise ValueError(f"missing labels: {sorted(missing)}")
+        if missing := DATE_SHAPES - set(self.dates):
+            raise ValueError(f"missing date formats: {sorted(missing)}")
+        for tag in self.hashtags.values():
+            if not re.match(_HASHTAG, tag):
+                raise ValueError(f"not a hashtag: {tag!r}")
+        return self
+
+
+class LanguagesFile(StrictModel):
+    version: int = 1
+    languages: dict[str, LanguageConfig]
+
+    @model_validator(mode="after")
+    def _check(self) -> LanguagesFile:
+        if "en" not in self.languages:
+            raise ValueError("the English pack is needed: every item has an English base text")
+        envs = [p.chat_env for p in self.languages.values()]
+        if len(envs) != len(set(envs)):
+            raise ValueError("two languages use the same chat_env")
+        return self
+
+    @property
+    def enabled(self) -> list[str]:
+        return [code for code, pack in self.languages.items() if pack.enabled]
+
+
+# --------------------------------------------------------------------------------------------
+# glossary.yaml (official LOCAL names of games; everything else keeps its official name)
+# --------------------------------------------------------------------------------------------
+
+
+class GlossaryEntry(StrictModel):
+    name: str = Field(min_length=2, max_length=200)
+    kind: Literal["game", "series", "studio", "publisher", "platform"] = "game"
+    aliases: list[str] = []
+    local: dict[str, str] = Field(min_length=1)
+    #: true only when a human checked it; an unverified entry is not used
+    verified: bool = False
+
+
+class GlossaryFile(StrictModel):
+    version: int = 1
+    names: list[GlossaryEntry] = []
+
+
+# --------------------------------------------------------------------------------------------
+# editorial.yaml (where a prepared item goes; the owner edits it)
+# --------------------------------------------------------------------------------------------
+
+#: confidence below this never goes out without a human
+NEVER_AUTO_BELOW = 50
+Mode = Literal["auto", "semi", "manual"]
+
+
+class AutoPublishConfig(StrictModel):
+    min_confidence: int = Field(default=50, ge=NEVER_AUTO_BELOW, le=100)
+    min_importance: int = Field(default=0, ge=0, le=100)
+
+
+class ReviewConfig(StrictModel):
+    max_cards_per_run: int = Field(default=5, ge=0, le=50)
+    send_to: Literal["owner", "all_admins"] = "all_admins"
+    preview_chars: int = Field(default=2200, ge=300, le=3000)
+
+
+class EditorialFile(StrictModel):
+    version: int = 1
+    #: auto = published when every check passes | semi = a human approves | manual = held
+    default_mode: Mode = "auto"
+    modes: dict[EventType, Mode] = {}
+    auto_publish: AutoPublishConfig = AutoPublishConfig()
+    #: always reviewed: these besides ``ALWAYS_SENSITIVE`` (which cannot be switched off)
+    extra_sensitive: list[EventType] = []
+    review: ReviewConfig = ReviewConfig()
+    #: how much an event type matters (0-100), for the order of the queues
+    event_weights: dict[EventType, int] = {}
+    default_event_weight: int = Field(default=50, ge=0, le=100)
+
+    def mode_for(self, event: EventType) -> Mode:
+        return self.modes.get(event, self.default_mode)
+
+    def weight(self, event: EventType) -> int:
+        return self.event_weights.get(event, self.default_event_weight)
+
+
+# --------------------------------------------------------------------------------------------
 # pipeline.yaml
 # --------------------------------------------------------------------------------------------
+
+
+class AIConfig(StrictModel):
+    """Gemini free tier. The real quota is per Google project (AI Studio → Rate limits)."""
+
+    enabled: bool = True
+    provider: Literal["gemini"] = "gemini"
+    model: str = "gemini-3.5-flash-lite"
+    verify_model: str | None = None  # None → same as model
+    fallback_models: list[str] = ["gemini-3.6-flash"]  # tried when the model is overloaded
+    api_base: str = "https://generativelanguage.googleapis.com/v1beta"
+    schema_mode: Literal["json_schema", "prompt_only"] = "json_schema"
+    thinking_level: str | None = "minimal"
+    temperature: float = Field(default=0.2, ge=0, le=2)
+    max_output_tokens: int = Field(default=16384, ge=256)
+    timeout_seconds: float = Field(default=120, gt=0)
+    articles_per_call: int = Field(default=4, ge=1, le=10)
+    #: one translation request holds (items x languages) up to this many texts
+    texts_per_call: int = Field(default=12, ge=1, le=40)
+    requests_per_minute: float = Field(default=10, gt=0)
+    max_input_chars_per_article: int = Field(default=4000, ge=500)
+    max_calls_per_run: int = Field(default=12, ge=0)
+    max_calls_per_day: int = Field(default=200, ge=0)
+    pace_daily_quota: bool = True
+    run_interval_minutes: float = Field(default=15, gt=0)
+    dry_run_max_calls: int = Field(default=4, ge=0)
+    quota_reset_timezone: str = "America/Los_Angeles"
+    max_attempts: int = Field(default=3, ge=1)
+    verify: bool = True  # an AI check of every claim of the English base text
+    verify_translations: bool = True  # an AI check of every translation (one request for all)
+    rewrite_on_failure: bool = True
+    price_input_per_million: float = Field(default=0.10, ge=0)  # planning only (free tier = 0)
+    price_output_per_million: float = Field(default=0.40, ge=0)
+
+    @property
+    def verifier(self) -> str:
+        return self.verify_model or self.model
+
+
+class GuardConfig(StrictModel):
+    quote_min_similarity: float = Field(default=0.85, gt=0, le=1)
+    evidence_min_similarity: float = Field(default=0.85, gt=0, le=1)
+    max_title_chars: int = Field(default=140, ge=20)
+    max_summary_chars: int = Field(default=800, ge=200)
+    #: a translation may be longer than its base text
+    translation_growth: float = Field(default=1.6, ge=1, le=3)
+    #: from this value on, a number of the base text must also be in the translation
+    keep_numbers_from: int = Field(default=13, ge=0)
+    #: Latin abbreviations any language may use although the base text spells them out
+    allowed_latin: list[str] = []
+
+
+class ScoringConfig(StrictModel):
+    """Explainable importance and confidence (0-100). Weights are relative."""
+
+    importance_weights: dict[str, float] = {
+        "source_priority": 1.0,
+        "event_weight": 1.5,
+        "significance": 1.5,
+        "audience": 1.0,
+        "rarity": 0.5,
+        "recency": 0.5,
+    }
+    recency_full_hours: float = Field(default=1, ge=0)
+    recency_zero_hours: float = Field(default=6, gt=0)
+    confidence_weights: dict[str, float] = {
+        "reliability": 0.55,
+        "primary_source": 0.15,
+        "guard": 0.3,
+    }
+    primary_source_score: int = Field(default=100, ge=0, le=100)
+    secondary_source_score: int = Field(default=60, ge=0, le=100)
+    guard_scores: dict[str, int] = {"passed": 100, "after_rewrite": 80, "human": 90, "failed": 0}
+    #: one source that is not the company itself is never "confirmed"
+    single_source_cap: int = Field(default=69, ge=0, le=100)
+    rumor_cap: int = Field(default=49, ge=0, le=NEVER_AUTO_BELOW - 1)
+    guard_failed_cap: int = Field(default=49, ge=0, le=NEVER_AUTO_BELOW - 1)
 
 
 class HttpConfig(StrictModel):
@@ -309,6 +526,9 @@ class PipelineConfig(StrictModel):
     ingest: IngestConfig = IngestConfig()
     dedup: DedupConfig = DedupConfig()
     classification: ClassificationConfig = ClassificationConfig()
+    ai: AIConfig = AIConfig()
+    guard: GuardConfig = GuardConfig()
+    scoring: ScoringConfig = ScoringConfig()
     publish: PublishConfig = PublishConfig()
     locks: LockConfig = LockConfig()
     telegram: TelegramConfig = TelegramConfig()
@@ -319,6 +539,9 @@ class PipelineConfig(StrictModel):
 class AppConfig(StrictModel):
     sources: SourcesFile
     gaming: GamingFile
+    languages: LanguagesFile
+    glossary: GlossaryFile
+    editorial: EditorialFile
     pipeline: PipelineConfig
 
     @model_validator(mode="after")
@@ -329,6 +552,14 @@ class AppConfig(StrictModel):
                     f"source {source.id}: language {source.language!r} has no keywords in "
                     "gaming.yaml, so sensitive news could not be recognised"
                 )
+            if source.language not in self.languages.languages:
+                raise ValueError(
+                    f"source {source.id}: language {source.language!r} has no pack in "
+                    "languages.yaml, so its numbers and dates could not be checked"
+                )
+        for entry in self.glossary.names:
+            if unknown := set(entry.local) - set(self.languages.languages):
+                raise ValueError(f"glossary {entry.name}: unknown languages {sorted(unknown)}")
         return self
 
     @property

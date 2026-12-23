@@ -1,15 +1,18 @@
-"""The Phase 1 channel post: the source's own title + facts the source states + source + link.
+"""The channel posts. ``render_language_post``: a checked text with the labels, hashtags, platform
+names and date format of its channel's language. ``render_post``: the Phase 1 post (the source's
+own title, Persian labels), used on the test channel only while there is no AI key.
 
-Every value from a feed is escaped here; the link is an ``<a>`` only for http(s) URLs. The source
-line and the link are never dropped: only the title is shortened. Phase 2 adds the verified
-summary and one template per language; the Phase 1 labels are Persian (the owner's test channel).
+Every dynamic value is escaped here; the link is an ``<a>`` only for http(s) URLs. The source line
+and the link are never dropped: only the summary and the title are shortened.
 """
 
 from __future__ import annotations
 
 from collections.abc import Sequence
 
+from wanger_gaming.domain.base_text import Certainty
 from wanger_gaming.domain.enums import EventType
+from wanger_gaming.domain.languages import LanguageRules, PartialDate
 from wanger_gaming.domain.text import truncate
 from wanger_gaming.domain.urls import domain_of
 from wanger_gaming.formatting.telegram_html import esc, link, utf16_len
@@ -74,3 +77,53 @@ def render_post(
         size = size * 3 // 4
         title = truncate(title, size)
     return text(title)
+
+
+def language_tag(rules: LanguageRules) -> str:
+    """First line on the test channel, where every language arrives."""
+    return f"🌐 {esc(rules.cfg.native)} ({esc(rules.code)})"
+
+
+def render_language_post(
+    *,
+    rules: LanguageRules,
+    title: str,
+    summary: str,
+    certainty: Certainty,
+    event_type: EventType,
+    source_name: str,
+    url: str,
+    platforms: Sequence[str] = (),
+    release: PartialDate | None = None,
+    hashtags: Sequence[str] = (),
+    tag: bool = False,
+    limit: int = 4096,
+) -> str:
+    cfg, labels = rules.cfg, rules.cfg.labels
+    icon = ICONS[EventType.RUMOR_LEAK] if certainty is Certainty.RUMOR else ICONS.get(event_type)
+    head = f"{language_tag(rules)}\n" if tag else ""
+    tail = []
+    if platforms:
+        names = [cfg.platform_names.get(p, p) for p in list(platforms)[:MAX_PLATFORMS]]
+        tail.append(f"🕹 {esc(labels['platform'])}: {esc(', '.join(names))}")
+    if release is not None and (when := rules.format_date(release)):
+        tail.append(f"📅 {esc(labels['release'])}: {esc(when)}")
+    tail.append(f"📌 {esc(labels['status'])}: {esc(labels[certainty.value])}")
+    tail.append(f"🔗 {esc(labels['source'])}: {link(url, source_name)}")
+    names = [cfg.hashtags.get(h, h) for h in list(hashtags)[:MAX_HASHTAGS]]
+    if tags := " ".join(t for t in map(hashtag, names) if t):
+        tail.append(tags)
+    rest = "\n".join(tail)
+
+    def text(shown_title: str, shown_summary: str) -> str:
+        return (
+            f"{head}{icon or DEFAULT_ICON} <b>{esc(shown_title)}</b>\n\n"
+            f"{esc(shown_summary)}\n\n{rest}"
+        )
+
+    while utf16_len(text(title, summary)) > limit and max(len(title), len(summary)) > 1:
+        if len(summary) >= len(title):
+            summary = truncate(summary, max(1, len(summary) * 3 // 4))
+        else:
+            title = truncate(title, max(1, len(title) * 3 // 4))
+    return text(title, summary)
