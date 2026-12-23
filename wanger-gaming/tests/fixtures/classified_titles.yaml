@@ -1,0 +1,54 @@
+# Real headlines of the candidate feeds (captured 2026-12-23) with the decision the rules must
+# take. Language and scope are those of the source in config/sources.yaml. Only headlines are kept.
+items:
+  # --- not about gaming, from sites that mix games with films, TV and tech
+  - {src: ign, decision: irrelevant, title: "Clint Eastwood Dead at 96"}
+  - {src: ign, decision: irrelevant, title: "Avengers: Secret Wars Will Be the 'End of the Multiverse Saga,' Says Marvel Studios President"}
+  - {src: ign, decision: irrelevant, title: "The Baseus 10,000mAh 45W Power Bank With Integrated Apple Watch Charger Drops to $26"}
+  - {src: ign, decision: irrelevant, title: "Sekiro: No Defeat Anime Producer Apologizes for Misleading Fans About Movie"}
+  - {src: kotaku, decision: irrelevant, title: "Avengers: Doomsday Hits $1 Billion But Still Trails Endgame As Audience Scores Tick Down"}
+  - {src: kotaku, decision: irrelevant, title: "The Legend Of Zelda Movie Trailer Makes A Whimsical World Look So Grey And Joyless"}
+  - {src: polygon, decision: irrelevant, title: "10 Most Valuable Magic: The Gathering Cards of 2026"}
+  - {src: pc-gamer, decision: irrelevant, title: "Microsoft has dropped two new Bliss-inspired wallpapers to thank Windows 11 Insiders"}
+  - {src: xbox-wire, decision: irrelevant, title: "Expanding the Worlds of Halo and Warcraft with Skydance"}
+  - {src: vgc, decision: irrelevant, title: "Nintendo reveals the first trailer from The Legend of Zelda movie"}
+  - {src: 3djuegos, decision: irrelevant, title: "Las mejores películas de Clint Eastwood y dónde verlas en streaming"}
+  - {src: 3djuegos, decision: irrelevant, title: "El primer tráiler de la película de The Legend of Zelda es perfecto. Un cruce entre los juegos"}
+  - {src: gameswelt, decision: irrelevant, title: "Microsoft Xbox & Skydance - Deal für neuen Halo-Film und Warcraft-Serie steht"}
+  - {src: gameswelt, decision: irrelevant, title: "Death Stranding - Star aus dem Spiel womöglich auch im Film zu sehen"}
+  - {src: gamekult, decision: irrelevant, title: "Décès de Lance Henriksen (Aliens), monstre sacré du cinéma de genre"}
+  - {src: stopgame, decision: irrelevant, title: "Фильм по The Legend of Zelda получил полноценный трейлер"}
+  # --- sensitive: only a human may publish it
+  - {src: gamesindustry-biz, decision: held, event: layoffs, title: "PCGamesN and Pocket Tactics publisher Network N laying off majority of editorial staff"}
+  - {src: gamesindustry-biz, decision: held, event: rumor_leak, title: "Coin Master developer Moon Active reportedly cutting 200 jobs despite record revenue"}
+  - {src: gamesindustry-biz, decision: held, event: security_breach, title: "EVE Online hit with data breach, users' email addresses, usernames, and character names"}
+  - {src: gamesindustry-biz, decision: held, reason: "sensitive:accusation", title: "Saros star Rahul Kohli says harassment of minorities and women may stop him taking more roles"}
+  - {src: game-developer, decision: held, event: obituary, title: "Obituary: LucasArts veteran Hal Barwood has passed away at 86"}
+  - {src: game-developer, decision: held, event: rumor_leak, title: "Report: Saudi Private Investment Fund seeks to merge Electronic Arts with Savvy Games Group"}
+  - {src: vgc, decision: held, event: rumor_leak, title: "Mass Effect 5 footage appears online, showing planned features"}
+  - {src: pc-gamer, decision: held, event: legal, title: "FTC sues Roblox over 'empty promises' about child safety"}
+  - {src: gameswelt, decision: held, event: rumor_leak, title: "Injustice 3 - Vollständiges Roster zum Launch geleakt"}
+  - {src: vandal, decision: held, event: legal, title: "Sony vence en los tribunales a los compradores de PS5 que buscaban un reembolso"}
+  - {src: vandal, decision: held, event: rumor_leak, title: "Se filtran dos juegos de Bob Esponja para Switch 2: llegarán pronto"}
+  - {src: gamekult, decision: held, event: rumor_leak, title: "Bientôt le grand retour de Mega Man Legends chez Capcom ? Des indices convergent"}
+  - {src: stopgame, decision: held, event: rumor_leak, title: "В Сеть попали кадры из ранней версии Mass Effect 5"}
+  - {src: stopgame, decision: held, event: obituary, title: "Умер Лэнс Хенриксен — голос адмирала Хакетта из Mass Effect"}
+  # --- not news: guides, lists, deals, columns
+  - {src: pc-gamer, decision: filtered, reason: deal, title: "The best gaming headset deals today - the biggest discounts at Amazon, Newegg, Best Buy"}
+  - {src: pc-gamer, decision: filtered, reason: deal, title: "There is only one 4K gaming monitor deal under $200 I'd recommend right now"}
+  - {src: gamespot, decision: filtered, reason: listicle, title: "GameSpot’s Top 10 Games of 2026"}
+  - {src: gamespot, decision: filtered, reason: guide, title: "Pokemon Go January 2027 Events: Raid Schedule, Spotlight Hours, Pokemon Debuts, And More"}
+  - {src: polygon, decision: filtered, reason: guide, title: "All tattoo magazine locations in GTA 6"}
+  - {src: vandal, decision: filtered, reason: deal, title: "50 juegazos de PC por menos de 5 euros en Steam para autorregalarte esta Navidad"}
+  - {src: gamekult, decision: filtered, reason: opinion, title: "Test : Planet Zoo 2 : La gestion de zoo qui veut satisfaire ses vétérans avant tout"}
+  - {src: stopgame, decision: filtered, reason: listicle, title: "GTA VI — игра года по версии Polygon"}
+  # --- gaming news
+  - {src: pc-gamer, decision: publish, event: server_shutdown, title: "Long-running MMORPG Aion is shutting down in North America next year"}
+  - {src: kotaku, decision: publish, event: subscription, title: "KOTOR Won’t Be On Game Pass Day One"}
+  - {src: polygon, decision: publish, event: dlc, title: "Hollow Knight: Silksong Closes out the Year with a New Free DLC Reveal"}
+  - {src: gameswelt, decision: publish, event: sale, title: "Steam Winter Sale - Große Rabattaktion ist offiziell gestartet!"}
+  - {src: gameswelt, decision: publish, event: release_date, title: "Mega Man: Dual Override - Capcom gibt konkreten Release-Termin bekannt"}
+  - {src: vandal, decision: publish, event: delay, title: "Inazuma Eleven RE retrasa su lanzamiento: el remake del juego original necesita más tiempo"}
+  - {src: gamekult, decision: publish, event: dlc, title: "Reanimal : Tarsier Studios dégaine déjà son deuxième DLC, Red Flags, disponible maintenant"}
+  - {src: stopgame, decision: publish, event: server_shutdown, title: "Серверы мобильной Destiny: Rising отключат в феврале 2027-го"}
+  - {src: stopgame, decision: publish, event: studio_business, title: "Продажи Mortal Shell II превысили миллион копий"}

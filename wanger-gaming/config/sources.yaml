@@ -1,0 +1,364 @@
+# Seed file of sources. `python -m wanger_gaming seed` (and every run) mirrors it into the
+# `sources` table. Every feed was tested live with `python -m wanger_gaming sources test --all`;
+# the result is in docs/SOURCES_CHECK.md. A feed that failed stays here with `active: false` and
+# the reason — never silently removed or replaced, and never replaced by a guessed address.
+#
+# reliability_score (0–100), priority and owner_group are PROPOSALS TO BE CONFIRMED BY THE OWNER:
+# neither the system nor the AI ever changes them.
+# owner_group: sites of one company count as ONE independent source (used from Phase 3 on).
+# scope: gaming = the feed is about games (rejected only when clearly off-topic);
+#        mixed  = the site also covers films, TV or tech (an item must show that it is gaming).
+# Only public RSS feeds, robots.txt respected; the bot posts the title and a link, never the text.
+version: 1
+sources:
+  # ------------------------------------------------------------------ official
+  - id: playstation-blog
+    name: PlayStation Blog
+    domain: blog.playstation.com
+    country: US
+    language: en
+    source_type: official_platform
+    owner_group: sony
+    scope: gaming
+    reliability_score: 95
+    priority: 85
+    rss_url: https://blog.playstation.com/feed/
+  - id: xbox-wire
+    name: Xbox Wire
+    domain: news.xbox.com
+    country: US
+    language: en
+    source_type: official_platform
+    owner_group: microsoft
+    scope: gaming
+    reliability_score: 95
+    priority: 85
+    rss_url: https://news.xbox.com/en-us/feed/
+  - id: nintendo-uk
+    name: Nintendo UK
+    domain: nintendo.com
+    country: GB
+    language: en
+    source_type: official_platform
+    owner_group: nintendo
+    scope: gaming
+    reliability_score: 95
+    priority: 80
+    rss_url: https://www.nintendo.com/en-gb/news.xml
+    notes: official but slow and partly evergreen pages; items carry local midnight as their time
+  - id: steam-news
+    name: Steam News
+    domain: store.steampowered.com
+    country: US
+    language: en
+    source_type: official_store
+    owner_group: valve
+    scope: gaming
+    reliability_score: 95
+    priority: 60
+    rss_url: https://store.steampowered.com/feeds/news.xml
+    notes: Valve's own product news (mostly Valve game updates)
+  - id: bungie
+    name: Bungie
+    domain: bungie.net
+    country: US
+    language: en
+    source_type: official_publisher
+    owner_group: sony
+    scope: gaming
+    reliability_score: 95
+    priority: 60
+    rss_url: https://www.bungie.net/en/rss/News
+  - id: square-enix
+    name: Square Enix
+    domain: square-enix-games.com
+    country: JP
+    language: en
+    source_type: official_publisher
+    owner_group: square-enix
+    scope: gaming
+    reliability_score: 95
+    priority: 65
+    rss_url: https://www.square-enix-games.com/en_US/rss
+  - id: epic-games
+    name: Epic Games Store
+    domain: store.epicgames.com
+    country: US
+    language: en
+    source_type: official_store
+    owner_group: epic
+    scope: gaming
+    reliability_score: 95
+    priority: 70
+    active: false
+    inactive_reason: no public feed found; the site answers HTTP 403 to automated readers
+  - id: ubisoft
+    name: Ubisoft News
+    domain: news.ubisoft.com
+    country: FR
+    language: en
+    source_type: official_publisher
+    owner_group: ubisoft
+    scope: gaming
+    reliability_score: 95
+    priority: 65
+    active: false
+    inactive_reason: the news page declares no RSS feed (checked 2026-12-23)
+  - id: ea
+    name: Electronic Arts News
+    domain: ea.com
+    country: US
+    language: en
+    source_type: official_publisher
+    owner_group: ea
+    scope: gaming
+    reliability_score: 95
+    priority: 65
+    active: false
+    inactive_reason: the news page declares no RSS feed (checked 2026-12-23)
+  - id: blizzard
+    name: Blizzard News
+    domain: news.blizzard.com
+    country: US
+    language: en
+    source_type: official_publisher
+    owner_group: microsoft
+    scope: gaming
+    reliability_score: 95
+    priority: 65
+    active: false
+    inactive_reason: the news page declares no RSS feed (checked 2026-12-23)
+
+  # ------------------------------------------------------------------ news, English
+  - id: gamesindustry-biz
+    name: GamesIndustry.biz
+    domain: gamesindustry.biz
+    country: GB
+    language: en
+    source_type: trade_press
+    owner_group: ziff-davis
+    scope: gaming
+    reliability_score: 90
+    priority: 80
+    rss_url: https://www.gamesindustry.biz/feed/news
+  - id: game-developer
+    name: Game Developer
+    domain: gamedeveloper.com
+    country: US
+    language: en
+    source_type: trade_press
+    owner_group: game-developer
+    scope: gaming
+    reliability_score: 88
+    priority: 75
+    rss_url: https://www.gamedeveloper.com/rss.xml
+  - id: gematsu
+    name: Gematsu
+    domain: gematsu.com
+    country: US
+    language: en
+    source_type: specialized_media
+    owner_group: gematsu
+    scope: gaming
+    reliability_score: 88
+    priority: 78
+    rss_url: https://www.gematsu.com/feed
+  - id: vgc
+    name: VGC
+    domain: videogameschronicle.com
+    country: GB
+    language: en
+    source_type: specialized_media
+    owner_group: vgc
+    scope: gaming
+    reliability_score: 87
+    priority: 78
+    rss_url: https://www.videogameschronicle.com/feed/
+  - id: eurogamer
+    name: Eurogamer
+    domain: eurogamer.net
+    country: GB
+    language: en
+    source_type: specialized_media
+    owner_group: ziff-davis
+    scope: gaming
+    reliability_score: 87
+    priority: 76
+    rss_url: https://www.eurogamer.net/feed/news
+  - id: rock-paper-shotgun
+    name: Rock Paper Shotgun
+    domain: rockpapershotgun.com
+    country: GB
+    language: en
+    source_type: specialized_media
+    owner_group: ziff-davis
+    scope: gaming
+    reliability_score: 84
+    priority: 65
+    rss_url: https://www.rockpapershotgun.com/feed/news
+  - id: ign
+    name: IGN
+    domain: ign.com
+    country: US
+    language: en
+    source_type: entertainment_media
+    owner_group: ziff-davis
+    scope: mixed
+    reliability_score: 82
+    priority: 72
+    rss_url: https://www.ign.com/rss/v2/articles/feed
+  - id: pc-gamer
+    name: PC Gamer
+    domain: pcgamer.com
+    country: GB
+    language: en
+    source_type: specialized_media
+    owner_group: future
+    scope: mixed
+    reliability_score: 83
+    priority: 68
+    rss_url: https://www.pcgamer.com/feeds.xml
+  - id: gamespot
+    name: GameSpot
+    domain: gamespot.com
+    country: US
+    language: en
+    source_type: entertainment_media
+    owner_group: fandom
+    scope: mixed
+    reliability_score: 80
+    priority: 66
+    rss_url: https://www.gamespot.com/feeds/mashup/
+  - id: polygon
+    name: Polygon
+    domain: polygon.com
+    country: US
+    language: en
+    source_type: entertainment_media
+    owner_group: valnet
+    scope: mixed
+    reliability_score: 76
+    priority: 58
+    rss_url: https://www.polygon.com/feed/gaming/
+  - id: kotaku
+    name: Kotaku
+    domain: kotaku.com
+    country: US
+    language: en
+    source_type: entertainment_media
+    owner_group: keleops
+    scope: mixed
+    reliability_score: 74
+    priority: 55
+    rss_url: https://kotaku.com/feed
+
+  # ------------------------------------------------------------------ news, other languages
+  - id: gamekult
+    name: Gamekult
+    domain: gamekult.com
+    country: FR
+    language: fr
+    source_type: specialized_media
+    owner_group: reworld
+    scope: gaming
+    reliability_score: 82
+    priority: 55
+    rss_url: https://www.gamekult.com/feed.xml
+  - id: jeuxvideo
+    name: JeuxVideo.com
+    domain: jeuxvideo.com
+    country: FR
+    language: fr
+    source_type: specialized_media
+    owner_group: webedia
+    scope: mixed
+    reliability_score: 72
+    priority: 50
+    active: false
+    inactive_reason: robots.txt disallows the feed for this bot
+    rss_url: https://www.jeuxvideo.com/rss/rss-news.xml
+  - id: gameswelt
+    name: Gameswelt
+    domain: gameswelt.de
+    country: DE
+    language: de
+    source_type: specialized_media
+    owner_group: gameswelt
+    scope: gaming
+    reliability_score: 76
+    priority: 50
+    rss_url: https://www.gameswelt.de/feeds/news/rss.xml
+  - id: gamestar
+    name: GameStar
+    domain: gamestar.de
+    country: DE
+    language: de
+    source_type: specialized_media
+    owner_group: webedia
+    scope: mixed
+    reliability_score: 82
+    priority: 52
+    active: false
+    inactive_reason: HTTP 403 to automated readers
+    rss_url: https://www.gamestar.de/news/rss/news.rss
+  - id: vandal
+    name: Vandal
+    domain: vandal.elespanol.com
+    country: ES
+    language: es
+    source_type: specialized_media
+    owner_group: el-espanol
+    scope: mixed
+    reliability_score: 76
+    priority: 50
+    rss_url: https://vandal.elespanol.com/xml.cgi
+  - id: 3djuegos
+    name: 3DJuegos
+    domain: 3djuegos.com
+    country: ES
+    language: es
+    source_type: entertainment_media
+    owner_group: webedia
+    scope: mixed
+    reliability_score: 70
+    priority: 40
+    rss_url: https://www.3djuegos.com/feedburner.xml
+  - id: stopgame
+    name: StopGame
+    domain: stopgame.ru
+    country: RU
+    language: ru
+    source_type: specialized_media
+    owner_group: stopgame
+    scope: gaming
+    reliability_score: 76
+    priority: 50
+    rss_url: https://rss.stopgame.ru/rss_news.xml
+
+  # ------------------------------------------------------------------ Persian candidates
+  - id: zoomg
+    name: زومجی
+    domain: zoomg.ir
+    country: IR
+    language: fa
+    source_type: specialized_media
+    owner_group: zoomit
+    scope: mixed
+    reliability_score: 74
+    priority: 60
+    active: false
+    inactive_reason: the site was unreachable from the build machine and its terms could not be read
+    rss_url: https://www.zoomg.ir/feed/
+  - id: gamefa
+    name: گیمفا
+    domain: gamefa.com
+    country: IR
+    language: fa
+    source_type: specialized_media
+    owner_group: gamefa
+    scope: mixed
+    reliability_score: 70
+    priority: 55
+    active: false
+    inactive_reason: the site was unreachable from the build machine and its terms could not be read
+    rss_url: https://gamefa.com/feed/
