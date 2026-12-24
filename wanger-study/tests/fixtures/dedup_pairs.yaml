@@ -1,0 +1,14 @@
+# Labelled headline pairs: is the second a copy of the first? (level 2b, titles)
+pairs:
+  - {why: one filler word, a: "Applications open for the Example Scholarship 2027", b: "Applications are now open for the Example Scholarship 2027", duplicate: true}
+  - {why: an article added, a: "Applications open for Example Global Scholarship 2027", b: "Applications open for the Example Global Scholarship 2027", duplicate: true}
+  - {why: punctuation and case, a: "Example University: New PhD Studentships Announced", b: "Example University – new PhD studentships announced", duplicate: true}
+  - {why: a prefix added, a: "IELTS fees to change in January 2027 for all candidates", b: "Update: IELTS fees to change in January 2027 for all candidates", duplicate: true}
+  - {why: another year, a: "Applications open for the Example Global Scholarship 2026", b: "Applications open for the Example Global Scholarship 2027", duplicate: false}
+  - {why: open is not closed, a: "Applications for the Example Global Scholarship 2027 open", b: "Applications for the Example Global Scholarship 2027 close", duplicate: false}
+  - {why: another country, a: "Fully funded master's scholarships in Germany for 2027", b: "Fully funded master's scholarships in Türkiye for 2027", duplicate: false}
+  - {why: another level, a: "Example University master's scholarships 2027 now open", b: "Example University doctoral scholarships 2027 now open", duplicate: false}
+  - {why: another amount, a: "Example Foundation awards £5,000 scholarships to students", b: "Example Foundation awards £10,000 scholarships to students", duplicate: false}
+  - {why: a negation, a: "Example University will accept the Duolingo English Test in 2027", b: "Example University will not accept the Duolingo English Test in 2027", duplicate: false}
+  - {why: too short to compare, a: "Scholarship news today", b: "Scholarship news today!", duplicate: false}
+  - {why: Persian copy, a: "فراخوان بورسیه دانشگاه نمونه برای سال ۲۰۲۷ منتشر شد", b: "فراخوان بورسیه دانشگاه نمونه برای سال 2027 منتشر شد", duplicate: true}

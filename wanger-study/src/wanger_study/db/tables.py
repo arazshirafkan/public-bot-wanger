@@ -1,0 +1,245 @@
+"""Phase 1 tables. ALL state lives here (GitHub Actions runs are stateless).
+
+taxonomy_terms, sources, source_health, channels, articles, deadlines, published_posts,
+processing_jobs, system_logs, settings. Later phases (summaries, review, stories, users …) add
+their own tables and columns in their own migrations (PLAN.md), never before they are used.
+"""
+
+from __future__ import annotations
+
+from datetime import date, datetime
+from typing import Any
+
+import sqlalchemy as sa
+from sqlalchemy.orm import Mapped, mapped_column
+
+from wanger_study.core.db_base import Base, BigId, JSONType
+
+_now = sa.text("CURRENT_TIMESTAMP")
+
+
+class TaxonomyTerm(Base):
+    """Countries, study levels, fields of study and categories: a mirror of config/*.yaml."""
+
+    __tablename__ = "taxonomy_terms"
+    kind: Mapped[str] = mapped_column(sa.String(16), primary_key=True)
+    id: Mapped[str] = mapped_column(sa.String(32), primary_key=True)
+    name_fa: Mapped[str] = mapped_column(sa.String(80))
+    hashtag: Mapped[str | None] = mapped_column(sa.String(64))
+    active: Mapped[bool] = mapped_column(sa.Boolean, server_default=sa.true())
+    created_at: Mapped[datetime] = mapped_column(server_default=_now)
+    updated_at: Mapped[datetime] = mapped_column(server_default=_now)
+
+
+class Source(Base):
+    __tablename__ = "sources"
+    id: Mapped[str] = mapped_column(sa.String(64), primary_key=True)
+    name: Mapped[str] = mapped_column(sa.String(120))
+    domain: Mapped[str | None] = mapped_column(sa.String(255))
+    country: Mapped[str | None] = mapped_column(sa.String(3))
+    language: Mapped[str] = mapped_column(sa.String(8))
+    default_category: Mapped[str | None] = mapped_column(sa.String(32))
+    #: the licence allows quoting the feed's own summary
+    excerpt: Mapped[bool] = mapped_column(sa.Boolean, server_default=sa.false())
+    owner_group: Mapped[str] = mapped_column(sa.String(48))
+    source_type: Mapped[str] = mapped_column(sa.String(32))
+    transport: Mapped[str] = mapped_column(sa.String(16))
+    #: set by a human only (sources.yaml); never changed by the system or the AI
+    reliability_score: Mapped[int] = mapped_column(sa.Integer)
+    active: Mapped[bool] = mapped_column(sa.Boolean)
+    inactive_reason: Mapped[str | None] = mapped_column(sa.Text)
+    rss_url: Mapped[str | None] = mapped_column(sa.Text)
+    rate_limit: Mapped[dict[str, Any]] = mapped_column(JSONType, default=dict)
+    priority: Mapped[int] = mapped_column(sa.Integer)
+    in_config: Mapped[bool] = mapped_column(sa.Boolean, server_default=sa.true())
+    config_hash: Mapped[str] = mapped_column(sa.String(64))
+    created_at: Mapped[datetime] = mapped_column(server_default=_now)
+    updated_at: Mapped[datetime] = mapped_column(server_default=_now)
+
+
+class SourceHealth(Base):
+    __tablename__ = "source_health"
+    source_id: Mapped[str] = mapped_column(
+        sa.String(64), sa.ForeignKey("sources.id", ondelete="CASCADE"), primary_key=True
+    )
+    state: Mapped[str] = mapped_column(sa.String(16), server_default="closed")
+    consecutive_failures: Mapped[int] = mapped_column(sa.Integer, server_default="0")
+    total_failures: Mapped[int] = mapped_column(sa.Integer, server_default="0")
+    total_successes: Mapped[int] = mapped_column(sa.Integer, server_default="0")
+    cooldown_minutes: Mapped[int | None] = mapped_column(sa.Integer)
+    opened_until: Mapped[datetime | None] = mapped_column()
+    last_attempt_at: Mapped[datetime | None] = mapped_column()
+    last_success_at: Mapped[datetime | None] = mapped_column()
+    last_error: Mapped[str | None] = mapped_column(sa.Text)
+    last_error_at: Mapped[datetime | None] = mapped_column()
+    last_item_count: Mapped[int | None] = mapped_column(sa.Integer)
+    last_new_count: Mapped[int | None] = mapped_column(sa.Integer)
+    etag: Mapped[str | None] = mapped_column(sa.String(512))
+    last_modified: Mapped[str | None] = mapped_column(sa.String(128))
+    robots_allowed: Mapped[bool | None] = mapped_column(sa.Boolean)
+    robots_reason: Mapped[str | None] = mapped_column(sa.String(200))
+    robots_checked_at: Mapped[datetime | None] = mapped_column()
+    updated_at: Mapped[datetime] = mapped_column(server_default=_now)
+
+
+class Channel(Base):
+    """A target channel. Phase 1 posts to the test one only."""
+
+    __tablename__ = "channels"
+    id: Mapped[int] = mapped_column(BigId, primary_key=True, autoincrement=True)
+    #: "-100…", "@name", or "preview" for the dry-run channel
+    telegram_chat_id: Mapped[str] = mapped_column(sa.String(64), unique=True)
+    name: Mapped[str] = mapped_column(sa.String(120))
+    role: Mapped[str] = mapped_column(sa.String(16))  # test | main | preview
+    active: Mapped[bool] = mapped_column(sa.Boolean, server_default=sa.true())
+    language: Mapped[str] = mapped_column(sa.String(8), server_default="fa")
+    created_at: Mapped[datetime] = mapped_column(server_default=_now)
+    updated_at: Mapped[datetime] = mapped_column(server_default=_now)
+
+
+class Article(Base):
+    __tablename__ = "articles"
+    __table_args__ = (
+        sa.UniqueConstraint("source_id", "external_id"),
+        sa.Index("ix_articles_status_effective_at", "status", "effective_at"),
+    )
+    id: Mapped[int] = mapped_column(BigId, primary_key=True, autoincrement=True)
+    source_id: Mapped[str] = mapped_column(sa.String(64), sa.ForeignKey("sources.id"))
+    transport: Mapped[str] = mapped_column(sa.String(16))
+    external_id: Mapped[str] = mapped_column(sa.String(512))
+    url: Mapped[str] = mapped_column(sa.Text)
+    canonical_url: Mapped[str] = mapped_column(sa.Text)
+    url_key: Mapped[str] = mapped_column(sa.Text, index=True)  # canonical URL without scheme
+    title_original: Mapped[str] = mapped_column(sa.Text)
+    description_original: Mapped[str] = mapped_column(sa.Text, server_default="")
+    content_original: Mapped[str] = mapped_column(sa.Text, server_default="")
+    author: Mapped[str | None] = mapped_column(sa.String(200))
+    published_at: Mapped[datetime | None] = mapped_column()
+    fetched_at: Mapped[datetime] = mapped_column(index=True)
+    effective_at: Mapped[datetime] = mapped_column()  # published_at, else fetched_at
+    language: Mapped[str] = mapped_column(sa.String(8))
+    category: Mapped[str | None] = mapped_column(sa.String(32), index=True)
+    countries: Mapped[list[str]] = mapped_column(JSONType, default=list)  # ids, "INT" included
+    levels: Mapped[list[str]] = mapped_column(JSONType, default=list)
+    fields: Mapped[list[str]] = mapped_column(JSONType, default=list)
+    #: DeadlineSet.signature: a different value means the source changed the deadline
+    deadline_key: Mapped[str] = mapped_column(sa.Text, server_default="")
+    tags: Mapped[list[str]] = mapped_column(JSONType, default=list)
+    image_url: Mapped[str | None] = mapped_column(sa.Text)  # stored, never posted in Phase 1
+    hash: Mapped[str | None] = mapped_column(sa.String(80), index=True)  # content hash
+    simhash: Mapped[int | None] = mapped_column(sa.BigInteger)
+    token_count: Mapped[int] = mapped_column(sa.Integer, server_default="0")
+    title_key: Mapped[str] = mapped_column(sa.Text, server_default="")
+    classification: Mapped[dict[str, Any] | None] = mapped_column(JSONType)
+    status: Mapped[str] = mapped_column(sa.String(16))
+    status_reason: Mapped[str | None] = mapped_column(sa.String(300))
+    duplicate_of_id: Mapped[int | None] = mapped_column(sa.BigInteger, index=True)
+    dedup_level: Mapped[str | None] = mapped_column(sa.String(8))
+    dedup_score: Mapped[float | None] = mapped_column(sa.Float)
+    created_at: Mapped[datetime] = mapped_column(server_default=_now)
+    updated_at: Mapped[datetime] = mapped_column(server_default=_now)
+
+
+class ArticleDeadline(Base):
+    """A deadline as the source states it. Replaced rows stay, with ``superseded_at`` (history)."""
+
+    __tablename__ = "deadlines"
+    __table_args__ = (
+        sa.Index("ix_deadlines_article_id_superseded_at", "article_id", "superseded_at"),
+    )
+    id: Mapped[int] = mapped_column(BigId, primary_key=True, autoincrement=True)
+    article_id: Mapped[int] = mapped_column(
+        sa.BigInteger, sa.ForeignKey("articles.id", ondelete="CASCADE")
+    )
+    position: Mapped[int] = mapped_column(sa.Integer)
+    status: Mapped[str] = mapped_column(sa.String(16))
+    raw: Mapped[str] = mapped_column(sa.Text)  # verbatim
+    context: Mapped[str] = mapped_column(sa.Text, server_default="")  # the sentence
+    year: Mapped[int | None] = mapped_column(sa.Integer)
+    month: Mapped[int | None] = mapped_column(sa.Integer)
+    day: Mapped[int | None] = mapped_column(sa.Integer)
+    due_date: Mapped[date | None] = mapped_column(sa.Date, index=True)  # exact dates only
+    at_time: Mapped[str | None] = mapped_column(sa.String(5))  # "23:59", in the source's zone
+    time_text: Mapped[str | None] = mapped_column(sa.String(40))  # as written
+    tz_text: Mapped[str | None] = mapped_column(sa.String(40))  # as written
+    utc_offset: Mapped[int | None] = mapped_column(sa.Integer)  # minutes, unambiguous zones only
+    at_utc: Mapped[datetime | None] = mapped_column()  # date, time and zone all stated
+    label: Mapped[str | None] = mapped_column(sa.String(60))
+    created_at: Mapped[datetime] = mapped_column(server_default=_now)
+    superseded_at: Mapped[datetime | None] = mapped_column()
+
+
+class PublishedPost(Base):
+    """One row per (article, channel): the unique keys make a double post impossible."""
+
+    __tablename__ = "published_posts"
+    __table_args__ = (
+        sa.UniqueConstraint("article_id", "channel_id"),
+        sa.Index("ix_published_posts_status_claimed_at", "status", "claimed_at"),
+    )
+    id: Mapped[int] = mapped_column(BigId, primary_key=True, autoincrement=True)
+    idempotency_key: Mapped[str] = mapped_column(sa.String(200), unique=True)
+    article_id: Mapped[int | None] = mapped_column(sa.BigInteger, sa.ForeignKey("articles.id"))
+    channel_id: Mapped[int] = mapped_column(sa.BigInteger, sa.ForeignKey("channels.id"))
+    status: Mapped[str] = mapped_column(sa.String(16))
+    message_ids: Mapped[list[int]] = mapped_column(JSONType, default=list)
+    text: Mapped[str | None] = mapped_column(sa.Text)
+    attempts: Mapped[int] = mapped_column(sa.Integer, server_default="0")
+    error: Mapped[str | None] = mapped_column(sa.Text)
+    claimed_by: Mapped[str | None] = mapped_column(sa.String(64))
+    claimed_at: Mapped[datetime | None] = mapped_column()
+    sent_at: Mapped[datetime | None] = mapped_column()
+    created_at: Mapped[datetime] = mapped_column(server_default=_now)
+    updated_at: Mapped[datetime] = mapped_column(server_default=_now)
+
+
+class ProcessingJob(Base):
+    """The job queue (PostgreSQL, ``FOR UPDATE SKIP LOCKED``) and per-stage history.
+
+    One row per (article, stage). ``pending`` jobs are claimed by setting ``running`` with a
+    lease (``locked_until``); a crashed worker's lease expires and the job is claimable again.
+    """
+
+    __tablename__ = "processing_jobs"
+    __table_args__ = (
+        sa.UniqueConstraint("article_id", "stage"),
+        sa.Index("ix_processing_jobs_stage_status_available_at", "stage", "status", "available_at"),
+    )
+    id: Mapped[int] = mapped_column(BigId, primary_key=True, autoincrement=True)
+    article_id: Mapped[int] = mapped_column(
+        sa.BigInteger, sa.ForeignKey("articles.id", ondelete="CASCADE")
+    )
+    stage: Mapped[str] = mapped_column(sa.String(16))
+    status: Mapped[str] = mapped_column(sa.String(16))
+    priority: Mapped[int] = mapped_column(sa.Integer, server_default="50")
+    attempts: Mapped[int] = mapped_column(sa.Integer, server_default="0")
+    available_at: Mapped[datetime] = mapped_column()
+    locked_by: Mapped[str | None] = mapped_column(sa.String(64))
+    locked_until: Mapped[datetime | None] = mapped_column()
+    run_id: Mapped[str | None] = mapped_column(sa.String(64))
+    error: Mapped[str | None] = mapped_column(sa.Text)
+    details: Mapped[dict[str, Any] | None] = mapped_column(JSONType)
+    created_at: Mapped[datetime] = mapped_column()
+    updated_at: Mapped[datetime] = mapped_column()
+    finished_at: Mapped[datetime | None] = mapped_column()
+
+
+class SystemLog(Base):
+    """Warnings, errors and one summary row per run (the JSON log goes to stderr as well)."""
+
+    __tablename__ = "system_logs"
+    id: Mapped[int] = mapped_column(BigId, primary_key=True, autoincrement=True)
+    created_at: Mapped[datetime] = mapped_column(index=True)
+    level: Mapped[str] = mapped_column(sa.String(10))
+    event: Mapped[str] = mapped_column(sa.String(100))
+    run_id: Mapped[str | None] = mapped_column(sa.String(64))
+    context: Mapped[dict[str, Any] | None] = mapped_column(JSONType)
+
+
+class Setting(Base):
+    """Key/value state: the run lease (``lock:<name>``), later the admin's settings."""
+
+    __tablename__ = "settings"
+    key: Mapped[str] = mapped_column(sa.String(100), primary_key=True)
+    value: Mapped[Any] = mapped_column(JSONType)
+    updated_at: Mapped[datetime] = mapped_column(server_default=_now)

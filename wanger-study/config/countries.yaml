@@ -1,0 +1,61 @@
+# The countries the bot covers. Add a country here and it is recognised; `active: false` switches it off.
+# names: matched anywhere, ignoring case. codes: matched only as written (US is a country, "us" is not).
+# A mention right after an origin word ("students from Turkey") is where people come from, not where
+# they go, so it does not count (origin_prefixes).
+version: 1
+origin_prefixes:
+  en: [from, "citizens of", "citizen of", "nationals of", "national of", "residents of", "students of", "passport of"]
+  de: [aus]
+  it: ["provenienti da"]
+  fa: [اهل, شهروندان, "دانشجویان اهل"]
+countries:
+  - id: GB
+    name_en: United Kingdom
+    name_fa: بریتانیا
+    flag: 🇬🇧
+    hashtag: تحصیل_در_بریتانیا
+    names: {en: ["united kingdom", britain, england, scotland, wales, "northern ireland", "british universit*"], fa: [بریتانیا, انگلستان, انگلیس, اسکاتلند]}
+    codes: [UK, U.K.]
+  - id: DE
+    name_en: Germany
+    name_fa: آلمان
+    flag: 🇩🇪
+    hashtag: تحصیل_در_آلمان
+    names: {en: [germany, "german universit*"], de: [deutschland], fa: [آلمان]}
+  - id: IT
+    name_en: Italy
+    name_fa: ایتالیا
+    flag: 🇮🇹
+    hashtag: تحصیل_در_ایتالیا
+    names: {en: [italy, "italian universit*"], it: [italia], fa: [ایتالیا]}
+  - id: CA
+    name_en: Canada
+    name_fa: کانادا
+    flag: 🇨🇦
+    hashtag: تحصیل_در_کانادا
+    names: {en: [canada, "canadian universit*"], fa: [کانادا]}
+  - id: AU
+    name_en: Australia
+    name_fa: استرالیا
+    flag: 🇦🇺
+    hashtag: تحصیل_در_استرالیا
+    names: {en: [australia, "australian universit*"], fa: [استرالیا]}
+  - id: US
+    name_en: United States
+    name_fa: آمریکا
+    flag: 🇺🇸
+    hashtag: تحصیل_در_آمریکا
+    names: {en: ["united states", "american universit*"], fa: [آمریکا, "ایالات متحده"]}
+    codes: [USA, U.S.A., US, U.S.]
+  - id: NL
+    name_en: Netherlands
+    name_fa: هلند
+    flag: 🇳🇱
+    hashtag: تحصیل_در_هلند
+    names: {en: [netherlands, "dutch universit*"], nl: [nederland], fa: [هلند]}
+  - id: TR
+    name_en: Türkiye
+    name_fa: ترکیه
+    flag: 🇹🇷
+    hashtag: تحصیل_در_ترکیه
+    names: {en: [türkiye, turkiye, turkey, "turkish universit*"], fa: [ترکیه]}

@@ -172,3 +172,38 @@ services:
       timeout: 30s
       start_period: 3m
       retries: 3
+
+  # ------------------------------------------------------------------ Wanger Study Abroad
+  # Off until the owner opts in, like Wanger Sports: fill /opt/wanger/env/wanger-study.env, then
+  # add wanger-study to COMPOSE_PROFILES in deploy/.env (wanger-study/README.md). Check the server's
+  # free memory and the database's free limits first.
+  wanger-study-migrate:
+    profiles: ["wanger-study"]
+    image: wanger-study:local
+    build: ../wanger-study
+    command: ["migrate"]
+    env_file:
+      - path: "${WANGER_ENV_DIR:-/opt/wanger/env}/wanger-study.env"
+        required: false
+    restart: "no"
+
+  wanger-study:
+    <<: *bot
+    profiles: ["wanger-study"]
+    image: wanger-study:local
+    build: ../wanger-study
+    command: ["serve"]
+    env_file:
+      - path: "${WANGER_ENV_DIR:-/opt/wanger/env}/wanger-study.env"
+        required: false
+    ports:
+      - "127.0.0.1:8085:8080"   # reserved; nothing listens yet
+    depends_on:
+      wanger-study-migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "python", "-m", "wanger_study", "health"]
+      interval: 2m
+      timeout: 30s
+      start_period: 3m
+      retries: 3

@@ -1,0 +1,63 @@
+# Wanger Study Abroad — ARCHITECTURE
+
+```
+feeds → fetch (SSRF guard, robots, 304) → parse → normalize → classify → read deadlines → screen → dedup → articles
+articles(new) → queue → publish: gate (approval, expiry) → claim → send → record → Telegram test channel
+```
+
+All state is in PostgreSQL; a run is stateless and holds a lease lock, so it may be started by GitHub's
+schedule, cron-job.org, a person or `serve`.
+
+| Layer | Contents |
+|---|---|
+| `core/` | copied and bot-independent: HTTP, robots, feeds, Telegram client, text, URLs, fingerprints, DB engine, heartbeat |
+| `domain/`, `formatting/` | pure study rules: categories, countries, deadlines, Jalali, facts, screening, duplicates, the post |
+| `services/` | ingest, dedup, queue, publish, coordination (lock), health, server heartbeat |
+| `db/` | tables, repositories (the only SQL) |
+| `runtime.py`, `cli.py`, `serve.py` | composition root and entrypoints |
+
+Article statuses: `baseline`, `stale`, `throttled`, `duplicate`, `rejected`, `held`, `expired`, `new`,
+`queued`, `published`, `previewed`, `uncertain`, `failed`, `skipped`.
+
+`deadlines` keeps every deadline as the source states it: verbatim words, the sentence, year/month/day,
+time, zone as written, offset, and the exact UTC moment when all of that is clear. A replaced deadline
+stays with `superseded_at`: Phase 3's correction reply needs what the old post said.
+
+## Decisions
+
+- **ADR-S01 — A separable core.** Copied from Wanger Trade's Phase 1 state (commit c0e2fa8). What every
+  news bot needs lives in `core/` and imports nothing of this bot (tested), so the shared core can
+  replace the folder. No shared package now, no imports between bots.
+- **ADR-S02 — Unofficial news always waits.** The owner's rule covers deadlines and visa rules; nearly
+  every opportunity has a deadline, so every media/blog item is held. A relayed call is not the
+  institution's own word either: `own_names` (FU Berlin) holds what does not name the institution.
+- **ADR-S03 — `serve` without a dashboard.** The deploy kit needs `serve`/`health`. A run every 15
+  minutes is enough: deadlines do not change by the minute. Port 8085 is only reserved.
+- **ADR-S04 — RSS/Atom only in Phase 1.** `api` and `page` exist as names and are refused by the
+  configuration until built. Consequence: no official source yet for the Netherlands, Türkiye,
+  Australia and the tests, because none of them offers a usable feed (`docs/SOURCES_CHECK.md`).
+- **ADR-S05 — Deadlines are read by rules, conservatively.** The nearest cue before a date gives it its
+  role. No year, no day, two readings, a two-digit year, an impossible or a Jalali date: unclear, so
+  the owner decides. `03.04.2027` counts as ambiguous too, even from a German source.
+- **ADR-S06 — Open means surely open.** Without a stated time or zone, a deadline counts as open only
+  while it is open in the earliest time zone. A post may be missed on the last day; an expired one is
+  never sent. Checked when the item arrives and again right before sending.
+- **ADR-S07 — Facts are quoted, not summarised.** Without AI, a rephrased condition could lose a "not".
+  Funding and conditions are whole sentences of the feed (at most 260 characters), sentences about
+  Iranians or Afghans first. The feed's own summary is shown only when the licence allows it (`excerpt`).
+- **ADR-S08 — A changed deadline.** The same entry with a new deadline, or the same headline (dates
+  aside) with another one, is held. If the old one is already posted, the change is logged and marked
+  "correction due"; the reply itself is Phase 3.
+- **ADR-S09 — Visa words anywhere.** Not only visa news: a scholarship whose text mentions a visa is
+  held as well. It costs some false holds. The rule is checked in the configuration (the category must
+  exist, come first and need approval), at screening and at the last gate.
+- **ADR-S10 — Upfront fees.** A scholarship text that asks for a processing, registration or application
+  fee is rejected, even from an official source. "No application fee" is recognised.
+- **ADR-S11 — An institution's country is its news' country.** Other sources must name the country
+  themselves; "students from Turkey" is an origin, not a destination.
+- **ADR-S12 — Doubtful sources stay off.** Terms that forbid reuse, or that could not be read or found:
+  `active: false` with the reason, even if the feed works.
+- **ADR-S13 — Status line.** Phase 1 posts are «رسمی». «گزارش اولیه» is for what the owner approves
+  (Phase 2), «تأییدشده» for a report an official source confirms (Phase 3).
+- **ADR-S14 — Age limit of 72 hours, duplicate window of 30 days.** Calls stay valid for weeks and are
+  repeated for weeks, unlike market or sports news.

@@ -1,0 +1,21 @@
+# Funding and conditions are never rephrased in Phase 1: the source's own sentence is quoted, whole.
+version: 1
+max_quote_chars: 260     # a longer sentence is not cut (a cut can lose an "except"): the post points to the source
+max_conditions: 2
+funding:
+  en: ["fully funded", "fully-funded", "full tuition", "tuition fee*", "tuition waiver*", "fee waiver*", stipend*, "living cost*", "living expense*",
+       "living allowance*", "monthly allowance*", "travel cost*", "covers the cost*", "worth", "covers all", "partial funding", "grant of",
+       "scholarship of", "scholarships of", "award of", "partial scholarship*", "full scholarship*"]
+  de: [monatlich, studiengebühren]
+  it: ["importo", "esenzione dalle tasse"]
+  fa: ["تمام هزینه", شهریه, "کمک هزینه", "مقرری"]
+conditions:
+  en: [eligible, eligibility, "must have", "must hold", "must be", "minimum", gpa, ielts, toefl, "duolingo english test", "language requirement*",
+       "open to", nationals, nationality, nationalities, citizens, citizenship, "not eligible", "except", iranian*, iran, afghan*, afghanistan]
+  de: [voraussetzung*, staatsangehörig*]
+  it: [requisiti, cittadini]
+  fa: [شرایط, معدل, ملیت, اتباع, ایرانی*, افغان*]
+# a sentence with one of these is quoted first
+priority_conditions:
+  en: [iranian*, iran, afghan*, afghanistan]
+  fa: [ایرانی*, ایران, افغان*]

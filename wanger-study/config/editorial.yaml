@@ -1,0 +1,39 @@
+# What never goes out, and what goes out only with the owner's approval (domain/screening.py).
+# hold   = kept for the owner (status `held`; `python -m wanger_study held`; cards arrive in Phase 2).
+# reject = dropped (status `rejected`, with the reason).
+version: 1
+
+immigration_words:       # hold: visa or immigration in any study news, also in the text
+  en: [visa, visas, immigration, immigrant*, "residence permit*", "work permit*", asylum, deport*, "travel ban", "entry ban"]
+  de: [visum, aufenthaltstitel, aufenthaltserlaubnis, einwanderung]
+  it: [visto, visti, "permesso di soggiorno", immigrazione]
+  nl: [visum, verblijfsvergunning]
+  tr: [vize, vizesi, "ikamet izni"]
+  fa: [ویزا, ویزای, مهاجرت, مهاجرتی, اقامت, "اجازه کار"]
+
+promo_phrases:           # reject (official institution: hold): agencies, referral links, promises
+  en: ["guaranteed admission", "guaranteed acceptance", "admission guaranteed", "guaranteed visa", "visa guaranteed", "guaranteed scholarship",
+       "100% visa", "visa success rate", "guaranteed success", "immigration consultant*", "immigration advice", "visa consultant*",
+       "education consultant*", "our agents", "free consultation", "book a consultation", "book your consultation", "our experts will",
+       "contact us on whatsapp", "whatsapp us", "referral code", "referral link", "affiliate link*", "promo code", "discount code", "use code",
+       "sponsored content", "sponsored post", "sponsored by", "paid partnership", "partner content", advertorial, "limited seats",
+       "enrol with us", "enroll with us"]
+  fa: ["پذیرش تضمینی", "ویزای تضمینی", "تضمین پذیرش", "تضمین ویزا", "بورسیه تضمینی", "مشاوره مهاجرت", "مشاوره مهاجرتی", "مشاوره رایگان",
+       "موسسه مهاجرتی", "وکیل مهاجرت", "کد معرف", "کد دعوت", "لینک رفرال", "کد تخفیف", رپورتاژ, تبلیغات]
+promo_tags: [Sponsored, "Sponsored Content", "Partner Content", Advertorial, Promoted, "Paid Post", رپورتاژ, تبلیغات]
+promo_url_parts: [/sponsored/, /partner-content/, /advertorial/, /promoted/]
+
+upfront_fee_phrases:     # reject, whoever says it: a scholarship that wants money first
+  en: ["processing fee*", "registration fee*", "application fee*", "administration fee*", "administrative fee*", "security deposit",
+       "refundable deposit", "pay a fee", "pay the fee", "pay to apply", "upfront payment", "advance payment", "western union"]
+  fa: ["هزینه ثبت نام", "هزینه ثبت‌نام", "پیش پرداخت", "پیش‌پرداخت", "هزینه پرونده", "کارمزد", "ودیعه"]
+upfront_fee_exceptions:  # these say the opposite; they are removed before the check above
+  en: ["no application fee*", "no registration fee*", "no processing fee*", "without application fee*", "without an application fee",
+       "application fee waiver*", "application fee waived", "application fees waived", "application fee is waived", "application fees are waived",
+       "does not charge an application fee", "free of application fee*", "covers the application fee*", "covers application fee*"]
+  fa: ["بدون هزینه ثبت نام", "بدون هزینه ثبت‌نام"]
+
+roundup_phrases:         # reject (headline only): not one piece of news
+  en: ["year in review", "in review:", "a look back", newsletter, podcast*, webinar*, "top 10", "top 5", "best universities", "best countries",
+       "tips for", "how to write", "what is", "why you should", "success stor*", "alumni"]
+  fa: [پادکست, خبرنامه, "بهترین دانشگاه", "نکته برای"]
