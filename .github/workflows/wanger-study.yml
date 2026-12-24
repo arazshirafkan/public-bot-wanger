@@ -9,7 +9,8 @@ name: Wanger Study Abroad
 #   optional external timer (cron-job.org → workflow_dispatch, trigger=cron), and on demand.
 #   Does nothing (apart from a read-only `sources test`) until the WANGER_STUDY_DATABASE_URL
 #   secret exists. Publishing is a dry run unless the repository variable
-#   WANGER_STUDY_PUBLISH_MODE is "test" (the test channel). "main" is refused in Phase 1.
+#   WANGER_STUDY_PUBLISH_MODE is "test" (the test channel). "main" is refused by the code.
+#   WANGER_STUDY_GEMINI_API_KEY: Persian texts; without it the source's own words are posted.
 
 on:
   push:
@@ -23,7 +24,7 @@ on:
       command:
         description: What to run
         type: choice
-        options: [run-once, run-once --dry-run, migrate, db-check, held, sources test]
+        options: [run-once, run-once --dry-run, migrate, db-check, ai-check, held, sources test]
         default: run-once
       trigger:
         description: Who started it (an external timer sends "cron")
@@ -93,7 +94,7 @@ jobs:
   run:
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     concurrency:
       group: wanger-study-run
       cancel-in-progress: false
@@ -103,6 +104,7 @@ jobs:
     env:
       WANGER_STUDY_BOT_TOKEN: ${{ secrets.WANGER_STUDY_BOT_TOKEN }}
       WANGER_STUDY_DATABASE_URL: ${{ secrets.WANGER_STUDY_DATABASE_URL }}
+      WANGER_STUDY_GEMINI_API_KEY: ${{ secrets.WANGER_STUDY_GEMINI_API_KEY }}
       # Public settings (not secrets): repository variables.
       WANGER_STUDY_OWNER_ID: ${{ vars.WANGER_STUDY_OWNER_ID }}
       WANGER_STUDY_ADMIN_IDS: ${{ vars.WANGER_STUDY_ADMIN_IDS }}
@@ -150,6 +152,7 @@ jobs:
             "run-once --dry-run") python -m wanger_study run-once --dry-run --trigger "$TRIGGER" ;;
             "migrate")            python -m wanger_study migrate ;;
             "db-check")           python -m wanger_study db-check ;;
+            "ai-check")           python -m wanger_study ai-check ;;
             "held")               python -m wanger_study held ;;
             "sources test")       python -m wanger_study sources test ;;
             *) echo "unknown command: $COMMAND"; exit 1 ;;

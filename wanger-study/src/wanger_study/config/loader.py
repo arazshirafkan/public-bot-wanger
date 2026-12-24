@@ -20,6 +20,7 @@ from wanger_study.config.models import (
     EditorialFile,
     FactsFile,
     FieldsFile,
+    GuardFile,
     LevelsFile,
     PipelineConfig,
     SourcesFile,
@@ -37,6 +38,7 @@ FILES: dict[str, tuple[str, type[StrictModel]]] = {
     "deadlines": ("deadlines.yaml", DeadlinesFile),
     "facts": ("facts.yaml", FactsFile),
     "editorial": ("editorial.yaml", EditorialFile),
+    "guard": ("guard.yaml", GuardFile),
     "pipeline": ("pipeline.yaml", PipelineConfig),
 }
 

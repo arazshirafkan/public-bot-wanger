@@ -4,8 +4,8 @@
 
 | Phase | Scope | Status |
 |---|---|---|
-| 1 | Skeleton, database, tested sources, normalization, classification, deadlines by rules, dedup, the **test** channel, CLI, workflow with the database gate, deploy files (profile off), tests | ✅ built (2026-12-24), waiting for the owner's review |
-| 2 | Gemini free tier with a daily budget, Persian summary, guard for numbers, dates and conditions, review cards and the owner's panel | ⏳ |
+| 1 | Skeleton, database, tested sources, normalization, classification, deadlines by rules, dedup, the **test** channel, CLI, workflow with the database gate, deploy files (profile off), tests | ✅ built (2026-12-24) |
+| 2 | Gemini free tier with a daily budget, Persian summary, guard for numbers, dates and conditions, review cards and the owner's panel | ✅ built (2026-12-24), waiting for the owner's review |
 | 3 | One opportunity from several items, several sources, contradictions, changed deadlines, correction posts | ⏳ |
 | 4 | Deadline calendar, reminders 30, 7 and 1 days before in the channel, weekly report | ⏳ |
 | 5 | Users in private chat: search by country, level and field, saved opportunities, personal reminders, full deletion of a user's data; mandatory membership (at most 10 channels, managed only by the owner in private) and broadcast | ⏳ |
@@ -21,6 +21,23 @@
 - **Publishing:** `dry_run` / `test`; `main` refused. `held` lists the owner's queue.
 - **Server kit:** `serve`, `health`, heartbeat, standby of scheduled runs; behind an off profile.
 
+## Phase 2 — what is built
+
+- **AI:** Gemini over REST, prompts `summarize`, `rewrite`, `verify` (v1), at most 200 calls a day spread
+  over the day; every call in `ai_runs`. Without a key the bot works as in Phase 1.
+- **Guard:** numbers, units, dates, times, test scores, negations and limits, nationalities, names, promises.
+- **Owner:** cards (approve, publish now, edit, reject), `/panel` and commands, pause and resume.
+- **Database:** Alembic `0002`: `ai_runs`, `summaries`, `review_requests`, `telegram_updates`.
+
+## Known limits of Phase 2
+
+- **Not yet run with a real Gemini key or a real bot:** the tests use fakes. `ai-check` and the first days in
+  the test channel are the real test of the prompts and of how often the guard stops a correct text.
+- The guard compares words and numbers, not meaning; the second AI look and the owner cover the rest.
+  Persian wording it does not know only costs a card.
+- Taps are read at the next run (up to about 30 minutes). An unanswered card expires after 7 days.
+- Cards and the panel need `PUBLISH_MODE=test`; a dry run neither sends nor decides anything.
+
 ## Known limits of Phase 1
 
 - **Few posts.** Official feeds mostly carry other news. When the sources were checked on 2026-12-24,
@@ -28,17 +45,15 @@
 - **No active official source for the Netherlands, Türkiye, Australia, IELTS, TOEFL, PTE and GRE:** no feed,
   or refused (`docs/SOURCES_CHECK.md`). DAAD is unavailable since an incident on 17 December 2026.
 - Only the feed's text is read, not the page: «در منبع ذکر نشده» means "not in the feed".
-- Headlines and quotes are in the source's language until Phase 2.
-- `held` items cannot be approved yet, and a changed deadline is recorded but not corrected in public.
+- A changed deadline is recorded but not corrected in public.
 - An institution's news gets the institution's country (ADR-S11): a German university's scholarship for a
   stay in a third country would be shown under Germany.
 - The rules read words, not meaning: some items are held or dropped without need, and an unforeseen
-  wording can slip through. That is why Phase 1 posts to the test channel only.
+  wording can slip through. That is why the bot posts to the test channel only.
 
 ## TODO
 
-- Phase 2: AI provider, versioned prompts, daily budget; the guard compares numbers, dates and conditions
-  with the source; cards; approval of held items (their deadline is checked again).
+- Main channel: opens on the owner's order; then a checked Persian text becomes mandatory (ADR-S20).
 - Phase 3: use `deadlines.superseded_at` and "correction due" for the reply; `owner_group` = one source.
 - Next sources: DAAD when it is back; public pages or APIs for NL, TR, AU and the tests (transport
   `page`: terms and robots.txt first).

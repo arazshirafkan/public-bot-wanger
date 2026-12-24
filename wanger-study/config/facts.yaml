@@ -1,4 +1,4 @@
-# Funding and conditions are never rephrased in Phase 1: the source's own sentence is quoted, whole.
+# Funding and conditions are never rephrased without a checked Persian text: the source's own sentence is quoted, whole.
 version: 1
 max_quote_chars: 260     # a longer sentence is not cut (a cut can lose an "except"): the post points to the source
 max_conditions: 2

@@ -1,8 +1,7 @@
 """Ports (interfaces) the services depend on. Adapters implement them; tests fake them.
 
 The queue, the lock and the rate limiter are ports too, implemented on PostgreSQL
-(``services/coordination.py``). Later phases add AIProvider (Phase 2), EventMatcher (Phase 3) and
-the reminder scheduler (Phase 4) here; their place is described in ARCHITECTURE.md.
+(``services/coordination.py``). The AI port is ``core/ai/provider.py``.
 """
 
 from __future__ import annotations
@@ -43,6 +42,6 @@ class RunLock(Protocol):
 
 
 class RateLimiter(Protocol):
-    """Waits until one more call of ``key`` is allowed (Telegram sends in Phase 1)."""
+    """Waits until one more call of ``key`` is allowed (Telegram sends)."""
 
     async def wait(self, key: str) -> None: ...

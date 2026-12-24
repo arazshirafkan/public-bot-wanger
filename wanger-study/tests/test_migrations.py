@@ -16,7 +16,7 @@ from wanger_study.core.db_base import Base
 from wanger_study.db import tables as _tables  # noqa: F401 — registers every table
 
 ROOT = Path(__file__).resolve().parents[1]
-PHASE1_TABLES = {
+TABLES = {
     "sources",
     "source_health",
     "taxonomy_terms",
@@ -27,6 +27,10 @@ PHASE1_TABLES = {
     "processing_jobs",
     "system_logs",
     "settings",
+    "ai_runs",
+    "summaries",
+    "review_requests",
+    "telegram_updates",
 }
 
 
@@ -68,17 +72,17 @@ def roundtrip(url: str) -> None:
     cfg = alembic_config(url)
     command.downgrade(cfg, "base")  # a clean start even after an interrupted earlier run
     command.upgrade(cfg, "head")
-    assert tables(url) == PHASE1_TABLES
+    assert tables(url) == TABLES
     assert drift(url) == []
     command.downgrade(cfg, "base")
     assert tables(url) == set()
     command.upgrade(cfg, "head")  # and up again: downgrade left nothing behind
-    assert tables(url) == PHASE1_TABLES
+    assert tables(url) == TABLES
     command.downgrade(cfg, "base")
 
 
-def test_metadata_has_only_phase1_tables() -> None:
-    assert set(Base.metadata.tables) == PHASE1_TABLES
+def test_metadata_has_only_known_tables() -> None:
+    assert set(Base.metadata.tables) == TABLES
 
 
 def test_sqlite_upgrade_downgrade(tmp_path: Path) -> None:

@@ -1,9 +1,9 @@
 """Funding and conditions, quoted from the source. Pure.
 
-Phase 1 has no AI and never rephrases: the source's own whole sentence is quoted, so a "not" or an
-"except" can never get lost. A sentence that is too long is not cut; the post says so instead.
-Whether Iranians or Afghans may apply is therefore shown only when a sentence of the source names
-them, in the source's words.
+Without a checked Persian text nothing is rephrased: the source's own whole sentence is quoted, so
+a "not" or an "except" can never get lost. A sentence that is too long is not cut; the post
+says so instead. Whether Iranians or Afghans may apply is therefore shown only when a sentence of
+the source names them, in the source's words.
 """
 
 from __future__ import annotations

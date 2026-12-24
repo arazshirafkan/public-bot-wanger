@@ -7,8 +7,8 @@ claim (unique keys in ``published_posts``, committed) → send → record (commi
 - a claim left behind by a crashed run → ``uncertain`` as well
 - channel-level errors (bot not admin, chat not found) stop publishing for the run
 
-Phase 1 targets: ``dry_run`` (default; the post is printed and the slot is recorded as
-``dry_run`` so it is never sent later) or ``test`` (the test channel only). ``main`` is refused.
+Targets: ``dry_run`` (default; the post is printed and the slot is recorded as ``dry_run`` so it is
+never sent later) or ``test`` (the test channel only). ``main`` is refused (ADR-S20).
 """
 
 from __future__ import annotations
@@ -17,7 +17,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Any
 
-from wanger_study.config.models import INTERNATIONAL, AppConfig
+from wanger_study.config.models import AppConfig
 from wanger_study.core.chatref import ChatRef
 from wanger_study.core.telegram.client import (
     TelegramError,
@@ -26,7 +26,6 @@ from wanger_study.core.telegram.client import (
     TelegramUncertain,
 )
 from wanger_study.core.telegram_html import split_html
-from wanger_study.core.urls import clean_link
 from wanger_study.db.repositories import Repositories, idempotency_key
 from wanger_study.db.tables import Article, Channel, ProcessingJob, PublishedPost
 from wanger_study.domain.deadlines import DeadlineSet
@@ -39,19 +38,11 @@ from wanger_study.domain.enums import (
     PublishMode,
     Stage,
 )
-from wanger_study.domain.facts import FactReader
 from wanger_study.domain.freshness import too_old
-from wanger_study.domain.normalize import url_policy
-from wanger_study.formatting.post import (
-    STATUS_EARLY,
-    STATUS_OFFICIAL,
-    PostContent,
-    render_post,
-    short_summary,
-)
 from wanger_study.ports import BotApi, RateLimiter
 from wanger_study.services.context import RunContext
 from wanger_study.services.ingest import deadline_passed
+from wanger_study.services.posts import PostBuilder
 
 PREVIEW_CHAT = "preview"
 #: Telegram error descriptions that concern the channel, not the post: stop, don't burn attempts.
@@ -96,13 +87,13 @@ class Target:
 def resolve_target(
     mode: PublishMode, test: ChatRef | None, main: ChatRef | None, *, dry_run: bool
 ) -> Target:
-    """Where Phase 1 may post. The main channel is never a target before Phase 2."""
+    """Where the bot may post. The main channel is not a target until the owner orders it."""
     if dry_run or mode is PublishMode.DRY_RUN:
         return Target(PublishMode.DRY_RUN, test)
     if mode is PublishMode.MAIN:
         raise PublishSetupError(
-            "PUBLISH_MODE=main is refused in Phase 1: the main channel opens only after the "
-            "Persian texts (Phase 2) and the owner's approval. Use dry_run or test."
+            "PUBLISH_MODE=main is refused: the main channel opens only on the owner's order "
+            "(PLAN.md). Use dry_run or test."
         )
     if test is None:
         raise PublishSetupError("PUBLISH_MODE=test needs WANGER_STUDY_TELEGRAM_TEST_CHANNEL_ID")
@@ -139,7 +130,7 @@ class PublishService:
         self._cfg = config
         self._bot = bot
         self._limiter = limiter
-        self._facts = FactReader(config.facts)
+        self._posts = PostBuilder(config)
 
     # ---------------------------------------------------------------- setup checks
     async def check_channel(self, target: Target) -> None:
@@ -209,7 +200,8 @@ class PublishService:
                     report.held += 1
                 continue
             handled += 1
-            text = self.render(article, deadlines, ctx.now())
+            summary = await repos.summaries.get(article.summary_id)
+            text = self._posts.render(article, deadlines, summary, ctx.now())
             if target.mode is PublishMode.DRY_RUN:
                 await self._preview(repos, ctx, job, article, channel, text, report)
                 continue
@@ -221,11 +213,19 @@ class PublishService:
     def _blocked(
         self, article: Article, deadlines: DeadlineSet, now: datetime
     ) -> tuple[ArticleStatus, str] | None:
-        """The last gate, right before sending. It repeats the rules that must never fail."""
-        if too_old(article.effective_at, now, self._cfg.pipeline.publish.max_article_age_hours):
+        """The last gate, right before sending. It repeats the rules that must never fail. The
+        owner's approval releases an item, but never an expired one."""
+        pipeline = self._cfg.pipeline
+        approved = article.approved_by is not None
+        limit = (
+            pipeline.review.max_wait_hours if approved else pipeline.publish.max_article_age_hours
+        )
+        if too_old(article.effective_at, now, limit):
             return ArticleStatus.EXPIRED, "too old to publish"
         if deadline_passed(article.category, deadlines, now):
             return ArticleStatus.EXPIRED, "the deadline has passed"
+        if approved:
+            return None
         category = self._cfg.categories.get(article.category)
         source = self._cfg.source(article.source_id)
         if category is None or category.owner_approval:
@@ -235,35 +235,6 @@ class PublishService:
         if deadlines.unclear:
             return ArticleStatus.HELD, "unclear deadline"
         return None
-
-    def render(self, article: Article, deadlines: DeadlineSet, now: datetime) -> str:
-        source = self._cfg.source(article.source_id)
-        category = self._cfg.categories.get(article.category)
-        body = "\n".join(
-            part for part in (article.description_original, article.content_original) if part
-        )
-        summary = article.description_original if source is not None and source.excerpt else ""
-        post = PostContent(
-            icon=category.icon if category else "",
-            title=article.title_original,
-            countries=[self._country(c) for c in article.countries],
-            levels=self._cfg.levels.names(article.levels),
-            summary=short_summary(summary),
-            opportunity=category is not None and category.opportunity,
-            facts=self._facts.read(article.title_original, body),
-            deadlines=deadlines,
-            status=STATUS_OFFICIAL if source is not None and source.is_official else STATUS_EARLY,
-            source_name=source.name if source else article.source_id,
-            url=clean_link(article.url, url_policy(self._cfg.pipeline.dedup)),
-            hashtags=list((article.classification or {}).get("hashtags") or []),
-        )
-        return render_post(post, now, self._cfg.pipeline.publish.message_limit)
-
-    def _country(self, country_id: str) -> str:
-        if country_id == INTERNATIONAL:
-            return "🌐 چند کشور"
-        country = self._cfg.countries.get(country_id)
-        return f"{country.flag} {country.name_fa}" if country else country_id
 
     async def _preview(
         self,

@@ -1,5 +1,5 @@
 # What never goes out, and what goes out only with the owner's approval (domain/screening.py).
-# hold   = kept for the owner (status `held`; `python -m wanger_study held`; cards arrive in Phase 2).
+# hold   = kept for the owner (status `held`; `python -m wanger_study held`; the cards are in the private chat).
 # reject = dropped (status `rejected`, with the reason).
 version: 1
 

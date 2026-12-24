@@ -77,3 +77,37 @@ worker:                          # `serve` on the always-on server (deploy/)
   interval_seconds: 900          # a run every 15 minutes; deadlines do not change by the minute
   heartbeat_seconds: 300         # every write keeps a free database awake
   fallback_after_minutes: 20     # scheduled Actions runs stand by while the heartbeat is fresher
+
+ai:                              # Persian title, summary, funding and conditions (Gemini free tier)
+  enabled: true                  # false, or no key: posts keep the source's own words
+  model: gemini-3.5-flash-lite
+  verify_model: null             # null = the same model
+  fallback_models: [gemini-3.6-flash]   # tried when the model answers "overloaded"
+  api_base: https://generativelanguage.googleapis.com/v1beta
+  schema_mode: json_schema       # json_schema | prompt_only (the schema is always in the prompt)
+  thinking_level: minimal
+  temperature: 0.2
+  max_output_tokens: 8192
+  timeout_seconds: 90
+  articles_per_call: 3
+  requests_per_minute: 10        # spacing between the calls of one run
+  max_input_chars_per_article: 6000
+  # The daily cap. Google's free limits are per project (AI Studio, rate limits) and reset at midnight
+  # Pacific time; use a project of this bot's own. Items over the budget wait for a later run.
+  max_calls_per_day: 200
+  max_calls_per_run: 8
+  pace_daily_quota: true         # spread the day's calls over the day
+  run_interval_minutes: 30
+  dry_run_max_calls: 2
+  quota_reset_timezone: America/Los_Angeles
+  max_attempts: 3                # per item; then the owner gets it without a Persian text
+  output_language: fa
+
+guard:                           # lengths only; the words are in guard.yaml
+  max_title_chars: 160
+  max_statement_chars: 350
+
+review:                          # the owner's cards in private chat
+  max_cards_per_run: 5
+  send_to: owner                 # owner | all_admins (admins may always decide)
+  max_wait_hours: 168            # 7 days; an item whose deadline passes is dropped at once

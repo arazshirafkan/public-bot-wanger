@@ -1,4 +1,5 @@
-"""One full pass (``run-once``): lock → seed → ingest (classify, screen, dedup) → queue → publish.
+"""One full pass (``run-once``): lock → seed → inbox (the owner's taps and commands) → ingest
+(classify, screen, dedup) → queue → AI (Persian text, guard) → review cards → publish.
 
 Every stage is isolated: a failure is recorded and the next stage still runs. Every stage is
 resumable: its input is a status (or a pending job) in the database, so an interrupted run is
@@ -7,9 +8,10 @@ simply continued by the next one.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import uuid
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from datetime import timedelta
 from typing import Any
@@ -17,17 +19,25 @@ from typing import Any
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from wanger_study.config.models import AppConfig
+from wanger_study.core.ai.provider import AIProvider
 from wanger_study.core.db_engine import session_factory
 from wanger_study.core.heartbeat import alive
 from wanger_study.core.http.robots import RobotsChecker
 from wanger_study.db.repositories import Repositories
+from wanger_study.domain.admin_state import PAUSED_KEY
 from wanger_study.domain.enums import RunStatus
+from wanger_study.domain.guard import StudyGuard
 from wanger_study.ports import BotApi, Clock, FeedFetcher, RateLimiter, RunLock
+from wanger_study.services.ai_stage import AIStage
+from wanger_study.services.commands import CommandService
 from wanger_study.services.context import RunContext
 from wanger_study.services.dedup import DedupService
+from wanger_study.services.inbox import InboxService
 from wanger_study.services.ingest import HealthSnapshot, IngestService
+from wanger_study.services.posts import PostBuilder
 from wanger_study.services.publish import PublishService, PublishSetupError, Target
 from wanger_study.services.queue import QueueService
+from wanger_study.services.review import ReviewService
 from wanger_study.services.server import STANDBY_TRIGGERS, read_heartbeat
 
 log = logging.getLogger("wanger_study.pipeline")
@@ -47,6 +57,8 @@ class RunSummary:
     dry_run: bool
     counters: dict[str, int] = field(default_factory=dict)
     sources: dict[str, Any] = field(default_factory=dict)
+    ai: dict[str, Any] = field(default_factory=dict)
+    review: dict[str, Any] = field(default_factory=dict)
     publish: dict[str, Any] = field(default_factory=dict)
     errors: list[str] = field(default_factory=list)
 
@@ -57,6 +69,8 @@ class RunSummary:
             "dry_run": self.dry_run,
             "counters": self.counters,
             "sources": self.sources,
+            "ai": self.ai,
+            "review": self.review,
             "publish": self.publish,
             "errors": self.errors,
         }
@@ -74,6 +88,10 @@ class Deps:
     lock: RunLock
     limiter: RateLimiter
     out: Callable[[str], None] = print
+    ai: AIProvider | None = None  # None: no key, posts keep the source's own words
+    owner_id: int | None = None
+    admin_ids: frozenset[int] = frozenset()
+    sleep: Callable[[float], Awaitable[None]] = asyncio.sleep  # spacing of the AI calls
 
 
 async def seed(repos: Repositories, config: AppConfig, clock: Clock) -> dict[str, int]:
@@ -90,7 +108,14 @@ class Pipeline:
         self._sessions = session_factory(deps.engine)
         self.dedup = DedupService(deps.config.pipeline.dedup)
         self.ingest = IngestService(deps.config, deps.fetcher, deps.robots, self.dedup)
-        self.queue = QueueService(deps.config)
+        guard = StudyGuard(deps.config)
+        self.ai = AIStage(deps.config, deps.ai, guard, deps.sleep)
+        active = self.ai.active
+        self.queue = QueueService(deps.config, ai_active=active)
+        self.review = ReviewService(deps.config, PostBuilder(deps.config), guard, ai_active=active)
+        self.inbox = InboxService(
+            CommandService(deps.config, self.review, deps.target, ai_active=active), self.review
+        )
         self.publisher = PublishService(deps.config, deps.bot, deps.limiter)
 
     async def run_once(self, opts: RunOptions | None = None) -> RunSummary:
@@ -105,6 +130,9 @@ class Pipeline:
             dry_run=dry_run,
             out=deps.out,
             only_sources=opts.only_sources,
+            bot=deps.bot,
+            owner_id=deps.owner_id,
+            admin_ids=deps.admin_ids,
         )
         if opts.trigger in STANDBY_TRIGGERS and await self._server_alive():
             log.info("run_standby", extra={"run_id": run_id})
@@ -148,8 +176,11 @@ class Pipeline:
             counts = await seed(repos, ctx.config, ctx.clock)
             await repos.commit()
             ctx.count("sources_in_config", counts["sources"])
+        await self._stage(ctx, "inbox", self._inbox_stage, summary)
         await self._stage(ctx, "ingest", self._ingest_stage, summary)
         await self._stage(ctx, "queue", self._queue_stage, summary)
+        await self._stage(ctx, "ai", self._ai_stage, summary)
+        await self._stage(ctx, "review", self._review_stage, summary)
         await self._stage(ctx, "publish", self._publish_stage, summary)
 
     async def _stage(
@@ -165,6 +196,24 @@ class Pipeline:
                 repos = Repositories(session)
                 await ctx.event(repos, "error", "stage_failed", stage=name, error=str(exc)[:300])
                 await repos.commit()
+
+    async def _inbox_stage(self, ctx: RunContext, summary: RunSummary) -> None:
+        async with self._sessions() as session:
+            repos = Repositories(session)
+            stored = await self.inbox.poll(repos, ctx)
+            counts = await self.inbox.process(repos, ctx)
+        summary.review["updates"] = {"stored": stored, **counts}
+
+    async def _ai_stage(self, ctx: RunContext, summary: RunSummary) -> None:
+        async with self._sessions() as session:
+            report = await self.ai.run(Repositories(session), ctx)
+        summary.ai = report.as_dict()
+        if report.stopped and report.stopped.startswith("error"):
+            ctx.error(f"ai: {report.stopped}")
+
+    async def _review_stage(self, ctx: RunContext, summary: RunSummary) -> None:
+        async with self._sessions() as session:
+            summary.review["cards"] = await self.review.send_cards(Repositories(session), ctx)
 
     async def _ingest_stage(self, ctx: RunContext, summary: RunSummary) -> None:
         async with self._sessions() as session:
@@ -209,6 +258,10 @@ class Pipeline:
 
     async def _publish_stage(self, ctx: RunContext, summary: RunSummary) -> None:
         target = self.deps.target
+        async with self._sessions() as session:
+            if await Repositories(session).settings.get(PAUSED_KEY) is True:
+                summary.publish = {"skipped": "paused by the owner (/resume)"}
+                return
         try:
             await self.publisher.check_channel(target)
         except PublishSetupError as exc:

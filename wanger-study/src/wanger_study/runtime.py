@@ -8,6 +8,8 @@ from contextlib import asynccontextmanager
 import httpx
 
 from wanger_study.config.models import AppConfig
+from wanger_study.core.ai.gemini import GeminiProvider
+from wanger_study.core.ai.prompts import PromptLibrary
 from wanger_study.core.db_engine import MEMORY_URL, create_all, create_engine
 from wanger_study.core.http.fetcher import SafeFetcher
 from wanger_study.core.http.robots import RobotsChecker
@@ -84,6 +86,10 @@ async def build(
         httpx.AsyncClient(
             timeout=httpx.Timeout(tg_timeout, connect=5), follow_redirects=False
         ) as tg_http,
+        httpx.AsyncClient(
+            timeout=httpx.Timeout(config.pipeline.ai.timeout_seconds, connect=10),
+            follow_redirects=False,
+        ) as ai_http,
     ):
         fetcher = safe_fetcher(config, feeds)
         http = config.pipeline.http
@@ -96,6 +102,10 @@ async def build(
                 base_url=settings.telegram_api_base,
                 rate_limit_max_wait=config.pipeline.telegram.rate_limit_max_wait_seconds,
             )
+        ai = None
+        if settings.gemini_api_key is not None and config.pipeline.ai.enabled:
+            prompts = PromptLibrary.load(settings.prompts_dir)
+            ai = GeminiProvider(settings.gemini_api_key, ai_http, config.pipeline.ai, prompts)
         try:
             yield Deps(
                 config=config,
@@ -108,6 +118,9 @@ async def build(
                 lock=DbRunLock(engine, clock),
                 limiter=IntervalRateLimiter(config.pipeline.publish.min_interval_seconds),
                 out=out,
+                ai=ai,
+                owner_id=settings.owner_id,
+                admin_ids=settings.admin_id_set,
             )
         finally:
             await engine.dispose()

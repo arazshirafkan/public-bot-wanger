@@ -365,9 +365,10 @@ class IngestService:
         draft: ArticleDraft,
         report: SourceReport,
     ) -> None:
-        """The source edited an entry we know. Only a changed deadline matters in Phase 1.
+        """The source edited an entry we know. Only a changed deadline matters.
 
-        Waiting (or expired) items go to the owner. A post that is already out stays as it is and
+        Waiting (or expired) items go to the owner: an earlier approval, Persian text or card was
+        for the old version and no longer counts. A post that is already out stays as it is and
         the change is recorded; the correction reply is Phase 3.
         """
         if draft.content_hash == article.hash:
@@ -387,6 +388,9 @@ class IngestService:
         article.title_key = draft.title_key
         status = ArticleStatus(article.status)
         if status in WAITING:
+            article.summary_id = None
+            article.approved_by = article.approved_at = None
+            await repos.jobs.drop(article.id, [Stage.AI, Stage.PUBLISH])
             await repos.articles.set_status(
                 article,
                 ArticleStatus.HELD,
@@ -412,7 +416,13 @@ class IngestService:
 
 #: a changed deadline sends these to the owner
 WAITING = frozenset(
-    {ArticleStatus.NEW, ArticleStatus.QUEUED, ArticleStatus.HELD, ArticleStatus.EXPIRED}
+    {
+        ArticleStatus.NEW,
+        ArticleStatus.AI_PENDING,
+        ArticleStatus.QUEUED,
+        ArticleStatus.HELD,
+        ArticleStatus.EXPIRED,
+    }
 )
 #: people have seen (or may have seen) the old deadline
 ON_CHANNEL = frozenset({ArticleStatus.PUBLISHED, ArticleStatus.UNCERTAIN})

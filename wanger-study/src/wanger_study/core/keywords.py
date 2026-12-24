@@ -18,13 +18,14 @@ class KeywordMatcher:
             norm = normalize_for_match(raw.rstrip("*"))
             if not norm:
                 continue
-            body = re.escape(norm).replace(r"\ ", r"\s+")
-            patterns.append(body + (r"\w*" if wildcard else ""))
+            body = re.escape(norm).replace(r"\ ", r"\s+") + (r"\w*" if wildcard else "")
+            # "/month" and "$" may touch the word before or after them
+            left = r"(?<!\w)" if norm[0].isalnum() else ""
+            right = r"(?!\w)" if norm[-1].isalnum() else ""
+            patterns.append(left + body + right)
         # longest first so "central bank" wins over "bank"
         patterns.sort(key=len, reverse=True)
-        self._regex = (
-            re.compile(r"(?<!\w)(?:" + "|".join(patterns) + r")(?!\w)") if patterns else None
-        )
+        self._regex = re.compile("|".join(patterns)) if patterns else None
 
     def __bool__(self) -> bool:
         return self._regex is not None

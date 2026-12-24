@@ -15,16 +15,20 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from wanger_study.config.models import AppConfig, SourceConfig
 from wanger_study.db.tables import (
+    AIRun,
     Article,
     ArticleDeadline,
     Channel,
     ProcessingJob,
     PublishedPost,
+    ReviewRequest,
     Setting,
     Source,
     SourceHealth,
+    Summary,
     SystemLog,
     TaxonomyTerm,
+    TelegramUpdate,
 )
 from wanger_study.domain.article import ArticleDraft
 from wanger_study.domain.deadlines import Deadline, DeadlineSet
@@ -394,6 +398,7 @@ class ArticleRepo:
         counted = [
             ArticleStatus.NEW,
             ArticleStatus.HELD,
+            ArticleStatus.AI_PENDING,
             ArticleStatus.QUEUED,
             ArticleStatus.PUBLISHED,
             ArticleStatus.PREVIEWED,
@@ -414,6 +419,23 @@ class ArticleRepo:
             sa.select(Article)
             .where(Article.status.in_([s.value for s in statuses]))
             .order_by(Article.effective_at.desc(), Article.id.desc())
+            .limit(limit)
+        )
+        return list((await self.s.scalars(stmt)).all())
+
+    async def held_without_text(self, limit: int) -> list[Article]:
+        """Held items nobody has tried to write a Persian text for."""
+        job = sa.select(ProcessingJob.id).where(
+            ProcessingJob.article_id == Article.id, ProcessingJob.stage == Stage.AI.value
+        )
+        stmt = (
+            sa.select(Article)
+            .where(
+                Article.status == ArticleStatus.HELD.value,
+                Article.summary_id.is_(None),
+                ~job.exists(),
+            )
+            .order_by(Article.id)
             .limit(limit)
         )
         return list((await self.s.scalars(stmt)).all())
@@ -669,7 +691,19 @@ class JobRepo:
         )
         await self.s.execute(stmt)
 
-    async def enqueue(self, article_id: int, stage: Stage, now: datetime, priority: int) -> None:
+    async def drop(self, article_id: int, stages: Sequence[Stage]) -> None:
+        """The work was for a version of the item that no longer exists."""
+        await self.s.execute(
+            sa.delete(ProcessingJob).where(
+                ProcessingJob.article_id == article_id,
+                ProcessingJob.stage.in_([s.value for s in stages]),
+            )
+        )
+
+    async def enqueue(
+        self, article_id: int, stage: Stage, now: datetime, priority: int, *, reset: bool = False
+    ) -> None:
+        """``reset``: start again even if this stage ran before (the owner approved the item)."""
         stmt = _insert(self.s, ProcessingJob).values(
             article_id=article_id,
             stage=stage.value,
@@ -680,7 +714,22 @@ class JobRepo:
             created_at=now,
             updated_at=now,
         )
-        await self.s.execute(stmt.on_conflict_do_nothing(index_elements=["article_id", "stage"]))
+        keys = ["article_id", "stage"]
+        if not reset:
+            await self.s.execute(stmt.on_conflict_do_nothing(index_elements=keys))
+            return
+        fresh = {
+            "status": JobStatus.PENDING.value,
+            "priority": priority,
+            "attempts": 0,
+            "available_at": now,
+            "locked_by": None,
+            "locked_until": None,
+            "error": None,
+            "finished_at": None,
+            "updated_at": now,
+        }
+        await self.s.execute(stmt.on_conflict_do_update(index_elements=keys, set_=fresh))
 
     async def claim(
         self, stage: Stage, worker: str, now: datetime, lease: timedelta, limit: int
@@ -797,6 +846,140 @@ class LogRepo:
         return list((await self.s.scalars(stmt)).all())
 
 
+class AIRunRepo:
+    def __init__(self, session: AsyncSession) -> None:
+        self.s = session
+
+    async def add(self, run: AIRun) -> AIRun:
+        self.s.add(run)
+        await self.s.flush()
+        return run
+
+    async def count_since(self, since: datetime) -> int:
+        """Calls since ``since`` (the provider's quota day); failed ones count as well."""
+        stmt = sa.select(sa.func.count()).select_from(AIRun).where(AIRun.started_at >= since)
+        return int(await self.s.scalar(stmt) or 0)
+
+
+class SummaryRepo:
+    def __init__(self, session: AsyncSession) -> None:
+        self.s = session
+
+    async def add(self, summary: Summary) -> Summary:
+        self.s.add(summary)
+        await self.s.flush()
+        return summary
+
+    async def get(self, summary_id: int | None) -> Summary | None:
+        return None if summary_id is None else await self.s.get(Summary, summary_id)
+
+
+class ReviewRepo:
+    def __init__(self, session: AsyncSession) -> None:
+        self.s = session
+
+    async def add(self, request: ReviewRequest) -> ReviewRequest:
+        self.s.add(request)
+        await self.s.flush()
+        return request
+
+    async def needing_cards(self, limit: int, *, wait_for_ai: bool) -> list[Article]:
+        """Held items without an open card, oldest first. ``wait_for_ai``: one whose Persian text
+        is still being written gets its card afterwards."""
+        card = sa.select(ReviewRequest.id).where(
+            ReviewRequest.article_id == Article.id,
+            ReviewRequest.kind == "card",
+            ReviewRequest.status == "open",
+        )
+        stmt = sa.select(Article).where(Article.status == ArticleStatus.HELD.value, ~card.exists())
+        if wait_for_ai:
+            job = sa.select(ProcessingJob.id).where(
+                ProcessingJob.article_id == Article.id,
+                ProcessingJob.stage == Stage.AI.value,
+                ProcessingJob.status.in_([JobStatus.PENDING.value, JobStatus.RUNNING.value]),
+            )
+            stmt = stmt.where(~job.exists())
+        return list((await self.s.scalars(stmt.order_by(Article.id).limit(limit))).all())
+
+    async def open_for(self, article_id: int) -> list[ReviewRequest]:
+        stmt = sa.select(ReviewRequest).where(
+            ReviewRequest.article_id == article_id, ReviewRequest.status == "open"
+        )
+        return list((await self.s.scalars(stmt)).all())
+
+    async def open_cards(self) -> list[tuple[ReviewRequest, Article]]:
+        stmt = (
+            sa.select(ReviewRequest, Article)
+            .join(Article, Article.id == ReviewRequest.article_id)
+            .where(ReviewRequest.kind == "card", ReviewRequest.status == "open")
+            .order_by(ReviewRequest.id)
+        )
+        return [(request, article) for request, article in (await self.s.execute(stmt)).all()]
+
+    async def edit_prompt(self, chat_id: int, message_id: int) -> ReviewRequest | None:
+        return await self.s.scalar(
+            sa.select(ReviewRequest).where(
+                ReviewRequest.kind == "edit_prompt",
+                ReviewRequest.status == "open",
+                ReviewRequest.chat_id == chat_id,
+                ReviewRequest.message_id == message_id,
+            )
+        )
+
+    async def close(
+        self, request: ReviewRequest, outcome: str, now: datetime, by: int | None
+    ) -> None:
+        request.status = "closed"
+        request.outcome = outcome[:32]
+        request.closed_at = now
+        request.closed_by = by
+        await self.s.flush()
+
+
+class UpdateRepo:
+    """``telegram_updates``: the inbox of getUpdates (stored before the offset moves)."""
+
+    def __init__(self, session: AsyncSession) -> None:
+        self.s = session
+
+    async def store(
+        self,
+        raw: Sequence[dict[str, Any]],
+        kinds: Sequence[tuple[str, bool]],
+        now: datetime,
+    ) -> int:
+        stored = 0
+        for item, (kind, keep) in zip(raw, kinds, strict=True):
+            stmt = (
+                _insert(self.s, TelegramUpdate)
+                .values(
+                    update_id=int(item["update_id"]),
+                    kind=kind,
+                    payload=item if keep else sa.null(),
+                    received_at=now,
+                )
+                .on_conflict_do_nothing()
+                .returning(TelegramUpdate.update_id)
+            )
+            if (await self.s.execute(stmt)).first() is not None:
+                stored += 1
+        return stored
+
+    async def pending(self, limit: int = 500) -> list[TelegramUpdate]:
+        stmt = (
+            sa.select(TelegramUpdate)
+            .where(TelegramUpdate.processed_at.is_(None))
+            .order_by(TelegramUpdate.update_id.asc())
+            .limit(limit)
+        )
+        return list((await self.s.scalars(stmt)).all())
+
+    async def mark(self, row: TelegramUpdate, outcome: str, now: datetime) -> None:
+        row.processed_at = now
+        row.outcome = outcome[:64]
+        await self.s.flush()
+
+
 class Repositories:
     """One unit of work: all repositories share one session (one transaction until commit)."""
 
@@ -812,6 +995,10 @@ class Repositories:
         self.posts = PostRepo(session)
         self.jobs = JobRepo(session)
         self.logs = LogRepo(session)
+        self.ai_runs = AIRunRepo(session)
+        self.summaries = SummaryRepo(session)
+        self.reviews = ReviewRepo(session)
+        self.updates = UpdateRepo(session)
 
     async def commit(self) -> None:
         await self.session.commit()
