@@ -120,6 +120,9 @@ docker compose up -d --build && curl http://127.0.0.1:8080/health
   what is already out if only one side is, else the kept live lead — and what still waits (in the
   pipeline or for an admin) becomes its semantic duplicate. Approved, published or uncertain items
   are never touched by a merge; the reply names them.
+- A source edit of an event member (D-56, `intelligence/edited.py`) queues `intel:<member>:e<edit>`
+  after `facts_edit_delay_seconds`: evidence whose quote the edited text no longer has goes (no AI,
+  `still_quoted`), then the AI reads the text again; an older edit's job does nothing.
 
 ## Phase 4 rules (importance, breaking news, trends, releases, disses)
 

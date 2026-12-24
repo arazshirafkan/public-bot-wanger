@@ -232,6 +232,9 @@ intelligence:                    # Phase 3 (D-29 … D-36): events, semantic dup
   max_entities: 15
   facts_retry_minutes: 30
   facts_max_attempts: 4
+  facts_after_edits: true        # D-56: a source edit → quotes it no longer has go, the AI reads it again
+  facts_edit_delay_seconds: 120  # a burst of edits is read once (the last one)
+  facts_max_edits: 5             # edits of one item read again at most this many times
   intel_jobs_per_tick: 10        # facts / status-edit jobs per collector cycle (scheduler role)
   auto_candidates: true          # names the AI found become candidates in /artists
   confirm_min_origins: 2         # «تأییدشده»: two independent origins …

@@ -64,6 +64,13 @@ class _Text:
         )
 
 
+def still_quoted(text: str, quotes: Sequence[str | None]) -> list[bool]:
+    """D-56: which quotes an (edited) text still has, word for word — the test check_facts
+    applies to the AI's quotes (a ZWNJ written as a space or not at all counts the same)."""
+    source = _Text.of(text)
+    return [bool(quote) and source.has(quote or "") for quote in quotes]
+
+
 @dataclass(frozen=True, slots=True)
 class CheckedClaim:
     kind: ClaimKind

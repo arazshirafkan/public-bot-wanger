@@ -28,12 +28,13 @@ from wanger_rapnews.enums import (
     ReleaseStatus,
     Verification,
 )
+from wanger_rapnews.intelligence.edited import edit_mark
 from wanger_rapnews.intelligence.events import merge_names
 from wanger_rapnews.intelligence.items import ItemRef, describe
-from wanger_rapnews.intelligence.rap import RapIntel
+from wanger_rapnews.intelligence.rap import RapIntel, item_urls
 from wanger_rapnews.intelligence.status import StatusService
 from wanger_rapnews.ports import Clock
-from wanger_rapnews.processing.facts import CheckedFacts, check_facts
+from wanger_rapnews.processing.facts import CheckedFacts, check_facts, still_quoted
 from wanger_rapnews.processing.similarity import name_key
 from wanger_rapnews.storage.db import Database
 from wanger_rapnews.storage.models import Album, Article, Event, EventMember, TelegramPost, Track
@@ -63,8 +64,13 @@ class FactsService:
         #: Phase 4: release evidence of the works an item names (D-40)
         self._rap = rap
 
-    async def run(self, ref: ItemRef) -> str:
-        """The ``intel`` / ``article_intel`` job of one member."""
+    async def run(self, ref: ItemRef, *, edit: str | None = None) -> str:
+        """The ``intel`` / ``article_intel`` job of one member (``edit``: D-56, a source edit —
+        what the edited text no longer quotes goes first, then the AI reads it again)."""
+        if edit is not None:
+            stopped = await self._edited(ref, edit)
+            if stopped is not None:
+                return stopped
         cfg = self._cfg.pipeline.intelligence
         async with self._db.tx() as repos:
             member = await repos.events.member_for(**ref.ids())
@@ -129,6 +135,68 @@ class FactsService:
             )  # fmt: skip
         outcome = await self._status.refresh(event_id)
         return f"facts:{len(checked.claims)}:{outcome}"
+
+    async def _edited(self, ref: ItemRef, edit: str) -> str | None:
+        """D-56, before the AI reads an edited post again: its evidence whose quote the edited
+        text no longer has goes (a claim left without evidence too, unless a diss stands on
+        it), and so does its evidence about a work. What it still quotes stays: the AI's new
+        answer only adds and replaces. None = go on (the facts are pending again); a job for an
+        older edit does nothing, the newest edit has its own."""
+        now = self._clock.now()
+        async with self._db.tx() as repos:
+            member = await repos.events.member_for(**ref.ids())
+            if member is None:
+                return "no_event"
+            post = await repos.posts.get(ref.id) if ref.is_post else None
+            if post is None:
+                return "missing"
+            if edit_mark(post) != edit:
+                return "stale"
+            item = await describe(repos, self._cfg, ref)
+            if item is None:
+                return "missing"
+            pieces = await repos.events.member_evidence(member.id)
+            stands = still_quoted(item.text, [piece.quote for piece in pieces])
+            gone = [piece.id for piece, ok in zip(pieces, stands, strict=True) if not ok]
+            await repos.events.delete_evidence(gone)
+            works = await self._forget_works(repos, member, item.text, post)
+            member.facts_status = "pending"
+            event_id = member.event_id
+            await repos.logs.add(
+                "facts_edited", now, post_id=post.id, event_id=event_id, edit=edit,
+                dropped=len(gone), kept=len(pieces) - len(gone), works=works or None,
+            )  # fmt: skip
+        if gone or works:
+            await self._status.refresh(event_id)
+        return None
+
+    @staticmethod
+    async def _forget_works(
+        repos: Repos, member: EventMember, text: str, item: TelegramPost
+    ) -> int:
+        """D-56: the member's evidence about its event's works that the edited post no longer
+        has (its quote, or — for a link-only piece — its links). The works changed."""
+        urls = set(item_urls(item))
+        changed = 0
+        for table in (Album, Track):
+            for work in await repos.works.of_event(table, member.event_id):
+                facts = dict(work.facts or {})
+                entries = list(facts.get("evidence") or [])
+                kept = [
+                    entry
+                    for entry in entries
+                    if entry.get("member") != member.id
+                    or (
+                        still_quoted(text, [entry.get("quote")])[0]
+                        if entry.get("quote")
+                        else any(url in urls for url in entry.get("urls") or [])
+                    )
+                ]
+                if len(kept) != len(entries):
+                    facts["evidence"] = kept
+                    work.facts = facts
+                    changed += 1
+        return changed
 
     async def _finish(self, member_id: int, status: str, why: str) -> None:
         async with self._db.tx() as repos:

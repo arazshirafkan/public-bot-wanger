@@ -504,6 +504,45 @@ class EventRepo:
                 )  # fmt: skip
         await self.s.execute(sa.delete(Claim).where(Claim.event_id == from_id))
 
+    async def member_evidence(self, member_id: int) -> list[Evidence]:
+        """D-56: one member's evidence (each piece with its verbatim quote)."""
+        stmt = sa.select(Evidence).where(Evidence.member_id == member_id).order_by(Evidence.id)
+        return list((await self.s.scalars(stmt)).all())
+
+    async def delete_evidence(self, ids: Sequence[int]) -> int:
+        """D-56: these pieces of evidence go (their item no longer says it). A claim they leave
+        without evidence goes too, unless a diss stands on it (the next refresh recomputes the
+        diss). The number of pieces deleted."""
+        if not ids:
+            return 0
+        claims = set(
+            (await self.s.scalars(sa.select(Evidence.claim_id).where(Evidence.id.in_(ids)))).all()
+        )
+        deleted = (
+            await self.s.execute(
+                sa.delete(Evidence).where(Evidence.id.in_(ids)).returning(Evidence.id)
+            )
+        ).all()
+        if claims:
+            kept: set[int | None] = set(
+                (
+                    await self.s.scalars(
+                        sa.select(Evidence.claim_id).where(Evidence.claim_id.in_(sorted(claims)))
+                    )
+                ).all()
+            )
+            kept |= set(
+                (
+                    await self.s.scalars(
+                        sa.select(Diss.claim_id).where(Diss.claim_id.in_(sorted(claims)))
+                    )
+                ).all()
+            )
+            gone = sorted(claims - {k for k in kept if k is not None})
+            if gone:
+                await self.s.execute(sa.delete(Claim).where(Claim.id.in_(gone)))
+        return len(deleted)
+
     async def move_member_evidence(self, member_id: int, to_id: int, now: datetime) -> int:
         """D-52: an admin's split — one member's evidence moves to the same keys of its new
         event (its first claim is the new event's main one, as for a lead whose facts marked

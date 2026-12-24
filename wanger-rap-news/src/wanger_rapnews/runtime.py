@@ -383,6 +383,8 @@ def build(
         ref = ItemRef.post(post_id)
         if details.get("sync"):
             return await status.sync(ref, str(details["sync"]))
+        if details.get("edit"):  # D-56: the facts of a source edit
+            return await facts.run(ref, edit=str(details["edit"]))
         return await facts.run(ref)
 
     async def article_intel(article_id: uuid.UUID, details: dict[str, Any]) -> str:

@@ -839,6 +839,13 @@ class JobRepo:
             )
         )
 
+    async def count_with_prefix(self, prefix: str) -> int:
+        """D-56: jobs whose key starts with ``prefix`` (the edits of one item read again)."""
+        stmt = sa.select(sa.func.count(ProcessingJob.id)).where(
+            ProcessingJob.job_key.startswith(prefix, autoescape=True)
+        )
+        return int((await self.s.scalar(stmt)) or 0)
+
     async def cancel_for_post(self, post_id: uuid.UUID, kind: str, now: datetime) -> None:
         await self.s.execute(
             sa.update(ProcessingJob)

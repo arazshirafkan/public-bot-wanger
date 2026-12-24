@@ -17,6 +17,7 @@ from tests.integration.test_intelligence import (
     OTHER,
     SAME,
     facts_for,
+    intelligence,
     release,
     rewrite_both,
     rows,
@@ -36,11 +37,13 @@ from tests.integration.test_rap import diss_facts, star, start
 from wanger_rapnews.ai.fake import FakeAIProvider
 from wanger_rapnews.ai.provider import (
     AIFailed,
+    FactClaim,
     RewriteOutput,
     SensitiveOutput,
     TranslateOutput,
 )
 from wanger_rapnews.config.models import AppConfig
+from wanger_rapnews.enums import ClaimKind, ClaimSlot
 from wanger_rapnews.storage.db import Database
 from wanger_rapnews.storage.models import (
     Claim,
@@ -711,3 +714,148 @@ async def test_an_approved_post_is_left_alone_and_named(hd: Harness, fake: FakeA
     assert (await h.post(SOURCE2_ID, 2)).processing_status in ("approved", "published")
     await h.run()
     assert len(h.destination()) == 2
+
+
+# ------------------------------------------------- D-56: a source edit is read again
+Q_RELEASE = "آلبوم «سکوت» از هیچ‌کس امروز منتشر شد"  # in A1
+Q_CONCERT = "کنسرت هیچ‌کس در تهران برگزار می‌شود"
+EDITED = "هیچ‌کس با «سکوت» برگشت؛ کنسرت هیچ‌کس در تهران برگزار می‌شود"
+
+
+def concert(quote: str) -> FactClaim:
+    return FactClaim(kind=ClaimKind.CONCERT, slot=ClaimSlot.HAPPENED, quote=quote, main=True)
+
+
+def reads(fake: FakeAIProvider) -> list[str]:
+    return [text for name, text in fake.calls if name == "extract_facts"]
+
+
+async def quotes(h: Harness) -> list[tuple[str, str]]:
+    claims = {c.id: c for c in await rows(h, Claim)}
+    return sorted((claims[e.claim_id].kind, e.quote) for e in await rows(h, Evidence))
+
+
+async def a_published_post_with_facts(h: Harness, fake: FakeAIProvider) -> None:
+    fake.vectors = {"سکوت": SAME}
+    fake.outputs["extract_facts"] = facts_for(
+        release(Q_RELEASE), concert(Q_CONCERT), artists=("هیچ‌کس",)
+    )
+    await h.deliver(h.u.post(h.source(), 1, text=A1))
+    await h.run()
+    await h.collect()
+    assert len(h.destination()) == 1
+    assert await quotes(h) == [("release", Q_RELEASE)]
+    assert len(reads(fake)) == 1
+
+
+async def test_an_edited_post_is_read_again(hd: Harness, fake: FakeAIProvider) -> None:
+    """The quote the edit took away is no longer evidence; the AI reads the edited text (once
+    the burst of edits is over) and what it says now is."""
+    h = hd
+    await a_published_post_with_facts(h, fake)
+    await h.deliver(h.u.post(h.source(), 1, text=EDITED, edit=True))
+    await h.run()
+    await h.collect()  # not yet: a burst of edits is read once
+    assert len(reads(fake)) == 1 and await quotes(h) == [("release", Q_RELEASE)]
+    h.clock.advance(121)
+    await h.collect()
+    assert reads(fake)[-1] == EDITED and len(reads(fake)) == 2
+    assert await quotes(h) == [("concert", Q_CONCERT)]
+    assert [c.kind for c in await rows(h, Claim)] == ["concert"]  # nothing stands on the old one
+    (member,) = await rows(h, EventMember)
+    assert member.facts_status == "done"
+    logs = [log.context for log in await rows(h, SystemLog) if log.event == "facts_edited"]
+    assert (logs[-1]["dropped"], logs[-1]["kept"]) == (1, 0)
+    # a job again for the same edit does nothing more
+    await h.collect()
+    assert len(reads(fake)) == 2
+
+
+async def test_a_quote_the_edit_kept_stays_evidence(hd: Harness, fake: FakeAIProvider) -> None:
+    h = hd
+    await a_published_post_with_facts(h, fake)
+    await h.deliver(h.u.post(h.source(), 1, text=A1 + " — " + Q_CONCERT, edit=True))
+    await h.run()
+    h.clock.advance(121)
+    await h.collect()
+    assert await quotes(h) == [("concert", Q_CONCERT), ("release", Q_RELEASE)]
+    logs = [log.context for log in await rows(h, SystemLog) if log.event == "facts_edited"]
+    assert (logs[-1]["dropped"], logs[-1]["kept"]) == (0, 1)
+
+
+async def test_only_the_last_of_quick_edits_is_read(hd: Harness, fake: FakeAIProvider) -> None:
+    h = hd
+    await a_published_post_with_facts(h, fake)
+    await h.deliver(h.u.post(h.source(), 1, text=A1 + " (۱)", edit=True))
+    await h.run()
+    h.u.date += 30
+    await h.deliver(h.u.post(h.source(), 1, text=EDITED, edit=True))
+    await h.run()
+    h.clock.advance(121)
+    await h.collect()
+    assert reads(fake)[1:] == [EDITED]  # the first edit's job found a newer one
+    assert await quotes(h) == [("concert", Q_CONCERT)]
+
+
+async def test_without_ai_what_the_edit_took_away_still_goes(
+    hd: Harness, fake: FakeAIProvider
+) -> None:
+    """The AI is off: nothing is read again, but the source no longer says it — its quote is not
+    evidence any more (golden rule 11: what is not sure is not confirmed)."""
+    h = hd
+    await a_published_post_with_facts(h, fake)
+    await h.deliver(h.u.post(h.source(), 1, text=EDITED, edit=True))
+    await h.run()
+    assert "✅" in (await h.command(OWNER, "/settings ai off"))[0]
+    h.clock.advance(121)
+    await h.collect()
+    assert len(reads(fake)) == 1 and await quotes(h) == []
+    (member,) = await rows(h, EventMember)
+    assert member.facts_status == "skipped"
+
+
+async def test_edits_are_read_again_only_so_often(
+    db: Database, cfg: AppConfig, fake: FakeAIProvider
+) -> None:
+    h = await start(db, intelligence(cfg, facts_max_edits=1), fake)
+    try:
+        await a_published_post_with_facts(h, fake)
+        await h.deliver(h.u.post(h.source(), 1, text=A1 + " (۱)", edit=True))
+        await h.run()
+        h.clock.advance(121)
+        await h.collect()
+        h.u.date += 300
+        await h.deliver(h.u.post(h.source(), 1, text=EDITED, edit=True))
+        await h.run()
+        h.clock.advance(121)
+        await h.collect()
+        assert len(reads(fake)) == 2  # the first read and the first edit
+        assert "facts_edit_not_read" in [log.event for log in await rows(h, SystemLog)]
+    finally:
+        await h.rt.close()
+
+
+async def test_a_diss_keeps_its_claim_when_an_edit_takes_its_quote(
+    hd: Harness, fake: FakeAIProvider
+) -> None:
+    """PostgreSQL: a diss stands on its claim (a foreign key) — the claim stays without
+    evidence, and the next refresh decides about the diss."""
+    h = hd
+    await star(h)
+    await star(h, "یاس", 60)
+    d1 = "هیچ‌کس در ترک تازه‌اش یاس را دیس کرد"
+    fake.vectors = {"یاس": SAME}
+    fake.outputs["extract_facts"] = diss_facts(d1)
+    await h.deliver(h.u.post(h.source(), 1, text=d1))
+    await h.run()
+    await h.collect()
+    (diss,) = await rows(h, Diss)
+    assert diss.claim_id is not None
+    await h.deliver(h.u.post(h.source(), 1, text="هیچ‌کس و یاس امشب با هم حرف زدند", edit=True))
+    await h.run()
+    h.clock.advance(121)
+    await h.collect()
+    assert await rows(h, Evidence) == []
+    claims = {c.id for c in await rows(h, Claim)}
+    (diss,) = await rows(h, Diss)
+    assert diss.claim_id is None or diss.claim_id in claims

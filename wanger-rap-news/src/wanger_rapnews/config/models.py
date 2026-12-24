@@ -481,6 +481,13 @@ class IntelligenceConfig(_Strict):
     max_entities: int = Field(15, ge=1, le=50)
     facts_retry_minutes: float = Field(30, gt=0)
     facts_max_attempts: int = Field(4, ge=1, le=20)
+    #: D-56: a source edits a post after its facts were stored — the evidence whose quote the
+    #: edited text no longer has goes (no AI), and the AI reads the edited text again
+    facts_after_edits: bool = True
+    #: wait this long after an edit, so a burst of edits is read once (the last one)
+    facts_edit_delay_seconds: float = Field(120, ge=0, le=3600)
+    #: edits of one item read again at most this many times (later ones keep the last read)
+    facts_max_edits: int = Field(5, ge=0, le=50)
     #: intel jobs (facts, status edits) the collector runs per cycle (scheduler role, D-22)
     intel_jobs_per_tick: int = Field(10, ge=1, le=200)
     #: AI-found names that are not in the registry become candidate artists / labels (shown in
