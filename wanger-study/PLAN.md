@@ -9,7 +9,7 @@
 | 3 | One opportunity from several items, several sources, contradictions, changed deadlines, correction posts | ✅ built (2026-12-24) |
 | 4 | Deadline calendar, reminders 30, 7 and 1 days before in the channel, weekly report | ✅ built (2026-12-24) |
 | 5 | Users in private chat: search by country, level and field, saved opportunities, personal reminders, full deletion of a user's data; mandatory membership (at most 10 channels, managed only by the owner in private) and broadcast | ✅ built (2026-12-24) |
-| 6 | More languages, the mother bot, the shared core if it is ready | ⏳ |
+| 6 | More languages, the mother bot, the shared core if it is ready | ✅ built (2026-12-24), except the shared core: not ready, see below |
 
 ## Phase 1 — what is built
 
@@ -52,6 +52,22 @@
 - **Owner:** `/channels`, `/addchannel`, `/removechannel` (at most 10), `/broadcast` (with confirmation), `/users`.
 - **Server:** `serve` answers at once (long polling); without it, messages are read at the next run.
 - **Database:** Alembic `0005`: `users`, `saved_calls`, `required_channels`, `broadcasts`, `broadcast_deliveries`.
+
+## Phase 6 — what is built
+
+- **Languages:** the private chat in Persian, English and Arabic: the language of the user's app first, then
+  `/language`. One more language is one more block in `config/locales.yaml`. The channel stays Persian.
+- **Mother bot:** what the channel shows, as signed one-way HTTPS events (`core/mother.py`,
+  `services/mother.py`). Off until `WANGER_STUDY_MOTHER_URL` and `WANGER_STUDY_MOTHER_SECRET` are set.
+- **Shared core: not moved, because it is not ready.** `main` has no shared package (checked 2026-12-24).
+  `core/` stays a folder that imports nothing of this bot, so it can be replaced when the owner orders it.
+
+## Known limits of Phase 6
+
+- Readers of English and Arabic see funding and conditions in the source's own language: nothing is translated.
+- Arabic search words are not configured; Arabic users have the buttons, or type in English.
+- The mother bot does not exist yet: the events were tested only against a fake receiver.
+- The English and Arabic texts were not checked by a native speaker.
 
 ## Known limits of Phase 5
 

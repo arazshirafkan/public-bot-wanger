@@ -803,6 +803,28 @@ class PostRepo:
                 counts[category or ""] = int(n)
         return counts, corrections
 
+    async def sent_after(
+        self, channel_key: str, cursor: tuple[datetime, int], limit: int
+    ) -> list[tuple[PublishedPost, Article]]:
+        """In the order they were sent. ``cursor``: (sent_at, id) of the last one already seen."""
+        at, last_id = cursor
+        stmt = (
+            sa.select(PublishedPost, Article)
+            .join(Article, Article.id == PublishedPost.article_id)
+            .join(Channel, Channel.id == PublishedPost.channel_id)
+            .where(
+                Channel.telegram_chat_id == channel_key,
+                PublishedPost.status == PostStatus.SENT.value,
+                sa.or_(
+                    PublishedPost.sent_at > at,
+                    sa.and_(PublishedPost.sent_at == at, PublishedPost.id > last_id),
+                ),
+            )
+            .order_by(PublishedPost.sent_at, PublishedPost.id)
+            .limit(limit)
+        )
+        return [(post, article) for post, article in (await self.s.execute(stmt)).all()]
+
     async def stale_claims(self, older_than: datetime) -> list[PublishedPost]:
         stmt = sa.select(PublishedPost).where(
             PublishedPost.status == PostStatus.CLAIMED.value, PublishedPost.claimed_at < older_than
@@ -890,6 +912,20 @@ class NoticeRepo:
         if status is PostStatus.SENT:
             row.sent_at = now
         await self.s.flush()
+
+    async def sent_after(self, chat: str, cursor: tuple[datetime, int], limit: int) -> list[Notice]:
+        at, last_id = cursor
+        stmt = (
+            sa.select(Notice)
+            .where(
+                Notice.chat == chat,
+                Notice.status == PostStatus.SENT.value,
+                sa.or_(Notice.sent_at > at, sa.and_(Notice.sent_at == at, Notice.id > last_id)),
+            )
+            .order_by(Notice.sent_at, Notice.id)
+            .limit(limit)
+        )
+        return list((await self.s.scalars(stmt)).all())
 
     async def expire_claims(self, older_than: datetime, now: datetime) -> int:
         result = await self.s.execute(

@@ -19,7 +19,7 @@ from wanger_study.core.telegram_html import esc, split_html
 from wanger_study.db.repositories import Repositories
 from wanger_study.db.tables import User
 from wanger_study.domain.search import ANY, Query, QueryReader, match
-from wanger_study.formatting.users import Keyboard, Locale, button, listing, rows_of
+from wanger_study.formatting.users import Keyboard, Locale, button, detail, listing, rows_of
 from wanger_study.services.calls import Call, CallService
 from wanger_study.services.context import RunContext
 from wanger_study.services.membership import MembershipService
@@ -59,7 +59,16 @@ class UserService:
         return self._users.enabled
 
     def locale(self, code: str | None) -> Locale:
-        return self._locales.get(code or "") or self._locales[self._cfg.locales.default]
+        """``fa``, or what Telegram calls the app's language (``en-US``)."""
+        known = self._locales.get((code or "").lower()[:2])
+        return known or self._locales[self._cfg.locales.default]
+
+    def title(self, loc: Locale, call: Call) -> str:
+        """The channel's Persian headline, or for other languages the source's own."""
+        if loc.code == self._cfg.locales.default:
+            return call.title
+        original = self._posts.original_title(call.article)
+        return original or loc("untitled", source=self._posts.source_name(call.article))
 
     # ---------------------------------------------------------------- entry points
     async def on_message(self, repos: Repositories, ctx: RunContext, message: Message) -> str:
@@ -72,14 +81,15 @@ class UserService:
         command = text[1:].split()[0].split("@")[0].lower() if text[1:].split() else ""
         command = command if text.startswith("/") else ""
         user = await repos.users.get(user_id)
-        loc = self.locale(user.language if user else None)
+        app_language = message.from_user.language_code
+        loc = self.locale(user.language if user else app_language)
         if command == "privacy":  # what we know about you, and its deletion: never behind a gate
             await self._show(ctx, user_id, self._privacy(loc))
             return "user:privacy"
         if command == "delete":
             await self._show(ctx, user_id, self._confirm_delete(loc))
             return "user:delete"
-        user = await self._seen(repos, ctx, user_id)
+        user = await self._seen(repos, ctx, user_id, loc)
         if missing := await self._members.missing(repos, ctx, user):
             await self._show(ctx, user_id, self._join(loc, missing))
             return "user:join"
@@ -96,6 +106,8 @@ class UserService:
             return await self._saved(repos, ctx, user, loc)
         if command == "settings":
             return self._settings(user, loc)
+        if command == "language":
+            return self._languages(loc)
         if command or not text:
             return loc("welcome"), self._menu(loc)
         query = self._reader.read(text)
@@ -109,7 +121,7 @@ class UserService:
             return "ignored:flood"
         _, action, *args = (query.data or "").split(":")
         user = await repos.users.get(user_id)
-        loc = self.locale(user.language if user else None)
+        loc = self.locale(user.language if user else query.from_user.language_code)
         toast = ""
         if action == "del":
             screen = self._confirm_delete(loc)
@@ -119,7 +131,7 @@ class UserService:
         elif action == "priv":
             screen = self._privacy(loc)
         else:
-            user = await self._seen(repos, ctx, user_id)
+            user = await self._seen(repos, ctx, user_id, loc)
             joined = action == "joined"
             if missing := await self._members.missing(repos, ctx, user, fresh=joined):
                 toast = loc("join_missing") if joined else ""
@@ -159,6 +171,12 @@ class UserService:
             if parts[0].isdecimal() and int(parts[0]) in days:
                 user.remind_days = sorted(set(user.remind_days) ^ {int(parts[0])}, reverse=True)
             return "", self._settings(user, loc)
+        if action == "lang":
+            if parts[0] in self._locales:
+                user.language = parts[0]
+                loc = self._locales[parts[0]]
+                return "", (loc("welcome"), self._menu(loc))
+            return "", self._languages(loc)
         if action in ("o", "add", "rm"):
             return await self._one(repos, ctx, user, loc, action, parts[0], args[1:])
         return "", (loc("menu"), self._menu(loc))
@@ -168,6 +186,7 @@ class UserService:
         return [
             [button(loc("btn_search"), "c"), button(loc("btn_saved"), "s")],
             [button(loc("btn_settings"), "set"), button(loc("btn_privacy"), "priv")],
+            [button(f"🌐 {' / '.join(x.name for x in self._locales.values())}", "lang")],
         ]
 
     def _countries(self, loc: Locale) -> Screen:
@@ -210,7 +229,7 @@ class UserService:
         page = min(page, (len(found) - 1) // size)
         shown = found[page * size : (page + 1) * size]
         rows = [
-            (page * size + i, call.title, call.deadlines, unstated)
+            (page * size + i, self.title(loc, call), call.deadlines, unstated)
             for i, (unstated, _, _, call) in enumerate(shown, 1)
         ]
         head = loc("results", query=esc(self._describe(loc, query)), count=len(found))
@@ -284,7 +303,26 @@ class UserService:
                 button(loc("btn_menu"), "m"),
             ]
         )
-        return toast, (await self._posts.of(repos, call.article, now, plain=True), rows)
+        return toast, (await self._detail(repos, call, loc, now), rows)
+
+    async def _detail(self, repos: Repositories, call: Call, loc: Locale, now: datetime) -> str:
+        article = call.article
+        if loc.code == self._cfg.locales.default:
+            return await self._posts.of(repos, article, now, plain=True)
+        countries = [c for c in self._cfg.countries.countries if c.id in article.countries]
+        levels = [t for t in self._cfg.levels.levels if t.id in article.levels]
+        return detail(
+            loc,
+            self.title(loc, call),
+            [loc.country(c) for c in countries],
+            [loc.level(t) for t in levels],
+            self._posts.facts(article),
+            call.deadlines,
+            await self._posts.status_key(repos, article),
+            self._posts.source_name(article),
+            self._posts.link(article),
+            now,
+        )
 
     async def _saved(self, repos: Repositories, ctx: RunContext, user: User, loc: Locale) -> Screen:
         now = ctx.now()
@@ -293,7 +331,7 @@ class UserService:
         calls.sort(key=lambda c: str(next((d.date for d in c.open(now)), "9")))
         if not calls:
             return loc("saved_none"), self._menu(loc)
-        rows = [(i, c.title, c.deadlines, False) for i, c in enumerate(calls, 1)]
+        rows = [(i, self.title(loc, c), c.deadlines, False) for i, c in enumerate(calls, 1)]
         numbers = [button(loc.number(i), "o", c.article.id) for i, c in enumerate(calls, 1)]
         keyboard = [*rows_of(numbers, 5), [button(loc("btn_menu"), "m")]]
         return listing(loc, loc("saved_title"), rows, now), keyboard
@@ -311,6 +349,10 @@ class UserService:
         ]
         return loc("settings"), [*rows, [button(loc("btn_menu"), "m")]]
 
+    def _languages(self, loc: Locale) -> Screen:
+        rows = [[button(x.name, "lang", code)] for code, x in self._locales.items()]
+        return loc("choose_language"), [*rows, [button(loc("btn_menu"), "m")]]
+
     def _privacy(self, loc: Locale) -> Screen:
         return loc("privacy"), [[button(loc("btn_delete"), "del")], [button(loc("btn_menu"), "m")]]
 
@@ -325,9 +367,9 @@ class UserService:
         return loc("join"), [*rows, [button(loc("btn_joined"), "joined")]]
 
     # ---------------------------------------------------------------- plumbing
-    async def _seen(self, repos: Repositories, ctx: RunContext, user_id: int) -> User:
+    async def _seen(self, repos: Repositories, ctx: RunContext, user_id: int, loc: Locale) -> User:
         return await repos.users.seen(
-            user_id, self._cfg.locales.default, self._cfg.pipeline.reminders.days, ctx.now()
+            user_id, loc.code, self._cfg.pipeline.reminders.days, ctx.now()
         )
 
     async def _open_calls(self, repos: Repositories, now: datetime) -> list[Call]:

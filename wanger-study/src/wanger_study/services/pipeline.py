@@ -1,6 +1,7 @@
 """One full pass (``run-once``): lock → seed → inbox (the owner's taps and commands) → ingest
 (classify, screen, dedup) → queue → AI (Persian text, guard) → review cards → publish → notices
-(deadline reminders, the calendar, the weekly report) → personal (users' saved opportunities).
+(deadline reminders, the calendar, the weekly report) → personal (users' saved opportunities) →
+mother bot (what the channel shows).
 
 Every stage is isolated: a failure is recorded and the next stage still runs. Every stage is
 resumable: its input is a status (or a pending job) in the database, so an interrupted run is
@@ -25,6 +26,7 @@ from wanger_study.core.ai.provider import AIProvider
 from wanger_study.core.db_engine import session_factory
 from wanger_study.core.heartbeat import alive
 from wanger_study.core.http.robots import RobotsChecker
+from wanger_study.core.mother import MotherBot
 from wanger_study.db.repositories import Repositories
 from wanger_study.domain.admin_state import PAUSED_KEY
 from wanger_study.domain.enums import RunStatus
@@ -39,6 +41,7 @@ from wanger_study.services.dedup import DedupService
 from wanger_study.services.inbox import InboxService
 from wanger_study.services.ingest import HealthSnapshot, IngestService
 from wanger_study.services.membership import MembershipService
+from wanger_study.services.mother import MotherFeed
 from wanger_study.services.notices import NoticeSender, NoticeService
 from wanger_study.services.opportunities import OpportunityService
 from wanger_study.services.personal import PersonalService
@@ -74,6 +77,7 @@ class RunSummary:
     publish: dict[str, Any] = field(default_factory=dict)
     notices: dict[str, Any] = field(default_factory=dict)
     users: dict[str, Any] = field(default_factory=dict)
+    mother: dict[str, Any] = field(default_factory=dict)
     errors: list[str] = field(default_factory=list)
 
     def as_dict(self) -> dict[str, Any]:
@@ -88,6 +92,7 @@ class RunSummary:
             "publish": self.publish,
             "notices": self.notices,
             "users": self.users,
+            "mother": self.mother,
             "errors": self.errors,
         }
 
@@ -105,6 +110,7 @@ class Deps:
     limiter: RateLimiter
     out: Callable[[str], None] = print
     ai: AIProvider | None = None  # None: no key, posts keep the source's own words
+    mother: MotherBot | None = None  # None: no mother bot is set
     owner_id: int | None = None
     admin_ids: frozenset[int] = frozenset()
     sleep: Callable[[float], Awaitable[None]] = asyncio.sleep  # spacing of the AI calls
@@ -127,6 +133,7 @@ class Pipeline:
         self.ingest = IngestService(
             deps.config, deps.fetcher, deps.robots, self.dedup, self.opportunities
         )
+        self.mother = MotherFeed(deps.config, deps.mother)
         guard = StudyGuard(deps.config)
         self.ai = AIStage(deps.config, deps.ai, guard, deps.sleep)
         active = self.ai.active
@@ -225,6 +232,7 @@ class Pipeline:
         await self._stage(ctx, "publish", self._publish_stage, summary)
         await self._stage(ctx, "notices", self._notice_stage, summary)
         await self._stage(ctx, "personal", self._personal_stage, summary)
+        await self._stage(ctx, "mother", self._mother_stage, summary)
 
     async def _stage(
         self, ctx: RunContext, name: str, fn: Callable[..., Any], summary: RunSummary
@@ -264,6 +272,10 @@ class Pipeline:
                 return
             report = await self.personal.run(repos, ctx, self.deps.target)
         summary.users["reminders"] = report.as_dict()
+
+    async def _mother_stage(self, ctx: RunContext, summary: RunSummary) -> None:
+        async with self._sessions() as session:
+            summary.mother = await self.mother.run(Repositories(session), ctx, self.deps.target.key)
 
     async def listen(self, seconds: float, busy: asyncio.Lock) -> None:
         """The server's loop between the runs: answer users at once, and the admins whenever no
