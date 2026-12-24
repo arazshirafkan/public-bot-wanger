@@ -34,6 +34,7 @@ from wanger_rapnews.intelligence.items import ItemRef, describe
 from wanger_rapnews.intelligence.rap import RapIntel, item_urls
 from wanger_rapnews.intelligence.status import StatusService
 from wanger_rapnews.ports import Clock
+from wanger_rapnews.processing.classify import KeywordSet
 from wanger_rapnews.processing.facts import CheckedFacts, check_facts, still_quoted
 from wanger_rapnews.processing.similarity import name_key
 from wanger_rapnews.storage.db import Database
@@ -63,6 +64,8 @@ class FactsService:
         self._status = status
         #: Phase 4: release evidence of the works an item names (D-40)
         self._rap = rap
+        #: D-57: words that say a work is still to come (config/classification.yaml)
+        self._upcoming = KeywordSet.of(cfg.classification.upcoming)
 
     async def run(self, ref: ItemRef, *, edit: str | None = None) -> str:
         """The ``intel`` / ``article_intel`` job of one member (``edit``: D-56, a source edit —
@@ -115,7 +118,9 @@ class FactsService:
             return "failed:blocked"
         except AIFailed:
             raise RetryLater("ai_failed", delay=cfg.facts_retry_minutes * 60) from None
-        checked = check_facts(output, text, rumor_in_text=item.rumor, cfg=cfg)
+        checked = check_facts(
+            output, text, rumor_in_text=item.rumor, cfg=cfg, upcoming=self._upcoming
+        )
         now = self._clock.now()
         async with self._db.tx() as repos:
             member = await repos.events.member(member_id)

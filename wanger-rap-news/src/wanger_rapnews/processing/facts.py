@@ -22,6 +22,7 @@ from wanger_rapnews.ai.provider import FactsOutput, FactWork
 from wanger_rapnews.config.models import IntelligenceConfig
 from wanger_rapnews.enums import ClaimKind, ClaimSlot, EntityRole, Stance, WorkKind
 from wanger_rapnews.processing.claims import claim_key, value_key
+from wanger_rapnews.processing.classify import KeywordSet
 from wanger_rapnews.processing.normalize import tokens
 
 #: a quote shorter than this many words proves nothing
@@ -137,9 +138,23 @@ class CheckedFacts:
         }
 
 
+def coming_words(quote: str, upcoming: KeywordSet | None) -> list[str]:
+    """D-57: the words of ``upcoming`` in a quote (the work is still to come)."""
+    if upcoming is None:
+        return []
+    return upcoming.found([tokens(quote, zwnj=""), tokens(quote, zwnj=" ")])
+
+
 def check_facts(
-    output: FactsOutput, text: str, *, rumor_in_text: bool, cfg: IntelligenceConfig
+    output: FactsOutput,
+    text: str,
+    *,
+    rumor_in_text: bool,
+    cfg: IntelligenceConfig,
+    upcoming: KeywordSet | None = None,
 ) -> CheckedFacts:
+    """``upcoming`` (D-57): words that say a work is still to come; a quote with one of them
+    is never a release that happened (the AI's reading is dropped, never turned around)."""
     source = _Text.of(text)
     dropped: list[str] = []
     artists: list[tuple[str, EntityRole]] = []
@@ -174,7 +189,7 @@ def check_facts(
         if (
             release := _release(
                 title, work, source, single=len(kept_works) == 1, hedged=rumor_in_text,
-                dropped=dropped,
+                dropped=dropped, upcoming=upcoming,
             )
         )
         is not None
@@ -188,6 +203,11 @@ def check_facts(
         if len(_words(quote)) < MIN_QUOTE_WORDS or not source.has(quote):
             dropped.append(f"quote not in text: {claim.kind.value}:{claim.slot.value}")
             continue
+        if claim.kind is ClaimKind.RELEASE and claim.slot is ClaimSlot.HAPPENED:
+            coming = coming_words(quote, upcoming)
+            if coming:  # D-57: «آلبوم به‌زودی منتشر می‌شود» is not a release that happened
+                dropped.append(f"release quote says it is coming: {coming[0]}")
+                continue
         value = claim.value.strip() if claim.value and claim.value.strip() else None
         if claim.slot is ClaimSlot.HAPPENED:
             value = None
@@ -240,6 +260,7 @@ def _release(
     single: bool,
     hedged: bool,
     dropped: list[str],
+    upcoming: KeywordSet | None = None,
 ) -> CheckedRelease | None:
     """The release details of one work, each inside the work's own verbatim quote."""
     asked = (
@@ -278,9 +299,15 @@ def _release(
                 out.append(kept)
         return tuple(out)
 
+    status = work.status
+    # the work's own title is not a word about its time («Soon», «به‌زودی» as a name)
+    coming = coming_words(quote.replace(title, " "), upcoming) if status == "released" else []
+    if coming:  # D-57: the AI read «released», its own quote says the work is still to come
+        dropped.append(f"released, but the quote says it is coming ({coming[0]}): {title[:40]}")
+        status = None
     release = CheckedRelease(
         title=title,
-        status=work.status,
+        status=status,
         release_date=inside(work.release_date, "release date"),
         featured=names(work.featured, "featured"),
         producers=names(work.producers, "producer"),

@@ -37,15 +37,19 @@ from tests.integration.test_rap import diss_facts, star, start
 from wanger_rapnews.ai.fake import FakeAIProvider
 from wanger_rapnews.ai.provider import (
     AIFailed,
+    FactArtist,
     FactClaim,
+    FactsOutput,
+    FactWork,
     RewriteOutput,
     SensitiveOutput,
     TranslateOutput,
 )
 from wanger_rapnews.config.models import AppConfig
-from wanger_rapnews.enums import ClaimKind, ClaimSlot
+from wanger_rapnews.enums import ClaimKind, ClaimSlot, EntityRole, WorkKind
 from wanger_rapnews.storage.db import Database
 from wanger_rapnews.storage.models import (
+    Album,
     Claim,
     Diss,
     Event,
@@ -859,3 +863,29 @@ async def test_a_diss_keeps_its_claim_when_an_edit_takes_its_quote(
     claims = {c.id for c in await rows(h, Claim)}
     (diss,) = await rows(h, Diss)
     assert diss.claim_id is None or diss.claim_id in claims
+
+
+# ------------------------------------------------- D-57: a work still to come is not «released»
+async def test_a_coming_album_the_ai_calls_released_is_not(
+    hd: Harness, fake: FakeAIProvider
+) -> None:
+    h = hd
+    said = "آلبوم «سکوت» از هیچ‌کس به‌زودی منتشر می‌شود"
+    fake.vectors = {"سکوت": SAME}
+    fake.outputs["extract_facts"] = FactsOutput(
+        artists=[FactArtist(name="هیچ‌کس", role=EntityRole.MAIN)],
+        works=[
+            FactWork(
+                title="سکوت", kind=WorkKind.ALBUM, artist="هیچ‌کس", status="released", quote=said
+            )
+        ],
+        claims=[release(said)],
+    )
+    await h.deliver(h.u.post(h.source(), 1, text=said + " و همه منتظرند"))
+    await h.run()
+    await h.collect()
+    (album,) = await rows(h, Album)
+    assert album.status != "released" and not (album.facts or {}).get("evidence")
+    assert await rows(h, Claim) == []  # «منتشر شد» is not what the source said
+    (found,) = [log.context for log in await rows(h, SystemLog) if log.event == "facts"]
+    assert any("coming" in d for d in found["found"]["dropped"]), found

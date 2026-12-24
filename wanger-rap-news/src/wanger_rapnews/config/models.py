@@ -874,6 +874,9 @@ class ClassificationConfig(_Strict):
     sensitive: dict[str, SensitiveTopic] = Field(default_factory=dict)
     rumor: list[str] = Field(default_factory=list)
     hedge: list[str] = Field(default_factory=list)
+    #: D-57: a work still to come («به‌زودی», soon, скоро): a release quote with one of these
+    #: never makes the work «released» (nor a release claim «happened»)
+    upcoming: list[str] = Field(default_factory=list)
     categories: dict[Category, list[str]] = Field(default_factory=dict)
     #: rap / hip-hop words in every language (the TOPIC signal of the relevance filter,
     #: D-19); the scene words (context, artists) are in config/languages.yaml (D-26)
