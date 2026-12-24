@@ -10,6 +10,7 @@ import httpx
 from wanger_gaming.adapters.http.fetcher import SafeFetcher
 from wanger_gaming.adapters.http.robots import RobotsChecker
 from wanger_gaming.adapters.http.ssrf import SystemResolver, UrlGuard
+from wanger_gaming.adapters.igdb import IgdbCalendar
 from wanger_gaming.adapters.telegram.client import TelegramClient
 from wanger_gaming.ai.gemini import GeminiProvider
 from wanger_gaming.ai.prompts import PromptLibrary
@@ -44,6 +45,17 @@ def feed_client(config: AppConfig) -> httpx.AsyncClient:
         follow_redirects=False,  # every redirect hop goes through the SSRF guard
         limits=httpx.Limits(max_connections=http.concurrency * 2),
     )
+
+
+def calendar_source(
+    settings: Settings, config: AppConfig, client: httpx.AsyncClient
+) -> IgdbCalendar | None:
+    """None without the owner's credentials or with the source switched off."""
+    ident, secret = settings.igdb_client_id, settings.igdb_client_secret
+    source = config.source("igdb")
+    if ident is None or secret is None or source is None or not source.active:
+        return None
+    return IgdbCalendar(client, ident, secret, config.pipeline.calendar)
 
 
 def safe_fetcher(config: AppConfig, client: httpx.AsyncClient) -> SafeFetcher:
@@ -122,6 +134,7 @@ async def build(
                 limiter=IntervalRateLimiter(config.pipeline.publish.min_interval_seconds),
                 out=out,
                 ai=ai,
+                calendar=calendar_source(settings, config, ai_http),
                 owner_id=settings.owner_id,
                 admin_ids=settings.admin_id_set,
             )

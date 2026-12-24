@@ -335,6 +335,45 @@ sources:
     priority: 50
     rss_url: https://rss.stopgame.ru/rss_news.xml
 
+  # ------------------------------------------------------------------ documented APIs (Phase 4)
+  - id: gamerpower
+    name: GamerPower
+    domain: gamerpower.com
+    country: INT
+    language: en
+    source_type: specialized_media
+    transport: api
+    owner_group: gamerpower
+    scope: gaming
+    reliability_score: 80
+    priority: 62
+    rate_limit: {min_fetch_interval_minutes: 60, max_new_items_per_hour: 5}
+    api_config:
+      adapter: gamerpower
+      url: https://www.gamerpower.com/api/giveaways?type=game
+      permission: >-
+        https://www.gamerpower.com/api-read ("free for both personal and commercial use", with an
+        active link back), read 2026-12-24
+    notes: free games of the big stores only; every post links to GamerPower, as its terms ask
+  - id: igdb
+    name: IGDB
+    domain: igdb.com
+    country: INT
+    language: en
+    source_type: specialized_media
+    transport: api
+    owner_group: igdb
+    scope: gaming
+    reliability_score: 78
+    priority: 50
+    api_config:
+      adapter: igdb
+      url: https://api.igdb.com/v4/games
+      permission: >-
+        https://api-docs.igdb.com ("free for non-commercial usage under the terms of the Twitch
+        Developer Service Agreement"), read 2026-12-24
+    notes: release calendar; works only with the owner's own Twitch client id and secret
+
   # ------------------------------------------------------------------ Persian candidates
   - id: zoomg
     name: زومجی

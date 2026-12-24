@@ -12,6 +12,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any, Protocol
 
 from wanger_gaming.adapters.http.fetcher import FetchResult
+from wanger_gaming.domain.offers import CalendarEntry
 
 
 class Clock(Protocol):
@@ -27,6 +28,10 @@ class FeedFetcher(Protocol):
     async def fetch(
         self, url: str, *, etag: str | None = None, last_modified: str | None = None
     ) -> FetchResult: ...
+
+
+class CalendarSource(Protocol):
+    async def upcoming(self, now: datetime) -> list[CalendarEntry]: ...
 
 
 class BotApi(Protocol):

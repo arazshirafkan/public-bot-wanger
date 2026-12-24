@@ -87,3 +87,15 @@ Sites of one company count as one independent source (used from Phase 3). Found 
 
 **Not confirmed by a source, please check:** `webedia` for 3DJuegos, GameStar and JeuxVideo.com, the
 owner of Game Developer, `future` for PC Gamer, `el-espanol` for Vandal and `zoomit` for Zoomg.
+
+## APIs of Phase 4 (checked 2026-12-24)
+
+| API | Used | Live result | Terms and robots.txt |
+|---|---|---|---|
+| [GamerPower](https://www.gamerpower.com/api-read) | yes, free games | 23 of 23 readable sources ok in this run; 6 offers left after our filter | free, no key, also commercial, active link back, at most 10 requests/s. robots.txt: `Disallow: /api/*` (ADR-028) |
+| [IGDB](https://api-docs.igdb.com) | yes, calendar | **not tested**: needs the owner's Twitch client | free for non-commercial use, 4 requests/s. No robots.txt (404) |
+| [CheapShark](https://apidocs.cheapshark.com) | no | answered | robots.txt closes `/api/1.0/`; its redirect (affiliate) links are required |
+| Wikidata | no | timeout (60 s) | robots.txt closes `/sparql` |
+| RAWG | no | not tried | key; hobby use, no redistribution |
+| IsThereAnyDeal | no | not tried | new app registrations paused |
+| Steam and Epic store endpoints | no | — | undocumented |

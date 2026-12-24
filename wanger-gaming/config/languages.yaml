@@ -33,7 +33,7 @@ languages:
     certain: [رسما, رسماً, "به طور رسمی", "تأیید کرد", "تأیید شد", قطعی, قطعا, قطعاً]
     min_share: 0.4
     required_any: "یپچژگک"
-    labels: {platform: پلتفرم, release: انتشار, source: منبع, status: وضعیت, official: رسمی, report: گزارش, rumor: شایعه, differs: گزارش‌ها متفاوت‌اند, denies: تکذیب}
+    labels: {platform: پلتفرم, release: انتشار, source: منبع, status: وضعیت, official: رسمی, report: گزارش, rumor: شایعه, differs: گزارش‌ها متفاوت‌اند, denies: تکذیب, calendar: بازی‌های این هفته}
     hashtags: {Gaming: گیم, MobileGaming: بازی_موبایل}
     platform_names: {Mobile: موبایل}
     notes: "Fluent news Persian with correct half-spaces (ZWNJ), Persian ی and ک. Persian or Latin digits; decimals as ۱٫۵, thousands as ۱٬۲۵۰. Keep Gregorian dates, never convert to the Jalali calendar."
@@ -57,7 +57,7 @@ languages:
     certain: [official*, confirm*, unconfirmed]
     common_words: [the, a, an, and, of, to, in, is, for, with, "on", that, will, by, its, it, has, from, at, as, are]
     min_share: 0.9
-    labels: {platform: Platforms, release: Release, source: Source, status: Status, official: Official, report: Report, rumor: Rumor, differs: Reports differ, denies: denied}
+    labels: {platform: Platforms, release: Release, source: Source, status: Status, official: Official, report: Report, rumor: Rumor, differs: Reports differ, denies: denied, calendar: Game releases this week}
     hashtags: {}
     notes: ""
   ru:
@@ -80,7 +80,7 @@ languages:
     certain: [официально, подтвердил*, подтверждено, подтверждён*, подтверждает]
     min_share: 0.4
     forbidden_chars: "іїєґ"
-    labels: {platform: Платформы, release: Релиз, source: Источник, status: Статус, official: Официально, report: Сообщение СМИ, rumor: Слух, differs: Данные расходятся, denies: опровергнуто}
+    labels: {platform: Платформы, release: Релиз, source: Источник, status: Статус, official: Официально, report: Сообщение СМИ, rumor: Слух, differs: Данные расходятся, denies: опровергнуто, calendar: Игровые релизы недели}
     hashtags: {Gaming: игры, MobileGaming: мобильные_игры}
     platform_names: {Mobile: Мобильные}
     notes: "Decimals with a comma (1,5), thousands with a space (1 250)."
@@ -104,7 +104,7 @@ languages:
     min_share: 0.4
     required_any: "يةىأإ"
     forbidden_chars: "پچژگ"
-    labels: {platform: المنصات, release: الإصدار, source: المصدر, status: الحالة, official: رسمي, report: تقرير, rumor: شائعة, differs: تقارير متباينة, denies: نفي}
+    labels: {platform: المنصات, release: الإصدار, source: المصدر, status: الحالة, official: رسمي, report: تقرير, rumor: شائعة, differs: تقارير متباينة, denies: نفي, calendar: إصدارات الألعاب هذا الأسبوع}
     hashtags: {Gaming: ألعاب, MobileGaming: ألعاب_الجوال}
     platform_names: {Mobile: الجوال}
     notes: "Modern Standard Arabic. Use the digits 0-9; decimals as 1.5, thousands as 1,250. Gregorian month names (يناير، فبراير)."
@@ -128,7 +128,7 @@ languages:
     certain: [官方, 确认, 证实, 正式]
     min_share: 0.25
     forbidden_chars: "這個們來時會說為國發與戰遊戲開關於對應該給從電腦灣種類樂團隊體驗還將過後裡麼讓點實現們見觀"
-    labels: {platform: 平台, release: 发售, source: 来源, status: 状态, official: 官方, report: 报道, rumor: 传闻, differs: 报道不一, denies: 否认}
+    labels: {platform: 平台, release: 发售, source: 来源, status: 状态, official: 官方, report: 报道, rumor: 传闻, differs: 报道不一, denies: 否认, calendar: 本周发售的游戏}
     hashtags: {Gaming: 游戏, MobileGaming: 手机游戏}
     platform_names: {Mobile: 手机}
     notes: "Simplified characters only. Always write numbers with the digits 0-9 (120万, 1.5亿, 2027年2月), never with Chinese numerals."
@@ -150,7 +150,7 @@ languages:
     certain: [rasman, tasdiqladi, tasdiqlandi]
     common_words: [va, bu, uchun, bilan, ham, bir, "o‘yin*", "o'yin*", yangi, deb, esa, haqida, bo‘yicha, "bo'yicha", keyin, qilindi, "bo‘ladi", "bo'ladi", tomonidan, yil, yilda, yilning, ko‘ra, "ko'ra", chiqadi, uning, ishlab]
     min_share: 0.9
-    labels: {platform: Platformalar, release: Chiqish sanasi, source: Manba, status: Holati, official: Rasmiy, report: Xabar, rumor: Mish-mish, differs: Xabarlar farq qiladi, denies: rad etilgan}
+    labels: {platform: Platformalar, release: Chiqish sanasi, source: Manba, status: Holati, official: Rasmiy, report: Xabar, rumor: Mish-mish, differs: Xabarlar farq qiladi, denies: rad etilgan, calendar: Shu hafta chiqadigan o‘yinlar}
     hashtags: {Gaming: oyinlar, MobileGaming: mobil_oyinlar}
     platform_names: {Mobile: Mobil}
     notes: "Latin alphabet only (o‘, g‘, sh, ch), never Cyrillic. Decimals with a comma, thousands with a space."
@@ -174,7 +174,7 @@ languages:
     common_words: [el, la, los, las, de, que, en, un, una, con, para, por, se, del, es, y, su, al, ha]
     min_share: 0.9
     forbidden_chars: "ãõç"
-    labels: {platform: Plataformas, release: Lanzamiento, source: Fuente, status: Estado, official: Oficial, report: Informe, rumor: Rumor, differs: Informes contradictorios, denies: desmentido}
+    labels: {platform: Plataformas, release: Lanzamiento, source: Fuente, status: Estado, official: Oficial, report: Informe, rumor: Rumor, differs: Informes contradictorios, denies: desmentido, calendar: Lanzamientos de juegos de la semana}
     hashtags: {Gaming: videojuegos, MobileGaming: juegos_móviles}
     platform_names: {Mobile: Móviles}
     notes: "Decimals with a comma (1,5), thousands with a dot (1.250). 1 billion = mil millones."
@@ -198,7 +198,7 @@ languages:
     min_share: 0.4
     required_any: "іїє"
     forbidden_chars: "ыэъё"
-    labels: {platform: Платформи, release: Реліз, source: Джерело, status: Статус, official: Офіційно, report: Повідомлення ЗМІ, rumor: Чутка, differs: Дані різняться, denies: спростовано}
+    labels: {platform: Платформи, release: Реліз, source: Джерело, status: Статус, official: Офіційно, report: Повідомлення ЗМІ, rumor: Чутка, differs: Дані різняться, denies: спростовано, calendar: Ігрові релізи тижня}
     hashtags: {Gaming: ігри, MobileGaming: мобільні_ігри}
     platform_names: {Mobile: Мобільні}
     notes: "Decimals with a comma (1,5), thousands with a space (1 250). Ukrainian, not Russian."
@@ -221,7 +221,7 @@ languages:
     certain: [officiellement, confirme, confirmé, confirmée, "a confirmé"]
     common_words: [le, la, les, des, un, une, et, est, pour, avec, dans, du, sur, que, de, en, au, sera, a, "l’*", "l'*"]
     min_share: 0.9
-    labels: {platform: Plateformes, release: Sortie, source: Source, status: Statut, official: Officiel, report: Selon la presse, rumor: Rumeur, differs: Informations divergentes, denies: démenti}
+    labels: {platform: Plateformes, release: Sortie, source: Source, status: Statut, official: Officiel, report: Selon la presse, rumor: Rumeur, differs: Informations divergentes, denies: démenti, calendar: Les sorties jeux de la semaine}
     hashtags: {Gaming: jeuxvidéo, MobileGaming: jeux_mobiles}
     platform_names: {Mobile: Mobile}
     notes: "Decimals with a comma (1,5), thousands with a space (1 250). 1 billion = 1 milliard."
@@ -243,7 +243,7 @@ languages:
     certain: [resmi, dikonfirmasi, mengonfirmasi, memastikan]
     common_words: [yang, dan, di, untuk, dengan, ini, itu, akan, dari, pada, dalam, adalah, telah, ke, oleh, sebagai, juga]
     min_share: 0.9
-    labels: {platform: Platform, release: Rilis, source: Sumber, status: Status, official: Resmi, report: Laporan, rumor: Rumor, differs: Laporan berbeda, denies: dibantah}
+    labels: {platform: Platform, release: Rilis, source: Sumber, status: Status, official: Resmi, report: Laporan, rumor: Rumor, differs: Laporan berbeda, denies: dibantah, calendar: Gim yang rilis pekan ini}
     hashtags: {Gaming: game, MobileGaming: game_mobile}
     platform_names: {Mobile: Mobile}
     notes: "Decimals with a comma (1,5), thousands with a dot (1.250)."
@@ -266,7 +266,7 @@ languages:
     certain: [offiziell, bestätigt, bestätigte, bestätigten]
     common_words: [der, die, das, und, ist, für, mit, ein, eine, auf, von, den, im, nicht, wird, zu, des, dem, am, sich, es]
     min_share: 0.9
-    labels: {platform: Plattformen, release: Release, source: Quelle, status: Status, official: Offiziell, report: Bericht, rumor: Gerücht, differs: Unterschiedliche Angaben, denies: dementiert}
+    labels: {platform: Plattformen, release: Release, source: Quelle, status: Status, official: Offiziell, report: Bericht, rumor: Gerücht, differs: Unterschiedliche Angaben, denies: dementiert, calendar: Spiele-Releases der Woche}
     hashtags: {Gaming: Videospiele, MobileGaming: Handyspiele}
     platform_names: {Mobile: Mobil}
     notes: "Decimals with a comma (1,5), thousands with a dot (1.250). 1 billion = 1 Milliarde."
@@ -289,7 +289,7 @@ languages:
     common_words: [o, a, os, as, de, que, em, um, uma, com, para, por, do, da, "no", na, não, é, e, será]
     min_share: 0.9
     forbidden_chars: "ñ¿¡"
-    labels: {platform: Plataformas, release: Lançamento, source: Fonte, status: Status, official: Oficial, report: Relato, rumor: Rumor, differs: Relatos divergentes, denies: desmentido}
+    labels: {platform: Plataformas, release: Lançamento, source: Fonte, status: Status, official: Oficial, report: Relato, rumor: Rumor, differs: Relatos divergentes, denies: desmentido, calendar: Lançamentos de jogos da semana}
     hashtags: {Gaming: videogames, MobileGaming: jogos_mobile}
     platform_names: {Mobile: Celular}
     notes: "Brazilian Portuguese. Decimals with a comma (1,5), thousands with a dot (1.250). 1 billion = 1 bilhão."
@@ -312,7 +312,7 @@ languages:
     certain: [resmen, "resmî olarak", "resmi olarak", doğruladı, doğrulandı]
     common_words: [ve, bir, bu, için, ile, da, de, olarak, çok, daha, yeni, oyun*, yıl*, tarafından, olan, sonra, göre, çıkacak]
     min_share: 0.9
-    labels: {platform: Platformlar, release: Çıkış, source: Kaynak, status: Durum, official: Resmî, report: Haber, rumor: Söylenti, differs: Haberler farklı, denies: yalanlandı}
+    labels: {platform: Platformlar, release: Çıkış, source: Kaynak, status: Durum, official: Resmî, report: Haber, rumor: Söylenti, differs: Haberler farklı, denies: yalanlandı, calendar: Bu hafta çıkan oyunlar}
     hashtags: {Gaming: oyun, MobileGaming: mobil_oyun}
     platform_names: {Mobile: Mobil}
     notes: "Decimals with a comma (1,5), thousands with a dot (1.250), percent before the number (%25)."

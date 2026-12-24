@@ -28,9 +28,10 @@ from wanger_gaming.domain import admin_settings
 from wanger_gaming.domain.admin_settings import AdminState
 from wanger_gaming.domain.enums import PublishMode, RunStatus
 from wanger_gaming.domain.server import alive
-from wanger_gaming.ports import BotApi, Clock, FeedFetcher, RateLimiter, RunLock
+from wanger_gaming.ports import BotApi, CalendarSource, Clock, FeedFetcher, RateLimiter, RunLock
 from wanger_gaming.services.ai_stage import BaseTextStage
 from wanger_gaming.services.budget import AICaller
+from wanger_gaming.services.calendar import CalendarService
 from wanger_gaming.services.commands import CommandService
 from wanger_gaming.services.context import RunContext
 from wanger_gaming.services.dedup import DedupService
@@ -98,6 +99,7 @@ class Deps:
     ai_sleep: Callable[[float], Awaitable[None]] = asyncio.sleep
     owner_id: int | None = None
     admin_ids: frozenset[int] = frozenset()
+    calendar: CalendarSource | None = None
 
 
 async def seed(repos: Repositories, config: AppConfig, clock: Clock) -> dict[str, int]:
@@ -128,6 +130,7 @@ class Pipeline:
         self.delivery = DeliveryService(config, self.publisher, deps.limiter, rules)
         self.base_texts = BaseTextStage(config, rules)
         self.translator = TranslateStage(config, rules)
+        self.calendar = CalendarService(config, deps.calendar, rules)
         self.review = ReviewService(config, self.base_texts, self.delivery, rules, self.languages)
         commands = CommandService(
             config, deps.config, self.review, deps.target, rules, self.languages
@@ -216,6 +219,7 @@ class Pipeline:
             await self._load_state(repos, ctx)
         await self._stage(ctx, "inbox", self._inbox_stage, summary)
         await self._stage(ctx, "ingest", self._ingest_stage, summary)
+        await self._stage(ctx, "calendar", self._calendar_stage, summary)
         await self._stage(ctx, "queue", self._queue_stage, summary)
         if self.ai_on:
             await self._stage(ctx, "ai", self._ai_stage, summary)
@@ -259,6 +263,7 @@ class Pipeline:
             await repos.posts.empty_texts_before(texts)
             await repos.ai_runs.delete_before(texts)
             await repos.stories.forget_before(texts)
+            await repos.offers.delete_before(texts)
             await repos.updates.delete_before(now - timedelta(days=cfg.log_days))
             await repos.settings.set(RETENTION_KEY, today, now)
             await repos.commit()
@@ -300,6 +305,15 @@ class Pipeline:
                     ctx.count(status, report.counts[status])
             if not report.ok:
                 ctx.error(f"source {fetch.source.id}: {(report.error or '')[:150]}")
+
+    async def _calendar_stage(self, ctx: RunContext, summary: RunSummary) -> None:
+        async with self._sessions() as session:
+            repos = Repositories(session)
+            entries = await self.calendar.refresh(repos, ctx)
+            if entries is not None:
+                ctx.count("calendar_entries", entries)
+            if self.ai_on and await self.calendar.weekly(repos, ctx, self.languages):
+                ctx.count("weekly_calendar")
 
     async def _inbox_stage(self, ctx: RunContext, summary: RunSummary) -> None:
         """Buttons and commands first: a decision or a changed setting counts in this run."""

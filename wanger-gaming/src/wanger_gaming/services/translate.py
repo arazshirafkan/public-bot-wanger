@@ -117,6 +117,8 @@ class TranslateStage:
             base = await repos.texts.base(delivery.base_text_id)
             assert base is not None  # a foreign key
             stored = await repos.texts.translation(base.id, delivery.language, version)
+            if stored is None and base.origin == "rules":  # made without the AI
+                stored = await repos.texts.approved(base.id, delivery.language)
             if stored is None:
                 to_make.append(Work(delivery, article, base))
             elif stored.status == "unchecked":
