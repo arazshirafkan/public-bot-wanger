@@ -225,8 +225,11 @@ class GamingFile(StrictModel):
 
 LABELS = frozenset({"platform", "release", "source", "status", "official", "report", "rumor"}) | {
     "calendar",
+    "daily",
     "differs",
     "denies",
+    "trending",
+    "weekly",
 }
 DATE_SHAPES = frozenset({"ymd", "ym", "md", "m", "y", "yq"})
 
@@ -342,6 +345,33 @@ class ReviewConfig(StrictModel):
     preview_chars: int = Field(default=2200, ge=300, le=3000)
 
 
+class RuleWhen(StrictModel):
+    """Every condition given must hold; within one, any value is enough."""
+
+    events: list[EventType] = []
+    sources: list[str] = []
+    series: list[str] = []  # ids of gaming.yaml
+    publishers: list[str] = []
+    words: list[str] = []  # whole words or phrases of the title
+
+
+class EditorialRule(StrictModel):
+    id: str = Field(pattern=r"^[a-z0-9][a-z0-9_-]{1,40}$")
+    when: RuleWhen
+    #: skip = left out | hold = waits in /pending | review = a card. No action publishes anything.
+    action: Literal["skip", "hold", "review"] | None = None
+    importance: int = Field(default=0, ge=-50, le=50)
+    note: str = ""
+
+    @model_validator(mode="after")
+    def _useful(self) -> EditorialRule:
+        if not any(self.when.model_dump().values()):
+            raise ValueError(f"rule {self.id}: at least one condition is needed")
+        if self.action is None and self.importance == 0:
+            raise ValueError(f"rule {self.id}: it does nothing")
+        return self
+
+
 class EditorialFile(StrictModel):
     version: int = 1
     #: auto = published when every check passes | semi = a human approves | manual = held
@@ -354,6 +384,9 @@ class EditorialFile(StrictModel):
     #: how much an event type matters (0-100), for the order of the queues
     event_weights: dict[EventType, int] = {}
     default_event_weight: int = Field(default=50, ge=0, le=100)
+    rules: list[EditorialRule] = []
+    #: at most this many items of a kind in 24 hours, unless one is important
+    daily_limits: dict[EventType, int] = {}
 
     def mode_for(self, event: EventType) -> Mode:
         return self.modes.get(event, self.default_mode)
@@ -567,6 +600,9 @@ class PublishConfig(StrictModel):
     min_interval_seconds: float = Field(default=3, ge=0)
     max_attempts: int = Field(default=3, ge=1, le=10)
     message_limit: int = Field(default=4096, ge=200, le=4096)
+    #: posts between these hours of the channel's own time zone make no sound; breaking news does
+    quiet_from: int | None = Field(default=23, ge=0, le=23)
+    quiet_to: int = Field(default=8, ge=0, le=23)
     link_preview: bool = False
     #: a claim older than this is a crashed send: marked uncertain, never re-sent
     claim_ttl_minutes: int = Field(default=15, ge=1)
@@ -596,6 +632,47 @@ class WorkerConfig(StrictModel):
     heartbeat_seconds: float = Field(default=60, ge=10)
     #: scheduled Actions runs stand by while the heartbeat is younger than this
     fallback_after_minutes: float = Field(default=5, gt=0)
+    dashboard: bool = True  # served only when WANGER_GAMING_DASHBOARD_TOKEN is set
+    #: inside the container; deploy/ publishes the port on 127.0.0.1 only
+    dashboard_host: str = "0.0.0.0"  # noqa: S104
+    dashboard_port: int = Field(default=8080, ge=1024, le=65535)
+
+
+class BreakingConfig(StrictModel):
+    """🚨: rare on purpose (domain/breaking.py)."""
+
+    enabled: bool = True
+    min_importance: int = Field(default=82, ge=50, le=100)
+    event_thresholds: dict[EventType, int] = {}
+    max_age_hours: float = Field(default=3, gt=0)
+    max_per_hour: int = Field(default=2, ge=0)
+    max_per_day: int = Field(default=6, ge=0)
+
+
+class TrendsConfig(StrictModel):
+    enabled: bool = True
+    baseline_days: int = Field(default=14, ge=2, le=60)
+    #: no trend before this many windows of history exist
+    min_history_windows: float = Field(default=2, ge=1)
+    min_stories: int = Field(default=4, ge=2)
+    min_ratio: float = Field(default=3, gt=1)
+    usual_floor: float = Field(default=0.5, gt=0)
+    max_shown: int = Field(default=5, ge=1, le=20)
+
+
+class DigestConfig(StrictModel):
+    """Hours of each language's own time zone (services/digest.py)."""
+
+    daily: bool = True
+    daily_hour: int = Field(default=21, ge=0, le=23)
+    daily_items: int = Field(default=7, ge=1, le=20)
+    daily_min_items: int = Field(default=4, ge=1)
+    weekly: bool = True
+    weekly_weekday: int = Field(default=7, ge=1, le=7)  # 7 = Sunday
+    weekly_hour: int = Field(default=19, ge=0, le=23)
+    weekly_items: int = Field(default=10, ge=1, le=20)
+    weekly_min_items: int = Field(default=6, ge=1)
+    min_importance: int = Field(default=0, ge=0, le=100)
 
 
 class PipelineConfig(StrictModel):
@@ -611,6 +688,9 @@ class PipelineConfig(StrictModel):
     stories: StoriesConfig = StoriesConfig()
     giveaways: GiveawayConfig = GiveawayConfig()
     calendar: CalendarConfig = CalendarConfig()
+    breaking: BreakingConfig = BreakingConfig()
+    trends: TrendsConfig = TrendsConfig()
+    digest: DigestConfig = DigestConfig()
     publish: PublishConfig = PublishConfig()
     locks: LockConfig = LockConfig()
     telegram: TelegramConfig = TelegramConfig()
@@ -642,6 +722,15 @@ class AppConfig(StrictModel):
         for entry in self.glossary.names:
             if unknown := set(entry.local) - set(self.languages.languages):
                 raise ValueError(f"glossary {entry.name}: unknown languages {sorted(unknown)}")
+        known = {
+            "sources": {s.id for s in self.sources.sources},
+            "series": {f.id for f in self.gaming.franchises},
+            "publishers": {p.id for p in self.gaming.publishers},
+        }
+        for rule in self.editorial.rules:
+            for name, ids in known.items():
+                if unknown := set(getattr(rule.when, name)) - ids:
+                    raise ValueError(f"rule {rule.id}: unknown {name} {sorted(unknown)}")
         return self
 
     @property

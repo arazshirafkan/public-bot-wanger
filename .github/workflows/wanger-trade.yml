@@ -109,6 +109,9 @@ jobs:
       WANGER_TRADE_GEMINI_API_KEY: ${{ secrets.WANGER_TRADE_GEMINI_API_KEY }}
       # optional, only when config/market_data.yaml switches CoinGecko on
       WANGER_TRADE_COINGECKO_API_KEY: ${{ secrets.WANGER_TRADE_COINGECKO_API_KEY }}
+      # optional: the mother bot's signed webhook
+      WANGER_TRADE_MOTHER_URL: ${{ secrets.WANGER_TRADE_MOTHER_URL }}
+      WANGER_TRADE_MOTHER_SECRET: ${{ secrets.WANGER_TRADE_MOTHER_SECRET }}
       # Public settings (not secrets): repository variables.
       WANGER_TRADE_OWNER_ID: ${{ vars.WANGER_TRADE_OWNER_ID }}
       WANGER_TRADE_ADMIN_IDS: ${{ vars.WANGER_TRADE_ADMIN_IDS }}

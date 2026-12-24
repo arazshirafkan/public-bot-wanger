@@ -24,6 +24,7 @@ from wanger_trade.ai.provider import AIBudgetExhausted, AIError, AIUnavailable
 from wanger_trade.config.models import AppConfig, ChannelConfig, LanguagePack
 from wanger_trade.db.repositories import Repositories
 from wanger_trade.db.tables import Article, Channel, Summary
+from wanger_trade.domain import breaking
 from wanger_trade.domain.chatref import ChatRef
 from wanger_trade.domain.enums import PostStatus, PublishMode, StoryRole, SummaryOrigin
 from wanger_trade.domain.finance_guard import FIGURE_EVENTS, FinanceGuard
@@ -131,7 +132,9 @@ class EditionService:
                     translated = texts.get(f"{article.id}:{edition.cfg.language}")
                     if translated is None or not translated.valid:
                         continue
-                text = await self._text(repos, edition, article, base, translated)
+                text = await self._text(
+                    repos, edition, article, base, translated, urgent=self._urgent(article, ctx)
+                )
                 if text is None:
                     continue
                 room -= 1
@@ -398,6 +401,9 @@ class EditionService:
             article.id in (c["a_article"], c["b_article"]) for c in story.contradictions
         )
 
+    def _urgent(self, article: Article, ctx: RunContext) -> bool:
+        return breaking.still(article.scores, ctx.now(), self._cfg.pipeline.breaking)
+
     async def _text(
         self,
         repos: Repositories,
@@ -405,10 +411,12 @@ class EditionService:
         article: Article,
         base: Summary,
         translated: Summary | None,
+        *,
+        urgent: bool,
     ) -> str | None:
         prefix = "" if edition.target.edition else f"🧪 {edition.cfg.name}"
         if edition.cfg.language == PERSIAN:
-            text = await self._posts.persian(repos, article)
+            text = await self._posts.persian(repos, article, breaking=urgent)
             return f"{esc(prefix)}\n\n{text}" if text and prefix else text
         assert translated is not None
         source = self._cfg.source(article.source_id)
@@ -431,6 +439,7 @@ class EditionService:
             confirmed=self._posts.confirmed(article),
             sources=story.independent_sources if story else 1,
             update=article.story_role == StoryRole.UPDATE.value,
+            breaking=urgent,
             source_name=self._posts.source_name(article),
             url=self._posts.link(article),
             prefix=prefix,

@@ -52,6 +52,8 @@ OVERRIDES: dict[str, Override] = {
         Override("min_importance", "حداقل اهمیت انتشار خودکار"),
         Override("max_posts", "حداکثر پست هر زبان در هر اجرا", 0, 30),
         Override("ai_calls", "حداکثر درخواست AI در هر اجرا", 0, 50),
+        Override("breaking", "خبر فوری 🚨", choices=("on", "off")),
+        Override("digest", "خلاصهٔ روزانه و هفتگی", choices=("on", "off")),
         Override("review_cards", "حداکثر کارت بررسی در هر اجرا", 0, 50),
     )
 }
@@ -111,6 +113,14 @@ def apply(config: AppConfig, state: AdminState) -> AppConfig:
         update={
             "publish": p.publish.model_copy(update=posts),
             "ai": p.ai.model_copy(update=changed(max_calls_per_run="ai_calls")),
+            "breaking": p.breaking.model_copy(
+                update={"enabled": o["breaking"] == "on"} if "breaking" in o else {}
+            ),
+            "digest": p.digest.model_copy(
+                update={"daily": o["digest"] == "on", "weekly": o["digest"] == "on"}
+                if "digest" in o
+                else {}
+            ),
         }
     )
     off = set(state.sources_off)

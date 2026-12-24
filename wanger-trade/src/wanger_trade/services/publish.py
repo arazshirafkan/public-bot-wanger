@@ -18,7 +18,7 @@ from __future__ import annotations
 
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Any
 
 from wanger_trade.adapters.telegram.client import (
@@ -30,6 +30,7 @@ from wanger_trade.adapters.telegram.client import (
 from wanger_trade.config.models import AppConfig
 from wanger_trade.db.repositories import Repositories, idempotency_key
 from wanger_trade.db.tables import Article, Channel, ProcessingJob, PublishedPost
+from wanger_trade.domain import breaking
 from wanger_trade.domain.chatref import ChatRef
 from wanger_trade.domain.enums import (
     PUBLISHED_LIKE,
@@ -143,6 +144,7 @@ class PublishReport:
     failed: int = 0
     uncertain: int = 0
     expired: int = 0
+    breaking: int = 0
     skipped: str | None = None
     errors: list[str] = field(default_factory=list)
 
@@ -153,6 +155,7 @@ class PublishReport:
             "failed": self.failed,
             "uncertain": self.uncertain,
             "expired": self.expired,
+            "breaking": self.breaking,
             "skipped": self.skipped,
         }
 
@@ -253,7 +256,14 @@ class PublishService:
                 await repos.commit()
                 continue
             lines = await prices(repos, ctx, article) if prices is not None else []
-            text = await self.build(repos, article, target, lines)
+            urgent = breaking.now_ok(
+                article.scores,
+                published_at=article.published_at,
+                now=ctx.now(),
+                sent_last_hour=await self._breaking_sent(repos, channel, target, ctx.now()),
+                cfg=self._cfg.pipeline.breaking,
+            )
+            text = await self.build(repos, article, target, lines, urgent)
             stop_reason = "no_persian_text" if text is None else self._unapproved(article)
             if text is None or stop_reason is not None:  # a human first
                 article.review_reason = stop_reason
@@ -264,13 +274,35 @@ class PublishService:
                 await repos.commit()
                 continue
             handled += 1
+            stored = {k: v for k, v in (article.scores or {}).items() if k != breaking.SENT}
+            if urgent:
+                stored[breaking.SENT] = ctx.now().isoformat()
+            article.scores = stored or article.scores
+            before = report.sent + report.previewed
             if target.mode is PublishMode.DRY_RUN:
                 await self._preview(repos, ctx, job, article, channel, text, report)
-                continue
-            stop = await self._publish_one(repos, ctx, target, job, article, channel, text, report)
+                stop = False
+            else:
+                stop = await self._publish_one(
+                    repos, ctx, target, job, article, channel, text, report
+                )
+            if urgent:
+                report.breaking += report.sent + report.previewed - before
             if stop:
                 break
         return report
+
+    @staticmethod
+    async def _breaking_sent(
+        repos: Repositories, channel: Channel, target: Target, now: datetime
+    ) -> int:
+        """How many posts carried the 🚨 in this channel in the last hour."""
+        dry = target.mode is PublishMode.DRY_RUN
+        status = PostStatus.DRY_RUN if dry else PostStatus.SENT
+        rows = await repos.posts.sent_articles(
+            channel.id, now - timedelta(hours=1), now + timedelta(minutes=1), status
+        )
+        return sum(1 for _, article in rows if (article.scores or {}).get(breaking.SENT))
 
     async def post_text(
         self,
@@ -329,9 +361,10 @@ class PublishService:
         article: Article,
         target: Target,
         prices: Sequence[str] = (),
+        urgent: bool = False,
     ) -> str | None:
         """The Persian post; without one the original headline, except in the main channel."""
-        persian = await self._posts.persian(repos, article, prices)
+        persian = await self._posts.persian(repos, article, prices, breaking=urgent)
         if persian is not None or target.role is ChannelRole.MAIN:
             return persian
         return self._posts.original(article)

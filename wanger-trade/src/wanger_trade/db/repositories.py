@@ -34,6 +34,7 @@ from wanger_trade.db.tables import (
     Summary,
     SystemLog,
     TelegramUpdate,
+    TrendingTopic,
 )
 from wanger_trade.domain.article import ArticleDraft
 from wanger_trade.domain.calendar import CalendarEvent
@@ -466,9 +467,54 @@ class ArticleRepo:
             f"{level.value}/{kind} duplicate of #{original_id}",
         )
 
-    async def status_counts(self) -> dict[str, int]:
+    async def status_counts(self, since: datetime | None = None) -> dict[str, int]:
         stmt = sa.select(Article.status, sa.func.count()).group_by(Article.status)
+        if since is not None:
+            stmt = stmt.where(Article.fetched_at >= since)
         return {status: int(count) for status, count in (await self.s.execute(stmt)).all()}
+
+    async def counts_by(self, column: str, since: datetime) -> dict[str, int]:
+        """New items since then by market | source | event, the most first. What the first read of
+        a feed stored (``baseline``) is not news."""
+        col = {"market": Article.market, "source": Article.source_id, "event": Article.event_type}[
+            column
+        ]
+        count = sa.func.count()
+        stmt = (
+            sa.select(col, count)
+            .where(
+                Article.fetched_at >= since,
+                Article.status != ArticleStatus.BASELINE.value,
+                col.is_not(None),
+            )
+            .group_by(col)
+            .order_by(count.desc(), col)
+        )
+        return {str(k): int(n) for k, n in (await self.s.execute(stmt)).all()}
+
+    async def forget_texts(self, before: datetime) -> int:
+        """Empty the feed bodies of old items; headline, link and summary stay."""
+        stmt = (
+            sa.update(Article)
+            .where(Article.fetched_at < before, Article.content_original != "")
+            .values(content_original="")
+            .returning(Article.id)
+        )
+        return len((await self.s.execute(stmt)).all())
+
+    async def human_decisions(self, since: datetime) -> dict[str, tuple[int, int]]:
+        """Per source: how many of its items a human approved and how many a human rejected."""
+        approved = sa.func.sum(sa.case((Article.approved_by.is_not(None), 1), else_=0))
+        by_human = Article.review_reason.startswith("rejected by ")
+        rejected = sa.func.sum(
+            sa.case((sa.and_(Article.status == ArticleStatus.REJECTED.value, by_human), 1), else_=0)
+        )
+        stmt = (
+            sa.select(Article.source_id, approved, rejected)
+            .where(Article.fetched_at >= since)
+            .group_by(Article.source_id)
+        )
+        return {sid: (int(a), int(r)) for sid, a, r in (await self.s.execute(stmt)).all()}
 
 
 def idempotency_key(article_id: int, channel_id: int) -> str:
@@ -580,6 +626,39 @@ class PostRepo:
             .order_by(PublishedPost.id)
         )
         return [int(i) for i in (await self.s.scalars(stmt)).all() if i is not None]
+
+    async def sent_articles(
+        self,
+        channel_id: int,
+        since: datetime,
+        until: datetime,
+        status: PostStatus = PostStatus.SENT,
+    ) -> list[tuple[PublishedPost, Article]]:
+        """The news posts of a channel in [since, until), in the order they were sent."""
+        at = sa.func.coalesce(PublishedPost.sent_at, PublishedPost.updated_at)
+        stmt = (
+            sa.select(PublishedPost, Article)
+            .join(Article, Article.id == PublishedPost.article_id)
+            .where(
+                PublishedPost.channel_id == channel_id,
+                PublishedPost.status == status.value,
+                at >= since,
+                at < until,
+            )
+            .order_by(at, PublishedPost.id)
+        )
+        return [(p, a) for p, a in (await self.s.execute(stmt)).all()]
+
+    async def sent_count(self, since: datetime) -> tuple[int, int]:
+        """Sent since then: (news in the main target, all other posts)."""
+        other = PublishedPost.article_id.is_(None)
+        stmt = (
+            sa.select(other, sa.func.count())
+            .where(PublishedPost.status == PostStatus.SENT.value, PublishedPost.sent_at >= since)
+            .group_by(other)
+        )
+        found = {bool(is_other): int(n) for is_other, n in (await self.s.execute(stmt)).all()}
+        return found.get(False, 0), found.get(True, 0)
 
     async def by_keys(self, keys: Sequence[str]) -> dict[str, PublishedPost]:
         if not keys:
@@ -794,8 +873,22 @@ class LogRepo:
             stmt = stmt.where(SystemLog.level.in_(list(levels)))
         return list((await self.s.scalars(stmt)).all())
 
+    async def purge(self, before: datetime) -> int:
+        stmt = sa.delete(SystemLog).where(SystemLog.created_at < before).returning(SystemLog.id)
+        return len((await self.s.execute(stmt)).all())
+
 
 # ------------------------------------------------------------------------------ Phase 2
+
+
+@dataclass(frozen=True, slots=True)
+class AIUsageRow:
+    operation: str
+    calls: int
+    failed: int
+    input_tokens: int
+    output_tokens: int
+    cost_usd: float
 
 
 class AIRunRepo:
@@ -814,6 +907,37 @@ class AIRunRepo:
         if charged_only:
             stmt = stmt.where(AIRun.status != "skipped")
         return int(await self.s.scalar(stmt) or 0)
+
+    async def usage(self, since: datetime) -> list[AIUsageRow]:
+        """Calls, failures, tokens and the estimated cost per operation."""
+        failed = sa.func.sum(sa.case((AIRun.status != "ok", 1), else_=0))
+        stmt = (
+            sa.select(
+                AIRun.operation,
+                sa.func.count(),
+                failed,
+                sa.func.sum(AIRun.input_tokens),
+                sa.func.sum(AIRun.output_tokens + AIRun.thinking_tokens),
+                sa.func.sum(AIRun.cost_usd),
+            )
+            .where(AIRun.started_at >= since, AIRun.status != "skipped")
+            .group_by(AIRun.operation)
+            .order_by(AIRun.operation)
+        )
+        return [
+            AIUsageRow(str(op), int(n), int(bad), int(tokens), int(out), float(cost))
+            for op, n, bad, tokens, out, cost in (await self.s.execute(stmt)).all()
+        ]
+
+    async def forget_texts(self, before: datetime) -> int:
+        """Drop the raw answers of old calls; their counts and costs stay."""
+        stmt = (
+            sa.update(AIRun)
+            .where(AIRun.started_at < before, AIRun.response_excerpt.is_not(None))
+            .values(response_excerpt=None)
+            .returning(AIRun.id)
+        )
+        return len((await self.s.execute(stmt)).all())
 
     async def recent(self, limit: int = 20) -> list[AIRun]:
         stmt = sa.select(AIRun).order_by(AIRun.id.desc()).limit(limit)
@@ -1140,6 +1264,15 @@ class UpdateRepo:
         )
         return list((await self.s.scalars(stmt)).all())
 
+    async def purge(self, before: datetime) -> int:
+        """Forget old updates that were handled (the offset is Telegram's own)."""
+        stmt = (
+            sa.delete(TelegramUpdate)
+            .where(TelegramUpdate.processed_at < before)
+            .returning(TelegramUpdate.update_id)
+        )
+        return len((await self.s.execute(stmt)).all())
+
     async def mark(self, row: TelegramUpdate, outcome: str, now: datetime) -> None:
         row.processed_at = now
         row.outcome = outcome[:64]
@@ -1220,6 +1353,60 @@ class ClaimRepo:
         return list((await self.s.scalars(stmt)).all())
 
 
+@dataclass(frozen=True, slots=True)
+class NewsRow:
+    article_id: int
+    at: datetime
+    assets: list[str]
+    story_id: int | None
+    institutions: list[str]
+
+
+class TrendingRepo:
+    def __init__(self, session: AsyncSession) -> None:
+        self.s = session
+
+    async def news_since(self, since: datetime) -> list[NewsRow]:
+        """The market news since then (nothing rejected, copied or from a first read). Only the
+        columns a count needs: this is read often."""
+        no_news = (
+            ArticleStatus.BASELINE,
+            ArticleStatus.STALE,
+            ArticleStatus.REJECTED,
+            ArticleStatus.DUPLICATE,
+        )
+        stmt = (
+            sa.select(
+                Article.id,
+                Article.effective_at,
+                Article.assets,
+                Article.story_id,
+                StoryCluster.topic,
+            )
+            .outerjoin(StoryCluster, StoryCluster.id == Article.story_id)
+            .where(
+                Article.effective_at >= since,
+                Article.status.not_in([s.value for s in no_news]),
+            )
+        )
+        return [
+            NewsRow(id_, at, assets or [], story_id, (topic or {}).get("institutions") or [])
+            for id_, at, assets, story_id, topic in (await self.s.execute(stmt)).all()
+        ]
+
+    async def add(self, topic: TrendingTopic) -> None:
+        self.s.add(topic)
+        await self.s.flush()
+
+    async def recent(self, since: datetime) -> list[TrendingTopic]:
+        stmt = (
+            sa.select(TrendingTopic)
+            .where(TrendingTopic.detected_at >= since)
+            .order_by(TrendingTopic.detected_at.desc(), TrendingTopic.id.desc())
+        )
+        return list((await self.s.scalars(stmt)).all())
+
+
 class Repositories:
     """One unit of work: all repositories share one session (one transaction until commit)."""
 
@@ -1242,6 +1429,7 @@ class Repositories:
         self.updates = UpdateRepo(session)
         self.stories = StoryRepo(session)
         self.claims = ClaimRepo(session)
+        self.trending = TrendingRepo(session)
 
     async def commit(self) -> None:
         await self.session.commit()

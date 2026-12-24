@@ -40,6 +40,12 @@ from wanger_gaming.domain.names import PlatformNames, has_name, known_names
 from wanger_gaming.domain.text import truncate
 from wanger_gaming.services.budget import AICaller
 from wanger_gaming.services.context import RunContext
+from wanger_gaming.services.editorial import (
+    BREAKING_PRIORITY,
+    mark_breaking,
+    over_limit,
+    verdict,
+)
 from wanger_gaming.services.languages import Rules
 from wanger_gaming.services.releases import record
 from wanger_gaming.services.stories import StoryService, lead_confidence
@@ -413,6 +419,18 @@ class BaseTextStage:
             age_hours=max(0.0, (now - article.effective_at) / timedelta(hours=1)),
             cfg=cfg.pipeline.scoring,
         )
+        ruled = verdict(cfg, article, event, draft.title)
+        score = max(0, min(100, importance.value + ruled.importance))
+        left_out = f"rule:{ruled.rule}" if ruled.action == "skip" else None
+        if left_out is None and await over_limit(repos, cfg, event, score, now):
+            left_out = f"daily_limit:{event.value}"
+        if left_out is not None:  # before the stories: nothing may be merged into it
+            article.importance_score = score
+            article.review_reason = left_out
+            await self._route(repos, article, ArticleStatus.FILTERED, ctx, report)
+            await repos.jobs.finish(item.job, JobStatus.DONE, now, details={"route": left_out})
+            report.prepared += 1
+            return
         sensitive = sensitive_reasons(
             cfg.editorial,
             events=[by_rules, *item.events],
@@ -432,9 +450,9 @@ class BaseTextStage:
         )
         state = ("after_rewrite" if item.rewritten else "passed") if passed else "failed"
         confidence = lead_confidence(cfg, article, placement.story if placement else None, state)
-        article.importance_score, article.confidence_score = importance.value, confidence.value
+        article.importance_score, article.confidence_score = score, confidence.value
         article.scores = {
-            "importance": importance.as_dict(),
+            "importance": importance.as_dict() | {"value": score, "rules": ruled.importance},
             "confidence": confidence.as_dict(),
         }
         if article.status == ArticleStatus.MERGED.value:
@@ -452,12 +470,15 @@ class BaseTextStage:
             sensitive=sensitive,
             story_notes=placement.notes if placement else (),
             confidence=confidence.value,
-            importance=importance.value,
+            importance=score,
+            rule=ruled,
         )
         article.review_reason = None if decision.status is ArticleStatus.QUEUED else decision.reason
         await self._route(repos, article, decision.status, ctx, report)
         if decision.status is ArticleStatus.QUEUED:
-            await repos.deliveries.open(article, languages, now, importance.value)
+            urgent = await mark_breaking(repos, cfg, article, now)
+            priority = BREAKING_PRIORITY if urgent else score
+            await repos.deliveries.open(article, languages, now, priority)
             await record(repos, cfg, article, base)
         await repos.jobs.finish(
             item.job, JobStatus.DONE, now, details={"route": decision.reason, "base": base.id}

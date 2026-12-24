@@ -6,6 +6,7 @@ Phase 2 (0002): ai_runs, summaries, review_requests, name_glossary, telegram_upd
 summary, score and review columns of ``articles``.
 Phase 3 (0003): story_clusters, claims, evidence and ``articles.story_id`` / ``story_role``.
 Phase 4 (0004): calendar_events; translations are rows of ``summaries``.
+Phase 5 (0005): trending_topics.
 Later phases add their own (PLAN.md); nothing is created before it is used.
 """
 
@@ -426,3 +427,18 @@ class CalendarEventRow(Base):
     starts_at: Mapped[datetime | None] = mapped_column()  # None: no time announced
     important: Mapped[bool] = mapped_column(sa.Boolean, server_default=sa.false())
     read_at: Mapped[datetime] = mapped_column()
+
+
+class TrendingTopic(Base):
+    """A detected trend: one row per subject and ``trending.alert_every_hours``."""
+
+    __tablename__ = "trending_topics"
+    id: Mapped[int] = mapped_column(BigId, primary_key=True, autoincrement=True)
+    key: Mapped[str] = mapped_column(sa.String(64))  # asset:BTC, institution:fed
+    name: Mapped[str] = mapped_column(sa.String(120))
+    kind: Mapped[str] = mapped_column(sa.String(16))
+    window_minutes: Mapped[int] = mapped_column(sa.Integer)
+    count: Mapped[int] = mapped_column(sa.Integer)
+    baseline: Mapped[float] = mapped_column(sa.Float)
+    ratio: Mapped[float] = mapped_column(sa.Float)
+    detected_at: Mapped[datetime] = mapped_column(index=True)

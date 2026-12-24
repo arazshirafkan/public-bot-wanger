@@ -12,6 +12,7 @@ from wanger_trade.adapters.http.fetcher import SafeFetcher
 from wanger_trade.adapters.http.robots import RobotsChecker
 from wanger_trade.adapters.http.ssrf import SystemResolver, UrlGuard
 from wanger_trade.adapters.market_data import CoinGecko, EcbReference
+from wanger_trade.adapters.mother import MotherWebhook
 from wanger_trade.adapters.telegram.client import TelegramClient
 from wanger_trade.ai.gemini import GeminiProvider
 from wanger_trade.ai.prompts import PromptLibrary
@@ -134,6 +135,10 @@ async def build(
             )
         if config.market_data.ecb_reference.enabled:
             market["reference"] = EcbReference(config.market_data.ecb_reference, fetcher, robots)
+        mother = None
+        if settings.mother_url is not None and settings.mother_secret is not None:
+            guard = UrlGuard(SystemResolver(), http.allowed_ports)
+            mother = MotherWebhook(settings.mother_url, settings.mother_secret, tg_http, guard)
         try:
             yield Deps(
                 config=config,
@@ -150,6 +155,7 @@ async def build(
                 owner_id=settings.owner_id,
                 admin_ids=settings.admin_id_set,
                 edition_chats=chats,
+                mother=mother,
                 **market,
             )
         finally:

@@ -48,6 +48,11 @@ class Settings(BaseSettings):
     #: the owner's own Twitch application, for the release calendar (IGDB). Empty: no calendar
     igdb_client_id: SecretStr | None = None
     igdb_client_secret: SecretStr | None = None
+    #: the read-only dashboard of the always-on server (16 characters or more; empty = none)
+    dashboard_token: SecretStr | None = None
+    #: signed reports to the owner's mother bot; both or neither
+    mother_url: SecretStr | None = None
+    mother_secret: SecretStr | None = None
     #: the owner's numeric Telegram id. Read from the environment, never hard-coded.
     owner_id: int | None = None
     admin_ids: str = ""  # comma-separated numeric ids, besides the owner
@@ -83,6 +88,9 @@ class Settings(BaseSettings):
         "gemini_api_key",
         "igdb_client_id",
         "igdb_client_secret",
+        "dashboard_token",
+        "mother_url",
+        "mother_secret",
         mode="before",
     )
     @classmethod
@@ -147,6 +155,9 @@ class Settings(BaseSettings):
                 self.gemini_api_key,
                 self.igdb_client_id,
                 self.igdb_client_secret,
+                self.dashboard_token,
+                self.mother_url,
+                self.mother_secret,
             )
             if s is not None and s.get_secret_value()
         ]

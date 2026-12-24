@@ -27,13 +27,19 @@ from wanger_gaming.domain.enums import ArticleStatus, PublishMode, ReviewAction
 from wanger_gaming.domain.languages import PartialDate
 from wanger_gaming.domain.releases import Change, Step, current_date, delays
 from wanger_gaming.domain.stories import game_key
-from wanger_gaming.domain.text import normalize_for_match, to_persian_digits, truncate
+from wanger_gaming.domain.text import (
+    normalize_for_match,
+    to_ascii_digits,
+    to_persian_digits,
+    truncate,
+)
 from wanger_gaming.domain.translation import reason_fa as rejection_fa
 from wanger_gaming.formatting.post import difference_line
 from wanger_gaming.formatting.telegram_html import esc, link
 from wanger_gaming.services.budget import daily_quota, quota_day_start
 from wanger_gaming.services.calendar import line as calendar_line
 from wanger_gaming.services.context import RunContext
+from wanger_gaming.services.insights import InsightsService
 from wanger_gaming.services.languages import Rules
 from wanger_gaming.services.releases import by_game
 from wanger_gaming.services.review import ReviewService
@@ -56,7 +62,8 @@ HELP = """🎮 <b>Wanger Gaming News — دستورهای ادمین</b>
 /pause · /resume — توقف و ادامهٔ همهٔ پست‌ها
 /settings — تنظیمات · /settings کلید مقدار · /settings کلید reset
 /sources — منابع · /sources off ID · /sources on ID
-/channel — کانال‌ها · /stats — آمار ۲۴ ساعت · /ai — مصرف AI
+/trends — ترندها · /rules — قواعد سردبیری
+/channel — کانال‌ها · /stats [روز] — آمار · /ai — مصرف AI
 
 دستورها و دکمه‌ها در اجرای بعدی ربات خوانده می‌شوند."""
 
@@ -99,6 +106,15 @@ STEP_FA = {
     Step.CANCELLED: "❌ لغو",
     Step.DISPUTED: "⚠️ اختلاف منابع",
 }
+ACTION_FA = {
+    "approve": "تأیید",
+    "publish": "انتشار فوری",
+    "edit": "ویرایش",
+    "reject": "رد",
+    "skip": "کنار گذاشتن",
+    "hold": "نگه داشتن",
+    "review": "کارت بازبینی",
+}
 STATE_FA = {"closed": "سالم", "open": "قطع موقت", "half_open": "در حال آزمایش"}
 
 Handler = Callable[[Repositories, RunContext, int, str], Awaitable[str]]
@@ -124,6 +140,7 @@ class CommandService:
         self._target = target
         self._rules = rules
         self._active = set(languages)
+        self._insights = InsightsService(config)
         self._handlers: dict[str, Handler] = {
             "start": self._help,
             "help": self._help,
@@ -146,6 +163,8 @@ class CommandService:
             "sources": self._sources,
             "channel": self._channel,
             "stats": self._stats,
+            "trends": self._trends,
+            "rules": self._editorial,
             "ai": self._ai,
         }
 
@@ -541,6 +560,8 @@ class CommandService:
             "min_importance": editorial.auto_publish.min_importance,
             "max_posts": pipeline.publish.max_posts_per_run,
             "ai_calls": pipeline.ai.max_calls_per_run,
+            "breaking": "on" if pipeline.breaking.enabled else "off",
+            "digest": "on" if pipeline.digest.daily or pipeline.digest.weekly else "off",
             "review_cards": editorial.review.max_cards_per_run,
         }
 
@@ -594,26 +615,72 @@ class CommandService:
 
     # ---------------------------------------------------------------- numbers
     async def _stats(self, repos: Repositories, ctx: RunContext, sender: int, args: str) -> str:
-        since = ctx.now() - timedelta(hours=24)
-        status = await repos.articles.status_counts(since)
-        posts = await repos.posts.sent_by_language(since)
-        status.pop(ArticleStatus.BASELINE.value, None)
+        number = to_ascii_digits(args.strip() or "1")
+        days = min(30, max(1, int(number))) if number.isdecimal() else 1
+        found = await self._insights.stats(repos, ctx.now(), days)
+        posts: dict[str, int] = found["posts"]
         lines = [
-            "📈 <b>آمار ۲۴ ساعت گذشته</b>",
-            f"خبر تازه: {fa(sum(status.values()))} · پست: {fa(sum(posts.values()))}",
+            f"📈 <b>آمار {'۲۴ ساعت' if days == 1 else fa(days) + ' روز'} گذشته</b>",
+            f"خبر تازه: {fa(found['new'])} · پست: {fa(sum(posts.values()))} "
+            f"· فوری: {fa(found['breaking'])}",
         ]
         if posts:
             lines.append("پست هر زبان: " + "، ".join(f"{k} {fa(n)}" for k, n in posts.items()))
-        lines += [f"• {STATUS_FA[k]}: {fa(n)}" for k, n in status.items() if k in STATUS_FA]
-        sources = await repos.articles.counts_by("source", since)
-        events = await repos.articles.counts_by("event", since)
-        for label, found, names in (
-            ("منابع پرکار", sources, {}),
-            ("نوع خبر", events, EVENT_FA),
+        if found["delay_minutes"] is not None:
+            lines.append(f"میانهٔ فاصله از انتشار منبع تا پست: {fa(found['delay_minutes'])} دقیقه")
+        lines += [
+            f"• {STATUS_FA[k]}: {fa(n)}" for k, n in found["statuses"].items() if k in STATUS_FA
+        ]
+        rejected = [
+            f"{code} {fa(row['rejected'])} از {fa(sum(row.values()))}"
+            for code, row in found["translations"].items()
+            if row.get("rejected")
+        ]
+        if rejected:
+            lines.append("ترجمهٔ ردشده: " + "، ".join(rejected))
+        for label, key, names in (
+            ("تصمیم‌های شما", "decisions", ACTION_FA),
+            ("منابع پرکار", "sources", {}),
+            ("نوع خبر", "events", EVENT_FA),
         ):
-            top = [f"{esc(names.get(k, k))} {fa(n)}" for k, n in list(found.items())[:6]]
+            top = [f"{esc(names.get(k, k))} {fa(n)}" for k, n in list(found[key].items())[:6]]
             if top:
                 lines.append(f"{label}: " + "، ".join(top))
+        if days == 1:
+            lines.append("\nبازهٔ بلندتر: /stats 7")
+        return "\n".join(lines)
+
+    async def _trends(self, repos: Repositories, ctx: RunContext, sender: int, args: str) -> str:
+        lines = ["🔥 <b>ترندها</b> (ماجراهای متمایز، نسبت به معمول)"]
+        for label, days in (("۲۴ ساعت", 1), ("۷ روز", 7)):
+            found = await self._insights.trends(repos, ctx.now(), timedelta(days=days))
+            lines.append(f"\n<b>{label}</b>")
+            lines += [
+                f"• {esc(t.name)}: {fa(t.count)} ماجرا، {fa(f'{t.ratio:g}')} برابر معمول"
+                for t in found
+            ] or ["—"]
+        lines.append(
+            "\nتا سابقهٔ کافی جمع نشود (برای روزانه دو روز، برای هفتگی دو هفته) خالی می‌ماند."
+        )
+        return "\n".join(lines)
+
+    async def _editorial(self, repos: Repositories, ctx: RunContext, sender: int, args: str) -> str:
+        editorial = self._cfg.editorial
+        lines = ["📐 <b>قواعد سردبیری</b> (config/editorial.yaml)"]
+        for rule in editorial.rules:
+            what = [ACTION_FA[rule.action]] if rule.action else []
+            what += [f"اهمیت {rule.importance:+d}"] if rule.importance else []
+            when = "؛ ".join(
+                f"{k}: {', '.join(map(str, v))}"
+                for k, v in rule.when.model_dump(mode="json").items()
+                if v
+            )
+            lines.append(f"• <code>{esc(rule.id)}</code> — {esc(when)} ← {esc(' و '.join(what))}")
+        if not editorial.rules:
+            lines.append("قاعدهٔ اختصاصی ندارید.")
+        for event, limit in editorial.daily_limits.items():
+            lines.append(f"سقف روزانهٔ {EVENT_FA.get(event.value, event.value)}: {fa(limit)}")
+        lines.append("\nقاعده‌ها فقط سخت‌گیرتر می‌کنند؛ خبر حساس همیشه تأیید شما را می‌خواهد.")
         return "\n".join(lines)
 
     async def _ai(self, repos: Repositories, ctx: RunContext, sender: int, args: str) -> str:

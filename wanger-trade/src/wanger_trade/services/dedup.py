@@ -89,13 +89,26 @@ class NearIndex:
 class DedupService:
     def __init__(self, cfg: DedupConfig) -> None:
         self._cfg = cfg
-        self.index = NearIndex([])
+        self._now: datetime | None = None
+        self._index: NearIndex | None = None
 
-    async def prepare(self, repos: Repositories, now: datetime) -> None:
-        since = now - timedelta(hours=self._cfg.window_hours)
-        self.index = NearIndex(
-            await repos.articles.near_candidates(since, self._cfg.max_candidates)
-        )
+    def prepare(self, now: datetime) -> None:
+        """A new run. The recent items are read only when there is something to compare with
+        them: most runs of the server bring no new item."""
+        self._now, self._index = now, None
+
+    async def _near(self, repos: Repositories) -> NearIndex:
+        if self._index is None:
+            assert self._now is not None, "prepare() comes first"
+            since = self._now - timedelta(hours=self._cfg.window_hours)
+            self._index = NearIndex(
+                await repos.articles.near_candidates(since, self._cfg.max_candidates)
+            )
+        return self._index
+
+    def add(self, article: Article) -> None:
+        if self._index is not None:  # not read yet: it will be read with this one
+            self._index.add(article)
 
     async def check(self, repos: Repositories, draft: ArticleDraft) -> DedupHit | None:
         """Is this draft a copy of anything already stored (any status)?"""
@@ -113,10 +126,11 @@ class DedupService:
         if exact is not None:
             article, kind = exact
             return DedupHit(article.duplicate_of_id or article.id, DedupLevel.EXACT, kind)
+        index = await self._near(repos)
         # level 2a: text (SimHash prefilter → Jaccard confirmation)
         if draft.simhash is not None and draft.token_count >= cfg.near_duplicate_min_tokens:
             words = draft_words(draft)
-            for cand, _distance in self.index.by_simhash(
+            for cand, _distance in index.by_simhash(
                 draft.simhash, cfg.near_duplicate_max_hamming, cfg.near_duplicate_min_tokens
             ):
                 if abs(cand.effective_at - around) > window:
@@ -128,7 +142,7 @@ class DedupService:
                 if score is not None:
                     return DedupHit(cand.original_id, DedupLevel.NEAR, "text", round(score, 3))
         # level 2b: title (rapidfuzz), same numbers required
-        for cand in self.index.by_title(draft.title_key, cfg.title_min_ratio):
+        for cand in index.by_title(draft.title_key, cfg.title_min_ratio):
             if abs(cand.effective_at - around) > window:
                 continue
             score = same_title(draft.title_key, cand.title_key, cfg)

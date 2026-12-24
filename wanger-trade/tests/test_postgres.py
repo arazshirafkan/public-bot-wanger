@@ -6,7 +6,7 @@ from __future__ import annotations
 import asyncio
 import os
 from collections.abc import AsyncIterator
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 
 import pytest
 import sqlalchemy as sa
@@ -18,6 +18,7 @@ from wanger_trade.db.repositories import Repositories
 from wanger_trade.db.tables import Article, PublishedPost
 from wanger_trade.domain.enums import ArticleStatus, ChannelRole, RunStatus, Stage
 
+from . import test_phase5_pipeline as phase5
 from .conftest import (
     HACK,
     MULTI_URL,
@@ -235,3 +236,28 @@ async def test_calendar_and_editions_on_postgres(pg_harness: Harness) -> None:
     h.server.add(ICS_URL, ics("20270114"))  # the same rows are replaced
     h.clock.advance(hours=13)
     assert (await h.run()).calendar["read"]["bls"]["ok"]
+
+
+async def test_phase_5_on_postgres(pg_harness: Harness) -> None:
+    h = pg_harness
+    h.ai, h.owner_id, h.admin_ids = FakeAI(), OWNER_ID, frozenset({OWNER_ID})
+    await h.run()
+    for title, draft in phase5.HEADLINES.items():
+        phase5.ai(h).drafts[title] = {**draft, "importance": phase5.BIG}
+    phase5.news(h, *phase5.HEADLINES, age=1)
+    phase5.update(h, "/settings breaking_per_hour 1")
+    await phase5.step(h)
+    sent = phase5.posts(h)
+    assert len(sent) == 3 and sum(p.startswith("🚨") for p in sent) == 1
+    for command in ("/stats", "/ai", "/sources", "/trending", "/settings", "/status"):
+        assert len(await phase5.ask(h, command)) > 30
+    h.clock.current = datetime(2026, 12, 18, 18, 31, tzinfo=UTC)
+    states = await asyncio.gather(h.run(), h.run())
+    assert "sent" in {s.digests.get("daily") for s in states}
+    assert len(phase5.digests(h)) == 1
+    async with h.repos() as repos:
+        await repos.session.execute(sa.update(Article).values(content_original="the feed's body"))
+        await repos.commit()
+    h.clock.advance(hours=24 * 31)
+    cleaned = (await h.run()).cleaned
+    assert len(cleaned) == 4 and all(n > 0 for n in cleaned.values()), cleaned

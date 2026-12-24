@@ -24,6 +24,7 @@ from wanger_trade.config.models import (
     MarketDataFile,
     MarketsFile,
     PipelineConfig,
+    RulesFile,
     SourcesFile,
     StoriesFile,
 )
@@ -43,6 +44,7 @@ FILES = {
     "market_data": "market_data.yaml",
     "channels": "channels.yaml",
     "languages": "languages.yaml",
+    "rules": "rules.yaml",
 }
 
 
@@ -96,6 +98,7 @@ def load_config(config_dir: Path, env: Mapping[str, str] | None = None) -> AppCo
             market_data=MarketDataFile.model_validate(raw["market_data"]),
             channels=ChannelsFile.model_validate(raw["channels"]),
             languages=LanguagesFile.model_validate(raw["languages"]),
+            rules=RulesFile.model_validate(raw["rules"]),
         )
     except ValidationError as exc:
         raise ConfigError(f"invalid configuration in {config_dir}:\n{exc}") from exc

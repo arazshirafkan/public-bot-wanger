@@ -45,6 +45,7 @@ from wanger_gaming.formatting.telegram_html import esc, link
 from wanger_gaming.services.ai_stage import BaseTextStage, source_text
 from wanger_gaming.services.context import RunContext
 from wanger_gaming.services.deliver import DeliveryService
+from wanger_gaming.services.editorial import BREAKING_PRIORITY, mark_breaking
 from wanger_gaming.services.languages import Rules
 from wanger_gaming.services.publish import settle
 from wanger_gaming.services.releases import record
@@ -362,6 +363,8 @@ class ReviewService:
             urgent = action is ReviewAction.PUBLISH
             priority = PUBLISH_NOW_PRIORITY if urgent else (article.importance_score or 50)
             await self._rescore_human(repos, article)
+            if await mark_breaking(repos, self._cfg, article, now):
+                priority = max(priority, BREAKING_PRIORITY)
             await record(repos, self._cfg, article, base)
             article.approved_by, article.approved_at = admin_id, now
             article.review_reason = None

@@ -11,6 +11,7 @@ from wanger_gaming.adapters.http.fetcher import SafeFetcher
 from wanger_gaming.adapters.http.robots import RobotsChecker
 from wanger_gaming.adapters.http.ssrf import SystemResolver, UrlGuard
 from wanger_gaming.adapters.igdb import IgdbCalendar
+from wanger_gaming.adapters.mother import MotherWebhook
 from wanger_gaming.adapters.telegram.client import TelegramClient
 from wanger_gaming.ai.gemini import GeminiProvider
 from wanger_gaming.ai.prompts import PromptLibrary
@@ -56,6 +57,19 @@ def calendar_source(
     if ident is None or secret is None or source is None or not source.active:
         return None
     return IgdbCalendar(client, ident, secret, config.pipeline.calendar)
+
+
+def mother_bot(
+    settings: Settings, config: AppConfig, client: httpx.AsyncClient
+) -> MotherWebhook | None:
+    """None unless both the address and the signing secret are set."""
+    if settings.mother_url is None or settings.mother_secret is None:
+        return None
+    guard = UrlGuard(SystemResolver(), config.pipeline.http.allowed_ports)
+    try:
+        return MotherWebhook(settings.mother_url, settings.mother_secret, client, guard)
+    except ValueError as exc:
+        raise SetupError(str(exc)) from None
 
 
 def safe_fetcher(config: AppConfig, client: httpx.AsyncClient) -> SafeFetcher:
@@ -134,6 +148,7 @@ async def build(
                 limiter=IntervalRateLimiter(config.pipeline.publish.min_interval_seconds),
                 out=out,
                 ai=ai,
+                mother=None if dry_run else mother_bot(settings, config, tg_http),
                 calendar=calendar_source(settings, config, ai_http),
                 owner_id=settings.owner_id,
                 admin_ids=settings.admin_id_set,

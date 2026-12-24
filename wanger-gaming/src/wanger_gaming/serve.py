@@ -1,12 +1,13 @@
 """The always-on server: ``python -m wanger_gaming serve`` (deploy/, ADR-009).
 
-Two loops in one process, for a small free VM (the same design as the other bots):
+The loops in one process, for a small free VM (the same design as the other bots):
 - **scheduler** — a full run every ``worker.interval_seconds``; feeds keep their own intervals;
+- **dashboard** — read-only (``api/app.py``), when WANGER_GAMING_DASHBOARD_TOKEN is set;
 - **heartbeat** — ``settings["server.heartbeat"]`` every ``worker.heartbeat_seconds``. While it
   is fresh, scheduled GitHub Actions runs stand by; when the server stops or dies they take over.
 
 A crash inside one iteration is logged and retried; a stop (SIGTERM from Docker) clears the
-heartbeat so Actions takes over at once. The read-only dashboard arrives in Phase 5.
+heartbeat so Actions takes over at once.
 """
 
 from __future__ import annotations
@@ -21,6 +22,7 @@ from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from datetime import datetime
 from typing import Any
 
+from pydantic import SecretStr
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
 from wanger_gaming import __version__
@@ -49,6 +51,8 @@ class Server:
         *,
         clock: Clock | None = None,
         out: Callable[[str], None] = print,
+        dashboard_token: SecretStr | None = None,
+        mode: str = "",
         interval_seconds: float | None = None,
         heartbeat_seconds: float | None = None,
     ) -> None:
@@ -58,6 +62,8 @@ class Server:
         self._database = database
         self._clock = clock or SystemClock()
         self._out = out
+        self._token = dashboard_token
+        self._mode = mode
         self._interval = interval_seconds or worker.interval_seconds
         self._heartbeat = heartbeat_seconds or worker.heartbeat_seconds
         self._host = socket.gethostname()[:64]
@@ -75,6 +81,9 @@ class Server:
             self._heartbeat_loop(engine),
             self._scheduler_loop(),
         ]
+        dashboard = self._dashboard(engine)
+        if dashboard is not None:
+            loops.append(dashboard)
         try:
             await asyncio.gather(*loops)
         finally:
@@ -84,6 +93,33 @@ class Server:
                 log.warning("heartbeat_not_cleared")
             if own:
                 await engine.dispose()
+
+    def _dashboard(self, engine: AsyncEngine) -> Coroutine[Any, Any, None] | None:
+        worker = self._config.pipeline.worker
+        if not worker.dashboard or self._token is None:
+            self._out("ℹ dashboard off (set WANGER_GAMING_DASHBOARD_TOKEN to serve it)")
+            return None
+        try:
+            import uvicorn
+
+            from wanger_gaming.api.app import create_app
+
+            app = create_app(self._config, engine, self._token, self._clock, self._mode)
+        except (ImportError, ValueError) as exc:  # the bot itself must not stop for it
+            self._out(f"✖ dashboard off: {exc}")
+            return None
+        server = uvicorn.Server(
+            uvicorn.Config(
+                app,
+                host=worker.dashboard_host,
+                port=worker.dashboard_port,
+                log_level="warning",
+                access_log=False,
+                lifespan="off",
+            )
+        )
+        self._out(f"✔ dashboard on port {worker.dashboard_port}")
+        return server.serve()
 
     async def _heartbeat_loop(self, engine: AsyncEngine) -> None:
         while True:

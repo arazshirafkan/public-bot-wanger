@@ -17,6 +17,7 @@ from wanger_trade.domain.normalize import url_policy
 from wanger_trade.domain.urls import clean_link
 from wanger_trade.formatting.post import render_post
 
+BREAKING_NOTE = "🚨 فوری"
 UPDATE_NOTE = "🔁 به‌روزرسانی خبر قبلی"
 UPDATE_OFFICIAL_NOTE = "🔁 تأیید رسمی خبر قبلی"
 
@@ -33,7 +34,12 @@ class PostBuilder:
         return clean_link(article.url, url_policy(self._cfg.pipeline.dedup))
 
     async def persian(
-        self, repos: Repositories, article: Article, prices: Sequence[str] = ()
+        self,
+        repos: Repositories,
+        article: Article,
+        prices: Sequence[str] = (),
+        *,
+        breaking: bool = False,
     ) -> str | None:
         """None when the article has no Persian text yet. ``prices``: ready lines (HTML)."""
         summary = await repos.summaries.get(article.summary_id)
@@ -43,7 +49,9 @@ class PostBuilder:
         if article.event_type in FIGURE_EVENTS:
             figures = (summary.draft or {}).get("figures") or {}
         story = await repos.stories.get(article.story_id)
-        return self._render(article, summary.title, summary.summary, figures, story, prices)
+        return self._render(
+            article, summary.title, summary.summary, figures, story, prices, breaking
+        )
 
     def confirmed(self, article: Article) -> bool:
         """Independent sources (or the institution itself) say the same, and none disagrees. A
@@ -69,6 +77,7 @@ class PostBuilder:
         figures: dict[str, Any] | None = None,
         story: StoryCluster | None = None,
         prices: Sequence[str] = (),
+        breaking: bool = False,
     ) -> str:
         source = self._cfg.source(article.source_id)
         event = self._cfg.events.get(article.event_type)
@@ -82,6 +91,8 @@ class PostBuilder:
         note = ""
         if article.story_role == StoryRole.UPDATE.value:
             note = UPDATE_OFFICIAL_NOTE if official else UPDATE_NOTE
+        if breaking:
+            note = f"{BREAKING_NOTE} | {note}" if note else BREAKING_NOTE
         return render_post(
             icon=(event.icon if event else None) or (market.icon if market else ""),
             title=title,

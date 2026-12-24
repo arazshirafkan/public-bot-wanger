@@ -6,7 +6,10 @@ Loops in one process, for a small free VM (the same design as Wanger News):
 - **heartbeat** — ``settings["server.heartbeat"]`` every ``worker.heartbeat_seconds``. While it
   is fresh, scheduled GitHub Actions runs stand by; when the server stops or dies they take
   over, so the bot keeps working and Telegram is never read twice (the run lock as well);
-(The read-only dashboard is Phase 5. Buttons and commands are read by every run.)
+- **dashboard** — the read-only page and API (``api/app.py``), only with
+  WANGER_TRADE_DASHBOARD_TOKEN.
+
+Buttons and commands are read by every run.
 
 A crash inside one iteration is logged and retried; a stop (SIGTERM from Docker) clears the
 heartbeat so Actions takes over at once.
@@ -24,6 +27,7 @@ from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from datetime import datetime
 from typing import Any
 
+from pydantic import SecretStr
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
 from wanger_trade import __version__
@@ -54,6 +58,7 @@ class Server:
         out: Callable[[str], None] = print,
         interval_seconds: float | None = None,
         heartbeat_seconds: float | None = None,
+        dashboard_token: SecretStr | None = None,
     ) -> None:
         worker = config.pipeline.worker
         self._config = config
@@ -61,6 +66,7 @@ class Server:
         self._database = database
         self._clock = clock or SystemClock()
         self._out = out
+        self._token = dashboard_token
         self._interval = interval_seconds or worker.interval_seconds
         self._heartbeat = heartbeat_seconds or worker.heartbeat_seconds
         self._host = socket.gethostname()[:64]
@@ -78,6 +84,8 @@ class Server:
             self._heartbeat_loop(engine),
             self._scheduler_loop(),
         ]
+        if (dashboard := self._dashboard(engine)) is not None:
+            loops.append(dashboard)
         try:
             await asyncio.gather(*loops)
         finally:
@@ -87,6 +95,40 @@ class Server:
                 log.warning("heartbeat_not_cleared")
             if own:
                 await engine.dispose()
+
+    def _dashboard(self, engine: AsyncEngine) -> Coroutine[Any, Any, None] | None:
+        worker = self._config.pipeline.worker
+        if not worker.dashboard or self._token is None:
+            self._out("ℹ dashboard off (set WANGER_TRADE_DASHBOARD_TOKEN to serve it)")
+            return None
+        try:
+            import uvicorn
+
+            from wanger_trade.api.app import create_app
+        except ImportError:
+            self._out("ℹ dashboard off: install the [api] extra (fastapi, uvicorn)")
+            return None
+        server = uvicorn.Server(
+            uvicorn.Config(
+                create_app(self._config, engine, self._token, self._clock),
+                host=worker.dashboard_host,
+                port=worker.dashboard_port,
+                log_level="warning",
+                access_log=False,
+                lifespan="off",
+            )
+        )
+        self._out(f"✔ dashboard on port {worker.dashboard_port}")
+        return self._serve_dashboard(server)
+
+    @staticmethod
+    async def _serve_dashboard(server: Any) -> None:
+        """A dashboard that cannot start (the port is taken) must never stop the news."""
+        try:
+            await server.serve()
+        except SystemExit:
+            log.error("dashboard_failed")
+        await asyncio.Event().wait()
 
     async def _heartbeat_loop(self, engine: AsyncEngine) -> None:
         while True:

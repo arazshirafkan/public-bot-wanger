@@ -5,6 +5,7 @@ system_logs, settings. Phase 2: base_texts, translations, deliveries, name_gloss
 review_requests, telegram_updates. The taxonomy (platforms, publishers, series) is config, not a
 table (ADR-003). Phase 3: stories, claims, claim_evidence, release_statements.
 Phase 4: offers (free games), calendar_entries (upcoming releases).
+Phase 5: articles.breaking_at.
 """
 
 from __future__ import annotations
@@ -139,6 +140,8 @@ class Article(Base):
     story_id: Mapped[int | None] = mapped_column(sa.BigInteger, index=True)
     #: lead | support | update | contradiction
     story_role: Mapped[str | None] = mapped_column(sa.String(16))
+    #: Phase 5: when it was marked as breaking news
+    breaking_at: Mapped[datetime | None] = mapped_column(index=True)
     created_at: Mapped[datetime] = mapped_column(server_default=_now)
     updated_at: Mapped[datetime] = mapped_column(server_default=_now)
 
