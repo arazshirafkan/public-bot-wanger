@@ -222,6 +222,38 @@ added, D-16).
   scheduler step to the admins (marker `weekly.last`); `/analytics` and `/sourcehealth` answer
   on demand.
 
+### 3.5 Phase 6: routed channels, multilingual copies, the dashboard and the mother bot
+
+- **Routed channels** (D-47): a routed channel is a `channels` row with role `destination` and
+  `active = false` (the main channel of a language stays the only active one), so the loop guard,
+  "a destination is never a source" and `/destination <channel> …` hold for it unchanged. Its
+  rule is a `routes` row: scenes, and any one of categories / breaking / minimum importance
+  (none = every item of those scenes). The scheduler step `routes` (`RouteService.tick`,
+  `publishing/routing.py`) matches items published in their main channel since the rule's
+  `since` (every rule change sets it to now) and writes one `route_copies` row per item ×
+  channel (UNIQUE). Copies are rendered with the routed channel's own template, CTA and
+  settings (`compose.load_context(chat_id=…)`), planned with the same planner (an album stays
+  one album) and sent claim → send → record under `route:<chat>:<item>:<index>` (kind
+  `routed`). A copy waits while its item waits for a human (a held source edit) and follows it
+  afterwards: a withdrawal (delete ≤ 48 h, else a note `routeoff:<copy>`), a changed text or
+  «📌» line (re-rendered, edited in place under `routesync:<copy>:<index>:<hash>`), an admin's
+  note (`routenote:<copy>:<note>`). A failure the bot cannot fix goes to the admins.
+- **Multilingual copies** (D-48): a channel of another language gets an AI text in its language
+  (`Transformer.run(mode=SMART, analyse=False)`: translate, then summarize / rewrite) from what
+  was published (the admin's correction, else the source text), with the channel's quote mark
+  and the post-check. It waits for an admin (`rc:a:<id>` / `rc:r:<id>`) when the news was
+  sensitive, was held for review, or the post-check found something. Without AI it waits, then
+  is skipped — the source text is never posted in another language. Every AI text is kept in
+  `summaries` / `translations` (D-24).
+- **Dashboard** (D-49): `api/dashboard.py` (login, cookie, limiter, headers, templates in
+  `templates/dashboard/`) on top of `observability/dashboard.py` (read-only page data) and
+  `storage/repositories_dashboard.py`. Mounted in the app role's FastAPI only when
+  `WANGER_RAPNEWS_DASHBOARD_TOKEN` is set.
+- **Mother bot** (D-50): `ecosystem/mother.py`: `MotherBotPort` with `NullMotherBot` (default) and
+  `WebhookMotherBot` (signed HTTPS POST); `MotherFeed` is the scheduler step `mother` that turns
+  new `published_posts` / `corrections` rows into events v1 (`news.published`, `news.copied`,
+  `news.corrected`, `daily.published`), at least once, with backoff. One-way: nothing listens.
+
 ## 4. Telegram Bot API limitations (and the legal way around each)
 
 Checked against the official Bot API documentation and Bot FAQ. Nothing here uses an unofficial
@@ -294,6 +326,10 @@ Gemini API documentation):
 | A bot cannot schedule a message on Telegram's side | The brief and the semi-automatic timer run on the bot's own clock: the scheduler's tick (about a minute) and the worker's cycle (seconds) | — |
 | The brief links to the channel's own messages; a private channel's `t.me/c/…` links open only for its members | Public channels get `t.me/<name>/<id>` | Give the channel a username |
 | One message holds at most 4096 characters | The brief drops its least important lines until it fits; the help text is split into several messages (`split_reply`) if it ever grows past the limit | — |
+| Phase 6: a copy older than 48 hours cannot be deleted either | A withdrawn news item's copies are deleted within `corrections.delete_max_hours`; older copies get a withdrawal note under them (`routeoff:<copy>`) | An admin of the routed channel deletes it by hand |
+| Phase 6: an edit cannot change a message's type or layout (text ↔ media, an album's shape) | A copy is edited in place only when its new plan has the same layout; otherwise the admins are told (its main channel follows the same rule) | `/correct <id> <text>` adds a note |
+| Phase 6: a bot sees no reactions or comments of a routed channel, and a copy shows no "forwarded from" | A copy is the bot's own message with the source's attribution and the routed channel's CTA, never a forward (D-47) | — |
+| Phase 6: Telegram has no translation API for bots | Translated copies come from the bot's own AI (`AIProvider`), post-checked, with «ترجمهٔ نقل‌قول اصلی» on translated quotes; an admin's notes are mirrored only to copies of the same language | — |
 
 **`TelegramIngestionAdapter`** (`ingestion/adapter.py`): `BotApiPolling` and `BotApiWebhook` today. A
 Telegram Client (MTProto) adapter would be one more class writing into `telegram_updates`
@@ -356,6 +392,15 @@ destination chat, result JSON, error), `auto_approve_at` (the semi-automatic dea
 weekly report's markers are `settings` rows (`daily.done`, `weekly.last`); the brief itself is a
 `published_posts` row of kind `daily`.
 
+**Phase 6** (migration `0007`, additive): `routes` (one per routed channel, UNIQUE channel: scenes,
+categories, breaking, min_importance 0–100, active, since, who / when) and `route_copies` (route,
+channel, the post or the article — one of the two, language, translated, status pending / review /
+sent / uncertain / skipped / rejected / failed / withdrawn, reason, the published text and the AI
+draft as JSON, the fingerprint of the main messages `main_key`, attempts, next attempt, decided
+by, message ids, error, sent / withdrawn moments; UNIQUE channel + post and channel + article).
+The mother bot's cursor and backoff are the `settings` row `mother.feed`; copies are
+`published_posts` rows of kind `routed`.
+
 ## 6. Reliability
 
 - **Never post twice:** claim (unique key, committed) → send → record, with `RETURNING`. A held claim
@@ -391,6 +436,16 @@ weekly report's markers are `settings` rows (`daily.done`, `weekly.last`); the b
   proxy from the environment. `/addsource` and `/publish` refuse internal links at once
   (`ssrf.precheck`). robots.txt is always followed; a web source also needs the admin's terms
   confirmation (D-15). The app role never requests a page: only the collector does.
+- Dashboard (D-49): off without `WANGER_RAPNEWS_DASHBOARD_TOKEN` (32–256 characters; then no
+  route exists). Login form compared in constant time; a stateless session cookie
+  `<expiry>.<HMAC>` keyed from the token (HttpOnly, Secure, SameSite=Strict, Path=/dashboard);
+  failed logins locked out per address (429); a Content-Security-Policy with no script at all,
+  nosniff, no referrer, no-store, no framing; Jinja2 autoescape; links only http(s). Read only:
+  every decision stays in the bot. The server publishes the app on 127.0.0.1 only: open it
+  through an SSH tunnel or a TLS proxy.
+- Mother bot (D-50): https only, no redirects, no proxy from the environment, a timeout; every
+  batch is signed (HMAC-SHA256 over the timestamp and the body); the URL and key are secrets
+  (redacted in logs) and only what the channels show leaves the server. Nothing listens for it.
 
 ## 8. Deployment
 
@@ -425,7 +480,8 @@ weekly report's markers are `settings` rows (`daily.done`, `weekly.last`); the b
   (automatic / semi / manual; sensitive ones always manual), the correction system (`/correct`
   edit / delete / «⚠️ اصلاح خبر», `/corrections`), the daily brief «🎤 Wanger Persian Rap Daily»,
   the weekly report, `/analytics`, `/sourcehealth`.
-- **Phase 6 — expansion:** web dashboard (the FastAPI app), several destinations with routing rules
-  (e.g. releases → A, breaking → A + B; Phase 2 already has one channel per language, D-26, with
-  `destination_settings` one row per channel), more languages (one pack in `languages.yaml` each), and a small port for the Wanger "mother bot" (outbound events +
-  health), designed when its interface is known.
+- **Phase 6 — expansion (built, §3.5, D-47 … D-50):** routed channels with rules (e.g. releases →
+  A, breaking → A + B: `/route`, `/routes`), multilingual copies (an AI text in the channel's
+  language, reviewed when it must be), the read-only web dashboard, and the connection point to
+  the Wanger "mother bot" (signed outbound events; one-way). More languages remain one pack in
+  `languages.yaml` each.

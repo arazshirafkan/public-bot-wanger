@@ -47,7 +47,8 @@ docker compose up -d --build && curl http://127.0.0.1:8080/health
 - Layers: `processing/`, `publishing/fit.py`, `planner.py`, `ingestion/extract.py`, `links.py` and
   `normalize.py` are pure (no I/O). Services get ports (`ports.py`) injected; `runtime.py` is the only
   composition root. SQL only in `storage/repositories.py` (Phase 3+ also `repositories_intel.py`,
-  Phase 5+ also `repositories_review.py`).
+  Phase 5+ also `repositories_review.py`, Phase 6+ also `repositories_routing.py` and
+  `repositories_dashboard.py`).
 - `core/` is a copy of Wanger News' core (D-01): fix a bug there AND in the other copies.
 - Every threshold and limit lives in `config/pipeline.yaml` / `classification.yaml` (defaults in
   `config/models.py`) — no magic numbers. Templates in `templates/`, prompts in `prompts/`.
@@ -142,3 +143,23 @@ docker compose up -d --build && curl http://127.0.0.1:8080/health
   with each headline as published, its source and its «📌» line; no AI. One a day per channel under
   `daily:<chat>:<local date>:0`. Reports (`observability/reports.py`, D-45, D-46) only read the
   database and go to the admins, never to a channel. Periodic work goes in `Scheduler.steps`.
+
+## Phase 6 rules (routed channels, multilingual copies, the dashboard, the mother bot)
+
+- **A routed channel is a destination row with `active = false`** plus a `routes` row (D-47): the
+  main channel of each language stays the only active one, so the loop guard and "a destination is
+  never a source" cover routed channels unchanged. Copies are made only of items published in their
+  main channel, only after the rule's `since` (every rule change sets it to now), one per item ×
+  channel (`route_copies` UNIQUE, send key `route:<chat>:<item>:<index>`, kind `routed`), by the
+  scheduler step `routes` (`publishing/routing.py`). A copy never re-renders while its item waits for
+  a human (`settled()`); it follows withdrawals, edits, «📌» and notes under its own keys.
+- **A copy in another language is an AI text** (D-48): `Transformer.run(mode=SMART, analyse=False)`
+  from what was published, with the post-check and the channel's quote mark; sensitive, reviewed or
+  post-checked items wait for an admin (`rc:a:<id>`). Never the source's text in another language:
+  without AI the copy waits, then is skipped. Every AI text is audited (D-24).
+- **The dashboard is read only** (D-49, `api/dashboard.py`): off without
+  `WANGER_RAPNEWS_DASHBOARD_TOKEN`; no action buttons, no script (CSP), autoescape on, the security
+  headers on every response, links only http(s). Page data comes from `observability/dashboard.py`.
+- **The mother bot is one-way** (D-50, `ecosystem/mother.py`): signed HTTPS POSTs of public events,
+  at least once with stable ids; nothing listens for it. Never send it a token, a review card or a
+  held item.

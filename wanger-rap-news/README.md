@@ -52,6 +52,8 @@ uv venv --python 3.12 .venv && uv pip install --python .venv/bin/python -e ".[de
 | `WANGER_RAPNEWS_WEBHOOK_URL` و `_WEBHOOK_SECRET` | فقط حالت webhook: آدرس HTTPS عمومی و رمز ۱۶ تا ۲۵۶ نویسه |
 | `WANGER_RAPNEWS_GEMINI_API_KEY` | فاز ۲: کلید Gemini **مخصوص همین ربات** (Google AI Studio). بدون آن ربات کار می‌کند ولی خبرهای سایت‌ها و پست‌های حالت AI منتظر تأیید می‌مانند |
 | `WANGER_RAPNEWS_AI_PROVIDER` | `gemini` (پیش‌فرض) یا `none` |
+| `WANGER_RAPNEWS_DASHBOARD_TOKEN` | فاز ۶، اختیاری: توکن داشبورد وب (۳۲ تا ۲۵۶ نویسه از A-Z a-z 0-9 _ -). بدون آن داشبوردی نیست |
+| `WANGER_RAPNEWS_MOTHER_URL` و `_MOTHER_SECRET` | فاز ۶، اختیاری: نشانی https «بات مادر» و کلید امضا (۳۲ نویسه یا بیشتر)؛ هر دو یا هیچ‌کدام |
 
 آستانه‌ها و محدودیت‌ها (پنجرهٔ آلبوم، تکراری، فاصلهٔ ارسال، retry، منابع عمومی، بودجهٔ AI …) در
 `config/pipeline.yaml`، کلمات حساس و دسته‌ها در `config/classification.yaml`، زبان‌های کانال (فارسی، روسی …) در
@@ -151,6 +153,22 @@ uv venv --python 3.12 .venv && uv pip install --python .venv/bin/python -e ".[de
   ویرایش نمی‌شود.
 - هر کانال هر شب گزارش روزانه می‌گیرد: خبرهای خودش با لینک، منبع و «📌»، بی هیچ متن تازه از AI.
 - ادمین‌ها هر هفته گزارش هفتگی می‌گیرند.
+
+**گسترش (فاز ۶):**
+- **کانال‌های مسیر:** کانال اصلی هر زبان همهٔ خبرهای آن زبان را می‌گیرد. هر کانال دیگر با قاعده نسخه‌ای از خبرهای
+  منتشرشده می‌گیرد، با CTA خودش، مثلاً «انتشار ← A، خبر فوری ← A و B». دستورها: `/route add @channel [زبان]`،
+  `/route @channel categories album,ep,single`، `/route @channel breaking on`، `/route @channel importance 70`،
+  `/route @channel scenes fa,ru`، `/route @channel on|off`، `/route remove @channel` و `/routes`. هر قاعده فقط برای
+  خبرهای بعد از خودش است.
+- **کانال زبان دیگر:** اگر زبان کانال مسیر با زبان خبر فرق کند، AI متن را به زبان کانال می‌نویسد. خبر حساس یا
+  بازبینی‌شده اول کارت «🌐 ترجمه برای کانال مسیر» با دکمهٔ «✅ انتشار ترجمه» می‌گیرد. بدون AI ترجمه‌ای نمی‌رود.
+- **داشبورد وب:** `/dashboard`، فقط خواندنی، وقتی `WANGER_RAPNEWS_DASHBOARD_TOKEN` تنظیم شده باشد. روی سرور فقط از
+  راه تونل SSH: `ssh -L 8082:127.0.0.1:8082 <سرور>` و بعد `http://localhost:8082/dashboard`. هرگز آن را بی HTTPS روی
+  اینترنت باز نکنید. اگر مرورگر (مثلاً Safari) کوکی را روی `http://localhost` نگه نداشت: در `config/pipeline.yaml`
+  مقدار `dashboard.secure_cookie: false`، فقط برای تونل.
+- **بات مادر:** با `WANGER_RAPNEWS_MOTHER_URL` و `_MOTHER_SECRET` هر خبر منتشرشده، نسخه، اصلاحیه و گزارش روزانه به
+  آن نشانی فرستاده می‌شود: POST با JSON و امضای `X-Wanger-Signature: sha256=<HMAC>` روی
+  `<X-Wanger-Timestamp>.<body>`. گیرنده باید امضا را بررسی کند و رویداد تکراری را با `id` کنار بگذارد.
 
 ## تست خودکار
 
@@ -265,6 +283,23 @@ WANGER_RAPNEWS_TEST_REDIS_URL=redis://localhost:6379/0 .venv/bin/pytest -q   # �
 | 61 | `/daily preview`، بعد ساعت ۲۱ به وقت تهران | پیش‌نمایش فقط برای ادمین؛ ساعت ۲۱ «🎤 Wanger Persian Rap Daily» با تاریخ شمسی و لینک هر خبر، یک بار؛ `/daily send` پیام دوم نمی‌سازد |
 | 62 | `/settings daily off` | آن شب گزارشی نمی‌رود؛ `/settings daily on` |
 | 63 | `/weekly`، `/analytics 30`، `/sourcehealth` | گزارش هفتگی (جمعه ساعت ۲۰ خودش می‌آید)، آمار ۳۰ روز، سلامت هر منبع |
+
+**فاز ۶: کانال‌های مسیر، ترجمه، داشبورد** (با کانال‌های آزمایشی بالا؛ `@dest` کانال اصلی فارسی، و دو کانال
+آزمایشی تازه `@route_a` و `@route_ru` که ربات در آن‌ها ادمین است با اجازهٔ ارسال و ویرایش)
+
+| # | کار | نتیجهٔ درست |
+|---|---|---|
+| 64 | `/route add @route_a`، بعد `/route @route_a categories album,ep,single` | «✅ … زبان فارسی (fa)»؛ قاعده با «یکی از: دسته‌ها: آلبوم …» |
+| 65 | در `@src_a` خبر انتشار آلبوم، و یک خبر کنسرت | هر دو در `@dest`؛ حدود یک دقیقه بعد فقط خبر آلبوم در `@route_a`، با CTA خودِ `@route_a` و همان منبع |
+| 66 | `/routes` | «@route_a … ۱ فرستاده» |
+| 67 | `/addsourcechannel @route_a` | «⛔️» (کانال مقصد هیچ‌وقت منبع نیست) |
+| 68 | `/correct <id> edit …` برای همان خبر آلبوم | پیام `@dest` و نسخهٔ `@route_a` هر دو ویرایش می‌شوند |
+| 69 | `/correct <id> delete …` | پیام از `@dest` و `@route_a` هر دو پاک می‌شود |
+| 70 | (با کلید Gemini) `/route add @route_ru ru`، `/route @route_ru scenes fa`، بعد یک خبر تازه | متن روسیِ AI در `@route_ru`، با «Источник» و پیوند؛ متن فارسی منبع هرگز آنجا نمی‌آید |
+| 71 | یک خبر «جنجال» تأییدشده با کانال روسی بالا | کارت «🌐 ترجمه برای کانال مسیر» با متن روسی؛ تا «✅ انتشار ترجمه» چیزی به `@route_ru` نمی‌رود |
+| 72 | `/settings ai off`، یک خبر تازه | خبر در `@dest` و `@route_a`، ولی به `@route_ru` نه (بعد از چند بار تلاش کنار می‌رود) |
+| 73 | `WANGER_RAPNEWS_DASHBOARD_TOKEN` را تنظیم کنید، ربات را دوباره راه بیندازید، تونل SSH و `http://localhost:8082/dashboard` | صفحهٔ ورود؛ توکن نادرست ← «توکن درست نیست»؛ پنج بار نادرست ← قفل ۱۵ دقیقه‌ای؛ توکن درست ← نمای کلی، خبرها، بازبینی، رویدادها، منابع، اصلاحیه‌ها و مسیرها |
+| 74 | بدون توکن، `http://localhost:8082/dashboard` | ۴۰۴ |
 
 **حالت webhook (اختیاری):** یک آدرس HTTPS عمومی (مثلاً reverse proxy با TLS جلوی پورت ۸۰۸۰) لازم است. در
 `.env`: `WANGER_RAPNEWS_TELEGRAM_MODE=webhook`، `WANGER_RAPNEWS_WEBHOOK_URL=https://…/telegram/webhook` و
