@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom">
+<title>Example Home Office</title>
+<id>https://gov.example/</id>
+<updated>2026-12-18T11:30:00Z</updated>
+<entry>
+  <title>Student visa rules: new financial evidence from 2027</title>
+  <link href="https://gov.example/press/student-visa/"/>
+  <id>https://gov.example/press/student-visa/</id>
+  <updated>2026-12-18T11:30:00Z</updated>
+  <summary type="html">&lt;b&gt;Applicants&lt;/b&gt; must show more money.</summary>
+</entry>
+<entry>
+  <title>Minister's speech on higher education</title>
+  <link href="https://gov.example/press/speech/"/>
+  <id>https://gov.example/press/speech/</id>
+  <updated>2026-12-18T09:00:00Z</updated>
+</entry>
+</feed>

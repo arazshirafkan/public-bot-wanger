@@ -1,0 +1,111 @@
+# How a deadline is read from the source's own words (domain/deadlines.py). Nothing is ever completed:
+# no year, no day, or two possible readings = the owner decides.
+version: 1
+# January … December, in every language of the sources
+months:
+  - [january, jan, januar, gennaio, januari, ocak, ژانویه]
+  - [february, feb, februar, febbraio, februari, şubat, فوریه]
+  - [march, mar, märz, marzo, maart, mart, مارس]
+  - [april, apr, aprile, nisan, آوریل]
+  - [may, mai, maggio, mei, mayıs, مه, می]
+  - [june, jun, juni, giugno, haziran, ژوئن]
+  - [july, jul, juli, luglio, temmuz, ژوئیه, جولای]
+  - [august, aug, agosto, augustus, ağustos, اوت, آگوست]
+  - [september, sept, sep, settembre, eylül, سپتامبر]
+  - [october, oct, oktober, ottobre, ekim, اکتبر]
+  - [november, nov, novembre, kasım, نوامبر]
+  - [december, dec, dezember, dicembre, aralık, دسامبر]
+
+# the date next to one of these IS a deadline
+deadline_cues:
+  en: [deadline*, "due date", "closing date*", "applications close", "application closes", "applications will close", closes, closing,
+       "apply by", "apply before", "applications due", "submitted by", "submit by", "no later than", "not later than", "at the latest",
+       "last day to", "last date", "final date", "extended to", "extended until"]
+  de: [bewerbungsfrist*, bewerbungsschluss, anmeldeschluss, einsendeschluss, frist, spätestens]
+  it: [scadenza, "entro il", "entro e non oltre"]
+  nl: [uiterlijk, sluitingsdatum]
+  tr: ["son başvuru", "son tarih"]
+  fa: [ددلاین, مهلت, "آخرین مهلت", "آخرین فرصت"]
+# a deadline only when the same sentence is about applying ("open until", "by 5 May")
+weak_cues:
+  en: [until, till, by, before, "up to"]
+  de: ["bis zum", bis]
+  it: [entro, "fino al"]
+  nl: [tot]
+  fa: [تا]
+application_words:
+  en: [apply, applying, application*, submit*, submission*, register, registration, enrol*, nominat*]
+  de: [bewerb*, anmeld*, einreich*]
+  it: [domanda, domande, candidatur*, iscrizion*]
+  nl: [aanmeld*, solliciteer*]
+  tr: [başvur*, kayıt]
+  fa: ["ثبت نام", "ثبت‌نام", درخواست, اپلای, "ارسال مدارک"]
+# the date next to one of these is the day something opens: never a deadline
+opening_cues:
+  en: [open, opens, opened, opening, reopen*, "available from", from, launched, launches]
+  de: [ab, beginnt, geöffnet]
+  it: ["a partire dal", apertura]
+  fa: [آغاز, شروع]
+# … or the day something else happens: never a deadline
+event_cues:
+  en: [start, starts, starting, started, begin, begins, beginning, commence*, intake, "for entry", held, "takes place", "take place", event,
+       interview*, notified, informed, announced, announcement, result*, decision*, published, updated, posted, webinar, ceremony, arrive*,
+       "effective", "in effect", "born", "graduated", "between"]
+  de: [veröffentlicht, stand, semesterbeginn]
+  it: [pubblicato, inizio]
+  fa: [منتشر, نتایج, مصاحبه, برگزار]
+rolling_phrases:
+  en: ["rolling admission*", "rolling basis", "rolling application*", "rolling deadline*", "no deadline", "no fixed deadline", "no application deadline",
+       "year-round", "year round", "throughout the year", "at any time", "until filled", "until all places", "until the position*", "until all positions",
+       "open until filled", "first-come, first-served", "first come, first served", "ongoing deadline"]
+  de: [laufend, "jederzeit"]
+  fa: ["بدون ددلاین", "بدون مهلت", "تا تکمیل ظرفیت"]
+# "deadline: tomorrow" depends on when it was written: unreadable, the owner decides
+relative_words:
+  en: [today, tomorrow, tonight, "this week", "next week", "this month", "next month", "end of the month", "end of month",
+       "this monday", "this friday", "next friday", "in two weeks"]
+  fa: [امروز, فردا, "این هفته", "هفته آینده"]
+
+# minutes from UTC, or an IANA zone (summer time is then handled)
+timezones:
+  UTC: 0
+  GMT: 0
+  BST: Europe/London
+  CET: 60
+  CEST: 120
+  EET: 120
+  EEST: 180
+  TRT: 180
+  EST: -300
+  EDT: -240
+  ET: America/New_York
+  CDT: -300
+  MST: -420
+  MDT: -360
+  PST: -480
+  PDT: -420
+  PT: America/Los_Angeles
+  AEST: 600
+  AEDT: 660
+  AWST: 480
+  AoE: -720
+  "anywhere on earth": -720
+  "UK time": Europe/London
+  "London time": Europe/London
+  "Berlin time": Europe/Berlin
+  "German time": Europe/Berlin
+  "Rome time": Europe/Rome
+  "Italian time": Europe/Rome
+  "Brussels time": Europe/Brussels
+  "Amsterdam time": Europe/Amsterdam
+  "Dutch time": Europe/Amsterdam
+  "Istanbul time": Europe/Istanbul
+  "Turkish time": Europe/Istanbul
+  "Eastern time": America/New_York
+  "Eastern standard time": -300
+  "Pacific time": America/Los_Angeles
+  "Sydney time": Australia/Sydney
+  "Canberra time": Australia/Sydney
+# written by the source but with more than one meaning (US, China, Cuba … / India, Ireland, Israel):
+# kept and shown as written, never converted
+unclear_timezones: [CST, IST, AST, "local time", "Central time"]

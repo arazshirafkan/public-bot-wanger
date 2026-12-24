@@ -1,0 +1,12 @@
+# Fields of study. Used for search and hashtags later (Phase 5); stored with every item now.
+version: 1
+fields:
+  - {id: engineering, name_fa: مهندسی, keywords: {en: [engineering], fa: [مهندسی]}}
+  - {id: computer_science, name_fa: علوم کامپیوتر, keywords: {en: ["computer science", "data science", "artificial intelligence", "machine learning", informatics], fa: ["علوم کامپیوتر", "هوش مصنوعی"]}}
+  - {id: medicine, name_fa: پزشکی و سلامت, keywords: {en: [medicine, medical, "public health", nursing, dentistry, pharmacy], fa: [پزشکی, پرستاری, داروسازی]}}
+  - {id: business, name_fa: مدیریت و کسب‌وکار, keywords: {en: [business, mba, management, finance, economics], fa: [مدیریت, اقتصاد]}}
+  - {id: law, name_fa: حقوق, keywords: {en: [law, llm], fa: [حقوق]}}
+  - {id: natural_sciences, name_fa: علوم پایه, keywords: {en: [physics, chemistry, biology, mathematics, "natural sciences"], fa: [فیزیک, شیمی, "زیست شناسی", ریاضی]}}
+  - {id: social_sciences, name_fa: علوم اجتماعی, keywords: {en: ["social sciences", sociology, "political science", "international relations", psychology], fa: ["علوم اجتماعی", روانشناسی]}}
+  - {id: arts, name_fa: هنر و علوم انسانی, keywords: {en: [arts, humanities, architecture, design, music, history], fa: [هنر, معماری, "علوم انسانی"]}}
+  - {id: education, name_fa: علوم تربیتی, keywords: {en: ["teacher education", pedagogy], fa: ["علوم تربیتی"]}}

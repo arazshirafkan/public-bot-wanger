@@ -1,0 +1,156 @@
+name: Wanger Study Abroad
+
+# Wanger Study Abroad (wanger-study/), free:
+# - test: on every push/PR touching wanger-study/ — lint, types, offline tests (+ a PostgreSQL
+#   service for migrations and concurrency), a live dry run of the real feeds on an in-memory
+#   database, and a migrate + run-once smoke on the service database (dry run: nothing is sent).
+# - run:  every 30 minutes by GitHub's schedule (it can start late; the design does not depend on
+#   timing: a lock and the publish state in the database make every run idempotent), by an
+#   optional external timer (cron-job.org → workflow_dispatch, trigger=cron), and on demand.
+#   Does nothing (apart from a read-only `sources test`) until the WANGER_STUDY_DATABASE_URL
+#   secret exists. Publishing is a dry run unless the repository variable
+#   WANGER_STUDY_PUBLISH_MODE is "test" (the test channel). "main" is refused in Phase 1.
+
+on:
+  push:
+    paths: ["wanger-study/**", ".github/workflows/wanger-study.yml"]
+  pull_request:
+    paths: ["wanger-study/**", ".github/workflows/wanger-study.yml"]
+  schedule:
+    - cron: "7,37 * * * *"
+  workflow_dispatch:
+    inputs:
+      command:
+        description: What to run
+        type: choice
+        options: [run-once, run-once --dry-run, migrate, db-check, held, sources test]
+        default: run-once
+      trigger:
+        description: Who started it (an external timer sends "cron")
+        type: choice
+        options: [manual, cron]
+        default: manual
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    if: github.event_name == 'push' || github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    concurrency:
+      group: wanger-study-test-${{ github.ref }}
+      cancel-in-progress: true
+    defaults:
+      run:
+        working-directory: wanger-study
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: wanger_study_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s
+          --health-timeout 5s --health-retries 12
+    env:
+      WANGER_STUDY_TEST_POSTGRES_URL: postgresql://postgres:postgres@localhost:5432/wanger_study_test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: wanger-study/pyproject.toml
+      - run: pip install -e ".[dev]"
+      - run: ruff check .
+      - run: ruff format --check .
+      - run: mypy
+      - name: Tests (offline fixtures and mocks; PostgreSQL for migrations and concurrency)
+        run: pytest -q -rs
+      - name: Smoke — live feeds, dry run on an in-memory database (nothing is sent)
+        run: python -m wanger_study run-once --dry-run
+      - name: Smoke — migrate and run twice on PostgreSQL (dry run, no bot token)
+        env:
+          PGPASSWORD: postgres
+          WANGER_STUDY_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/wanger_study_smoke
+        run: |
+          psql -h localhost -U postgres -c "create database wanger_study_smoke"
+          python -m wanger_study migrate
+          python -m wanger_study db-check
+          python -m wanger_study run-once --dry-run
+          python -m wanger_study run-once --dry-run
+          python -m wanger_study migrate downgrade base
+          python -m wanger_study migrate
+      - name: Docker image builds and docker-compose.yml is valid (development only)
+        run: |
+          docker build -q -t wanger-study:ci .
+          docker run --rm wanger-study:ci validate-config
+          cp .env.example .env && docker compose config -q && rm .env
+
+  run:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    concurrency:
+      group: wanger-study-run
+      cancel-in-progress: false
+    defaults:
+      run:
+        working-directory: wanger-study
+    env:
+      WANGER_STUDY_BOT_TOKEN: ${{ secrets.WANGER_STUDY_BOT_TOKEN }}
+      WANGER_STUDY_DATABASE_URL: ${{ secrets.WANGER_STUDY_DATABASE_URL }}
+      # Public settings (not secrets): repository variables.
+      WANGER_STUDY_OWNER_ID: ${{ vars.WANGER_STUDY_OWNER_ID }}
+      WANGER_STUDY_ADMIN_IDS: ${{ vars.WANGER_STUDY_ADMIN_IDS }}
+      WANGER_STUDY_TELEGRAM_TEST_CHANNEL_ID: ${{ vars.WANGER_STUDY_TELEGRAM_TEST_CHANNEL_ID }}
+      WANGER_STUDY_PUBLISH_MODE: ${{ vars.WANGER_STUDY_PUBLISH_MODE || 'dry_run' }}
+      WANGER_STUDY_MAX_POSTS_PER_RUN: ${{ vars.WANGER_STUDY_MAX_POSTS_PER_RUN }}
+      WANGER_STUDY_MAX_ARTICLE_AGE_HOURS: ${{ vars.WANGER_STUDY_MAX_ARTICLE_AGE_HOURS }}
+      COMMAND: ${{ github.event_name == 'schedule' && 'run-once' || inputs.command }}
+      TRIGGER: ${{ github.event_name == 'schedule' && 'cron' || inputs.trigger || 'manual' }}
+    steps:
+      - name: Skip until the database secret exists
+        id: gate
+        run: |
+          if [ -z "$WANGER_STUDY_DATABASE_URL" ] && [ "$COMMAND" != "sources test" ]; then
+            echo "WANGER_STUDY_DATABASE_URL is not set: skipping."
+            echo "go=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "go=true" >> "$GITHUB_OUTPUT"
+          fi
+        working-directory: .
+      - if: steps.gate.outputs.go == 'true'
+        uses: actions/checkout@v4
+      - if: steps.gate.outputs.go == 'true'
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: wanger-study/pyproject.toml
+      - if: steps.gate.outputs.go == 'true'
+        run: pip install .
+      - if: steps.gate.outputs.go == 'true'
+        name: Run
+        run: |
+          case "$COMMAND" in
+            "run-once")
+              # a scheduled run with a setup problem (wrong secret, database not migrated)
+              # warns instead of failing: no failure e-mail every 30 minutes. Manual runs fail.
+              status=0
+              python -m wanger_study run-once --trigger "$TRIGGER" || status=$?
+              if [ "$status" = "1" ] && [ "$TRIGGER" = "cron" ]; then
+                echo "::warning::setup problem (see the lines above); run 'db-check' from Actions"
+                status=0
+              fi
+              exit "$status" ;;
+            "run-once --dry-run") python -m wanger_study run-once --dry-run --trigger "$TRIGGER" ;;
+            "migrate")            python -m wanger_study migrate ;;
+            "db-check")           python -m wanger_study db-check ;;
+            "held")               python -m wanger_study held ;;
+            "sources test")       python -m wanger_study sources test ;;
+            *) echo "unknown command: $COMMAND"; exit 1 ;;
+          esac

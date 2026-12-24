@@ -1,0 +1,84 @@
+# The kinds of news, in order of precedence: the first category with a hit wins (headline first, then
+# the source's own purpose, then the text).
+#   owner_approval  the owner must approve every item. `visa` must exist and must have it (validated).
+#   official_only   an unofficial source of this kind of news is dropped.
+#   opportunity     the post shows funding, conditions and deadline.
+#   signals         the headline needs one of these, or the text needs a deadline: a scholar's success
+#                   story mentions a scholarship too, but it is not an opportunity. Without signals, the
+#                   headline must hold one of the keywords (except where the owner approves anyway).
+version: 1
+categories:
+  - id: visa
+    name_fa: ویزا و کار پس از تحصیل
+    icon: 🛂
+    hashtag: ویزای_دانشجویی
+    owner_approval: true
+    keywords:
+      en: ["student visa*", "study visa*", "student route", "graduate route", "graduate visa*", "study permit*", "post-study work",
+           "post study work", "post-graduation work permit*", pgwp, "student immigration", "optional practical training", "stem opt",
+           "f-1", "f1 visa*", "j-1", sevis, sevp, "nonimmigrant student*", "international student cap", "international student visa*",
+           "visa fee*", "visa rule*", "visa polic*", "immigration rule*", "immigration levels plan", "immigration health surcharge",
+           "temporary graduate", "genuine student", "proof of funds", "duration of status", "ban on international students",
+           "visa abuse", "secure english language test*", selt, "student and child student"]
+      de: [studentenvisum, "aufenthaltserlaubnis zum studium"]
+      it: ["visto per studio", "visti per studio", "permesso di soggiorno per studio", "studenti stranieri"]
+      nl: [studentenvisum]
+      tr: ["öğrenci vizesi", "öğrenci ikamet"]
+      fa: ["ویزای تحصیلی", "ویزای دانشجویی", "اجازه تحصیل", "اجازه کار پس از تحصیل"]
+  - id: scholarship
+    name_fa: بورسیه و فاند
+    icon: 🎓
+    hashtag: بورسیه
+    opportunity: true
+    keywords:
+      en: [scholarship*, studentship*, "fully funded", "fully-funded", "tuition waiver*", "fee waiver*", bursary, bursaries, "erasmus mundus",
+           "study grant*", "student grant*", "phd funding", "funded phd*", "doctoral fellowship*", "graduate fellowship*"]
+      de: [stipendium, stipendien]
+      it: ["borsa di studio", "borse di studio"]
+      nl: [studiebeurs, studiebeurzen]
+      tr: [bursu, bursları]
+      fa: [بورسیه, بورس, "کمک هزینه تحصیلی", فاند]
+    signals: &opportunity_signals
+      en: ["application open", "applications open", "applications are open", "applications now open", "applications are now open", "applications close", "now open", "open for application*",
+           "apply now", "apply for", "how to apply", "call for application*", "open call", "application deadline*", deadline*, "applications for",
+           "extended", "reopen*", "new scholarship*", "launch*", "announce*", "applications invited", "invites applications", "accepting applications"]
+      de: [bewerbungsfrist, "jetzt bewerben", ausschreibung]
+      it: [bando, scadenza, candidature]
+      tr: [başvuru, başvuruları]
+      fa: [فراخوان, مهلت, "ثبت نام", "ثبت‌نام", ددلاین]
+  - id: test
+    name_fa: آزمون زبان و ورودی
+    icon: 📝
+    hashtag: آزمون
+    keywords:
+      en: [ielts, toefl, pte, "duolingo english test", gre, gmat, lsat, sat, testdaf, "goethe-zertifikat", telc, "cambridge english",
+           "english language test*", "english language requirement*"]
+      fa: [آیلتس, تافل, دولینگو, "پی تی ای", "جی آر ای"]
+    signals:
+      en: [new, change*, update*, launch*, announce*, introduce*, fee, fees, price*, cancel*, "now accept*", "no longer", registration,
+           "test date*", schedul*, suspend*, resume*, postpone*]
+      fa: [جدید, تغییر, هزینه, لغو, "ثبت نام", "ثبت‌نام"]
+  - id: costs
+    name_fa: شهریه و هزینهٔ زندگی
+    icon: 💶
+    hashtag: هزینه_تحصیل
+    official_only: true
+    keywords:
+      en: ["tuition fee*", tuition, "cost of living", "living cost*", "semester fee*", "blocked account", "maintenance requirement*",
+           "financial requirement*"]
+      de: [studiengebühren, sperrkonto]
+      it: ["tasse universitarie"]
+      fa: [شهریه, "هزینه زندگی"]
+  - id: admission
+    name_fa: پذیرش دانشگاه
+    icon: 🏛
+    hashtag: پذیرش
+    opportunity: true
+    keywords:
+      en: ["admission*", "application deadline*", "applications open", "applications are open", "entry requirement*", "enrolment", "enrollment",
+           "application period", "rolling admission*", "university application*", "degree programme*", "master's programme*"]
+      de: [bewerbungsfrist, zulassung, immatrikulation]
+      it: [immatricolazioni, preiscrizione, "numero programmato"]
+      tr: ["öğrenci kabulü", "uluslararası öğrenci"]
+      fa: [پذیرش, "ددلاین اپلای"]
+    signals: *opportunity_signals

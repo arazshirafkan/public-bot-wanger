@@ -1,0 +1,30 @@
+# Study levels, in the order they are shown.
+version: 1
+levels:
+  - id: bachelor
+    name_fa: کارشناسی
+    keywords:
+      en: [undergraduate*, bachelor, bachelors, "bachelor's", bachelor’s, bsc, "first degree"]
+      de: [bachelorstudium]
+      it: ["laurea triennale"]
+      fa: [کارشناسی, لیسانس]
+  - id: master
+    name_fa: کارشناسی ارشد
+    keywords:
+      en: [master, masters, "master's", master’s, msc, mba, llm, postgraduate, postgraduates, "taught postgraduate"]
+      de: [masterstudium]
+      it: ["laurea magistrale"]
+      fa: ["کارشناسی ارشد", "فوق لیسانس"]
+  - id: phd
+    name_fa: دکتری
+    keywords:
+      en: [phd, phds, "ph.d.", doctoral, doctorate*, dphil, studentship*]
+      de: [promotion, doktorand*]
+      it: ["dottorato di ricerca", dottorato]
+      fa: [دکتری, دکترا]
+  - id: postdoc
+    name_fa: پسادکتری
+    keywords: {en: [postdoc*, post-doc*, "postdoctoral"], fa: [پسادکتری, پسادکترا]}
+  - id: language_course
+    name_fa: دورهٔ زبان
+    keywords: {en: ["language course*", "summer school*", "winter school*"], de: [sprachkurs*], fa: ["دوره زبان"]}
