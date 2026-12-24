@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import contextlib
 from collections.abc import Awaitable, Callable
+from datetime import timedelta
 from typing import Any
 
 from wanger_study.config.models import AppConfig
@@ -18,7 +19,9 @@ from wanger_study.domain.draft import Draft
 from wanger_study.domain.editorial import reasons_fa
 from wanger_study.domain.enums import ArticleStatus, PublishMode, ReviewAction
 from wanger_study.services.ai_stage import daily_quota, used_today
+from wanger_study.services.broadcast import BROADCAST_PREFIX, BroadcastService
 from wanger_study.services.context import RunContext
+from wanger_study.services.membership import MembershipService
 from wanger_study.services.notices import NoticeService
 from wanger_study.services.publish import Target
 from wanger_study.services.review import ReviewService, answer_callback
@@ -39,7 +42,14 @@ HELP = """🤖 <b>Wanger Study Abroad — دستورهای مالک</b>
 /report — گزارش ۷ روز گذشته
 /pause و /resume — توقف و ادامهٔ انتشار
 
-ربات پیام‌ها و دکمه‌ها را در اجرای بعدی می‌خواند (تا حدود ۳۰ دقیقه)."""
+<b>فقط مالک</b>
+/users — آمار کاربران
+/channels، /addchannel، /removechannel — عضویت اجباری
+/broadcast — پیام همگانی (در پاسخ به پیامی که می‌خواهید فرستاده شود)
+
+<b>بخش کاربران</b>: /search، /saved، /settings، /privacy
+
+بدون سرور همیشه‌روشن، پیام‌ها و دکمه‌ها در اجرای بعدی خوانده می‌شوند (تا حدود ۳۰ دقیقه)."""
 STATUS_FA = {
     "ai_pending": "منتظر متن فارسی",
     "held": "منتظر تصمیم شما",
@@ -76,6 +86,8 @@ class CommandService:
         review: ReviewService,
         target: Target,
         notices: NoticeService,
+        members: MembershipService,
+        broadcasts: BroadcastService,
         *,
         ai_active: bool,
     ) -> None:
@@ -83,6 +95,8 @@ class CommandService:
         self._review = review
         self._target = target
         self._notices = notices
+        self._members = members
+        self._broadcasts = broadcasts
         self._ai_active = ai_active
         self._panel: dict[str, Handler] = {
             "help": self._help,
@@ -103,6 +117,23 @@ class CommandService:
             "publish": self._decision(ReviewAction.PUBLISH),
             "reject": self._decision(ReviewAction.REJECT),
         }
+        #: only the owner, not the other admins
+        self._owner: dict[str, Handler] = {
+            "channels": self._channels,
+            "addchannel": self._add_channel,
+            "removechannel": self._remove_channel,
+            "users": self._people,
+        }
+
+    @staticmethod
+    def _command_of(message: Message) -> str:
+        text = message.body.strip()
+        return text[1:].partition(" ")[0].split("@", 1)[0].lower() if text.startswith("/") else ""
+
+    def knows(self, message: Message) -> bool:
+        """Anything else an admin writes goes to the part for users."""
+        command = self._command_of(message)
+        return command in self._commands or command in self._owner or command == "broadcast"
 
     async def handle(self, repos: Repositories, ctx: RunContext, message: Message) -> str:
         sender = message.from_user.id if message.from_user else None
@@ -111,11 +142,17 @@ class CommandService:
         if sender is None or sender not in ctx.admin_ids:
             return "ignored:not_admin"
         text = message.body.strip()
-        if not text.startswith("/"):
-            return "ignored:text"
-        head, _, rest = text.partition(" ")
-        command = head[1:].split("@", 1)[0].lower()
-        handler = self._commands.get(command)
+        rest = text.partition(" ")[2]
+        command = self._command_of(message)
+        owner_only = command in self._owner or command == "broadcast"
+        if owner_only and sender != ctx.owner_id:
+            await self._reply(ctx, sender, "این دستور فقط برای مالک است.")
+            return "ignored:not_owner"
+        if command == "broadcast":
+            answer, keyboard = await self._broadcasts.draft(repos, ctx, message)
+            await self._reply(ctx, sender, answer, keyboard=keyboard)
+            return "command:broadcast"
+        handler = self._commands.get(command) or self._owner.get(command)
         if handler is None:
             await self._reply(ctx, sender, "دستور ناشناخته. /help")
             return "command:unknown"
@@ -128,6 +165,12 @@ class CommandService:
             return "ignored:not_admin"
         await answer_callback(ctx, query.id, "")
         prefix, _, value = (query.data or "").partition(":")
+        if prefix == BROADCAST_PREFIX:
+            if query.from_user.id != ctx.owner_id:
+                return "ignored:not_owner"
+            answer = await self._broadcasts.on_callback(repos, ctx, query.data or "")
+            await self._reply(ctx, query.from_user.id, answer)
+            return "command:broadcast"
         handler = self._panel.get(value)
         if prefix != PANEL_PREFIX or handler is None:
             return "ignored:callback"
@@ -136,7 +179,13 @@ class CommandService:
         return f"command:{value}"
 
     async def _reply(
-        self, ctx: RunContext, chat_id: int, html_text: str, *, panel: bool = False
+        self,
+        ctx: RunContext,
+        chat_id: int,
+        html_text: str,
+        *,
+        panel: bool = False,
+        keyboard: list[list[dict[str, Any]]] | None = None,
     ) -> None:
         if not html_text or ctx.bot is None or ctx.dry_run:
             return
@@ -146,6 +195,8 @@ class CommandService:
             "parse_mode": "HTML",
             "link_preview_options": {"is_disabled": True},
         }
+        if keyboard:
+            payload["reply_markup"] = {"inline_keyboard": keyboard}
         if panel:
             payload["reply_markup"] = {
                 "inline_keyboard": [
@@ -226,6 +277,26 @@ class CommandService:
 
     async def _report(self, repos: Repositories, ctx: RunContext, sender: int, args: str) -> str:
         return await self._notices.owner_week(repos, ctx.now())
+
+    async def _channels(self, repos: Repositories, ctx: RunContext, sender: int, args: str) -> str:
+        return await self._members.show(repos, ctx)
+
+    async def _add_channel(
+        self, repos: Repositories, ctx: RunContext, sender: int, args: str
+    ) -> str:
+        return await self._members.add(repos, ctx, args)
+
+    async def _remove_channel(
+        self, repos: Repositories, ctx: RunContext, sender: int, args: str
+    ) -> str:
+        return await self._members.remove(repos, args)
+
+    async def _people(self, repos: Repositories, ctx: RunContext, sender: int, args: str) -> str:
+        everyone, active, saved = await repos.users.stats(ctx.now() - timedelta(days=7))
+        return (
+            f"👥 کاربران: {fa(everyone)}\nفعال در ۷ روز گذشته: {fa(active)}\n"
+            f"فرصت‌های ذخیره‌شده: {fa(saved)}"
+        )
 
     async def _pause(self, repos: Repositories, ctx: RunContext, sender: int, args: str) -> str:
         await self._switch(repos, ctx, paused=True)

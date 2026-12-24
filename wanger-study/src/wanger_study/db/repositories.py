@@ -18,12 +18,16 @@ from wanger_study.db.tables import (
     AIRun,
     Article,
     ArticleDeadline,
+    Broadcast,
+    BroadcastDelivery,
     Channel,
     Notice,
     Opportunity,
     ProcessingJob,
     PublishedPost,
+    RequiredChannel,
     ReviewRequest,
+    SavedCall,
     Setting,
     Source,
     SourceHealth,
@@ -31,14 +35,17 @@ from wanger_study.db.tables import (
     SystemLog,
     TaxonomyTerm,
     TelegramUpdate,
+    User,
 )
 from wanger_study.domain.article import ArticleDraft
 from wanger_study.domain.deadlines import Deadline, DeadlineSet
 from wanger_study.domain.enums import (
     ArticleStatus,
+    BroadcastStatus,
     ChannelRole,
     DeadlineStatus,
     DedupLevel,
+    DeliveryStatus,
     JobStatus,
     NoticeKind,
     PostStatus,
@@ -1234,10 +1241,216 @@ class UpdateRepo:
         )
         return list((await self.s.scalars(stmt)).all())
 
-    async def mark(self, row: TelegramUpdate, outcome: str, now: datetime) -> None:
+    async def mark(
+        self, row: TelegramUpdate, outcome: str, now: datetime, *, forget: bool = False
+    ) -> None:
+        """``forget``: drop the content (what a user wrote is not kept after the answer)."""
         row.processed_at = now
+        if forget:
+            row.payload = sa.null()
         row.outcome = outcome[:64]
         await self.s.flush()
+
+
+class UserRepo:
+    """Users and what they saved. ``delete`` removes every row that carries their id."""
+
+    def __init__(self, session: AsyncSession) -> None:
+        self.s = session
+
+    async def get(self, user_id: int) -> User | None:
+        return await self.s.get(User, user_id)
+
+    async def seen(
+        self, user_id: int, language: str, remind_days: Sequence[int], now: datetime
+    ) -> User:
+        user = await self.get(user_id)
+        if user is None:
+            user = User(
+                id=user_id, language=language, remind_days=list(remind_days), created_at=now
+            )
+            self.s.add(user)
+        user.last_seen_at = now
+        user.blocked_at = None
+        await self.s.flush()
+        return user
+
+    async def count(self) -> int:
+        """People who can be written to."""
+        stmt = sa.select(sa.func.count()).select_from(User).where(User.blocked_at.is_(None))
+        return int(await self.s.scalar(stmt) or 0)
+
+    async def stats(self, since: datetime) -> tuple[int, int, int]:
+        """(all, active since, saved opportunities)"""
+        active = sa.select(sa.func.count()).select_from(User).where(User.last_seen_at >= since)
+        saved = sa.select(sa.func.count()).select_from(SavedCall)
+        return (
+            await self.count(),
+            int(await self.s.scalar(active) or 0),
+            int(await self.s.scalar(saved) or 0),
+        )
+
+    async def block(self, user_id: int, now: datetime) -> None:
+        """They blocked the bot: nothing is sent any more."""
+        await self.s.execute(
+            sa.update(User)
+            .where(User.id == user_id, User.blocked_at.is_(None))
+            .values(blocked_at=now)
+        )
+
+    async def delete(self, user_id: int) -> None:
+        personal = [NoticeKind.PERSONAL.value, NoticeKind.PERSONAL_CHANGE.value]
+        for stmt in (
+            sa.delete(SavedCall).where(SavedCall.user_id == user_id),
+            sa.delete(BroadcastDelivery).where(BroadcastDelivery.user_id == user_id),
+            sa.delete(Notice).where(Notice.chat == str(user_id), Notice.kind.in_(personal)),
+            sa.delete(User).where(User.id == user_id),
+        ):
+            await self.s.execute(stmt)
+
+    async def delete_blocked(self, now: datetime, days: int) -> int:
+        stmt = sa.select(User.id).where(User.blocked_at < now - timedelta(days=days))
+        gone = list((await self.s.scalars(stmt)).all())
+        for user_id in gone:
+            await self.delete(user_id)
+        return len(gone)
+
+    # -- saved opportunities
+    async def saved(self, user_id: int) -> list[SavedCall]:
+        stmt = sa.select(SavedCall).where(SavedCall.user_id == user_id)
+        return list((await self.s.scalars(stmt.order_by(SavedCall.created_at))).all())
+
+    async def all_saved(self) -> list[tuple[User, SavedCall]]:
+        stmt = (
+            sa.select(User, SavedCall)
+            .join(SavedCall, SavedCall.user_id == User.id)
+            .where(User.blocked_at.is_(None))
+            .order_by(User.id, SavedCall.created_at)
+        )
+        return [(user, saved) for user, saved in (await self.s.execute(stmt)).all()]
+
+    async def save(self, user_id: int, call_key: str, deadline_key: str, now: datetime) -> None:
+        await self.s.execute(
+            _insert(self.s, SavedCall)
+            .values(user_id=user_id, call_key=call_key, deadline_key=deadline_key, created_at=now)
+            .on_conflict_do_nothing()
+        )
+
+    async def unsave(self, user_id: int, call_key: str) -> None:
+        await self.s.execute(
+            sa.delete(SavedCall).where(SavedCall.user_id == user_id, SavedCall.call_key == call_key)
+        )
+
+    async def drop_saved(self, call_keys: Sequence[str]) -> None:
+        """These opportunities are over."""
+        if call_keys:
+            await self.s.execute(sa.delete(SavedCall).where(SavedCall.call_key.in_(call_keys)))
+
+
+class RequiredChannelRepo:
+    def __init__(self, session: AsyncSession) -> None:
+        self.s = session
+
+    async def all(self) -> list[RequiredChannel]:
+        stmt = sa.select(RequiredChannel).order_by(RequiredChannel.id)
+        return list((await self.s.scalars(stmt)).all())
+
+    async def add(self, channel: RequiredChannel) -> None:
+        """A new demand counts at once: nobody's earlier check covers it."""
+        self.s.add(channel)
+        await self.s.execute(sa.update(User).values(member_until=None))
+        await self.s.flush()
+
+    async def delete(self, channel: RequiredChannel) -> None:
+        await self.s.delete(channel)
+        await self.s.flush()
+
+
+class BroadcastRepo:
+    def __init__(self, session: AsyncSession) -> None:
+        self.s = session
+
+    async def add(self, row: Broadcast) -> Broadcast:
+        self.s.add(row)
+        await self.s.flush()
+        return row
+
+    async def get(self, broadcast_id: int) -> Broadcast | None:
+        return await self.s.get(Broadcast, broadcast_id)
+
+    async def start(self, row: Broadcast, now: datetime) -> int:
+        """Fix the recipients: everyone who can be written to now."""
+        people = list(
+            (await self.s.scalars(sa.select(User.id).where(User.blocked_at.is_(None)))).all()
+        )
+        self.s.add_all(
+            BroadcastDelivery(
+                broadcast_id=row.id, user_id=user_id, status=DeliveryStatus.PENDING.value
+            )
+            for user_id in people
+        )
+        row.status = BroadcastStatus.SENDING.value
+        await self.s.flush()
+        return len(people)
+
+    async def sending(self) -> list[Broadcast]:
+        stmt = sa.select(Broadcast).where(Broadcast.status == BroadcastStatus.SENDING.value)
+        return list((await self.s.scalars(stmt.order_by(Broadcast.id))).all())
+
+    async def claim(self, broadcast_id: int, now: datetime) -> int | None:
+        """The next person; None: nobody is left."""
+        table = BroadcastDelivery
+        pending = (
+            sa.select(table.user_id)
+            .where(
+                table.broadcast_id == broadcast_id,
+                table.status == DeliveryStatus.PENDING.value,
+            )
+            .order_by(table.user_id)
+            .limit(1)
+        )
+        if _dialect(self.s) == "postgresql":
+            pending = pending.with_for_update(skip_locked=True)
+        stmt = (
+            sa.update(table)
+            .where(table.broadcast_id == broadcast_id, table.user_id == pending.scalar_subquery())
+            .values(status=DeliveryStatus.CLAIMED.value, claimed_at=now)
+            .returning(table.user_id)
+            .execution_options(synchronize_session=False)
+        )
+        return await self.s.scalar(stmt)
+
+    async def record(self, broadcast_id: int, user_id: int, status: DeliveryStatus) -> None:
+        await self.s.execute(
+            sa.update(BroadcastDelivery)
+            .where(
+                BroadcastDelivery.broadcast_id == broadcast_id,
+                BroadcastDelivery.user_id == user_id,
+            )
+            .values(status=status.value)
+            .execution_options(synchronize_session=False)
+        )
+
+    async def expire_claims(self, older_than: datetime) -> None:
+        """A crash during the copy: it may have arrived."""
+        await self.s.execute(
+            sa.update(BroadcastDelivery)
+            .where(
+                BroadcastDelivery.status == DeliveryStatus.CLAIMED.value,
+                BroadcastDelivery.claimed_at < older_than,
+            )
+            .values(status=DeliveryStatus.UNCERTAIN.value)
+            .execution_options(synchronize_session=False)
+        )
+
+    async def counts(self, broadcast_id: int) -> dict[str, int]:
+        table = BroadcastDelivery
+        stmt = (
+            sa.select(table.status, sa.func.count())
+            .where(table.broadcast_id == broadcast_id)
+            .group_by(table.status)
+        )
+        return {status: int(n) for status, n in (await self.s.execute(stmt)).all()}
 
 
 class Repositories:
@@ -1261,6 +1474,9 @@ class Repositories:
         self.summaries = SummaryRepo(session)
         self.reviews = ReviewRepo(session)
         self.updates = UpdateRepo(session)
+        self.users = UserRepo(session)
+        self.required = RequiredChannelRepo(session)
+        self.broadcasts = BroadcastRepo(session)
 
     async def commit(self) -> None:
         await self.session.commit()

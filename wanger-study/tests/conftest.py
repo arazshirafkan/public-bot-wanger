@@ -129,6 +129,9 @@ class FakeTelegram:
     member_status: str = "administrator"
     can_post: bool = True
     updates: list[dict[str, Any]] = field(default_factory=list)
+    #: what getChat answers, by chat id; members of those chats
+    chats: dict[Any, dict[str, Any]] = field(default_factory=dict)
+    members: set[tuple[Any, int]] = field(default_factory=set)
 
     async def call(
         self, method: str, payload: dict[str, Any] | None = None, *, idempotent: bool = False
@@ -145,10 +148,20 @@ class FakeTelegram:
             offset = payload.get("offset", 0)
             self.updates = [u for u in self.updates if u["update_id"] >= offset]
             return self.updates[: payload.get("limit", 100)]
-        if method in ("editMessageReplyMarkup", "answerCallbackQuery"):
+        if method == "copyMessage":
+            self.next_id += 1
+            return {"message_id": self.next_id}
+        if method == "getChat":
+            if payload["chat_id"] not in self.chats:
+                raise not_sent(400, "Bad Request: chat not found")
+            return self.chats[payload["chat_id"]]
+        if method in ("editMessageReplyMarkup", "answerCallbackQuery", "editMessageText"):
             return True
         if method == "getMe":
             return {"id": 42, "username": "wanger_study_bot"}
+        if method == "getChatMember" and payload["user_id"] != 42:
+            joined = (payload["chat_id"], payload["user_id"]) in self.members
+            return {"status": "member" if joined else "left"}
         if method == "getChatMember":
             return {"status": self.member_status, "can_post_messages": self.can_post}
         raise AssertionError(f"unexpected method {method}")
@@ -166,7 +179,12 @@ class FakeTelegram:
 
     def tap(self, data: str, user: int) -> None:
         self._update(
-            callback_query={"id": "q", "from": {"id": user, "is_bot": False}, "data": data}
+            callback_query={
+                "id": "q",
+                "from": {"id": user, "is_bot": False, "first_name": "Sara"},
+                "message": {"message_id": 7, "date": 0, "chat": {"id": user, "type": "private"}},
+                "data": data,
+            }
         )
 
     def write(self, text: str, user: int, reply_to: int | None = None) -> None:
@@ -175,7 +193,7 @@ class FakeTelegram:
             "message_id": 5,
             "date": 0,
             "chat": chat,
-            "from": {"id": user, "is_bot": False},
+            "from": {"id": user, "is_bot": False, "first_name": "Sara"},
             "text": text,
         }
         if reply_to is not None:

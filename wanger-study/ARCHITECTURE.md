@@ -81,7 +81,8 @@ stays with `superseded_at`: the correction shows what the old post said.
   lowered when a 429 names a smaller limit. Used up or down: items wait, nothing is lost.
 - **ADR-S20 — The main channel stays refused by the code.** Phase 2 has not seen real traffic yet. Opening
   it is the owner's order and a code change; from then on a checked Persian text is required.
-- **ADR-S21 — A stranger's message is not kept.** Only that an update arrived is stored, never its content.
+- **ADR-S21 — A stranger's message is not kept.** Since Phase 5 the few fields an answer needs are stored until
+  the answer is given, then emptied; a name never is.
 - **ADR-S22 — Opportunities are matched by rules, and only by equal names.** The name is the headline without
   generic words, dates, countries and levels. Kind, year, country and level must not contradict, and deadlines
   more than 150 days apart are two rounds. A name that merely contains the other is a hint for the owner when
@@ -102,3 +103,14 @@ stays with `superseded_at`: the correction shows what the old post said.
   would be wrong.
 - **ADR-S27 — The weekly report has two readers.** The channel gets the week's opportunities, the owner gets the
   bot's numbers in private. An empty calendar or report is not sent.
+- **ADR-S28 — Buttons carry their state.** Country, level, field and page are in the button's data, so what a user
+  looks for is not stored. The search reads only `config/*.yaml` words; no AI sees a user's text.
+- **ADR-S29 — One reader of Telegram.** `getUpdates` allows one. The server's loop holds the lease `inbox` and answers
+  users at any time; what admins decide also needs the run lock, because it changes items a run may be using. A run
+  that finds the lease taken processes only stored admin updates.
+- **ADR-S30 — Membership fails open per channel.** If the bot cannot see a channel's members, that channel is not
+  demanded and `/channels` says so. Reading and deleting one's own data never needs a membership.
+- **ADR-S31 — A saved opportunity, not a saved post.** The key is the opportunity, so a correction or an official
+  confirmation takes over, and its new deadline is told once.
+- **ADR-S32 — A broadcast fixes its recipients at the confirmation** and claims each person before the copy: an unknown
+  outcome is counted as not arrived and never repeated.

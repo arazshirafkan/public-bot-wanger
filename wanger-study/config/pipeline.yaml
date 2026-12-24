@@ -77,6 +77,8 @@ worker:                          # `serve` on the always-on server (deploy/)
   interval_seconds: 900          # a run every 15 minutes; deadlines do not change by the minute
   heartbeat_seconds: 300         # every write keeps a free database awake
   fallback_after_minutes: 20     # scheduled Actions runs stand by while the heartbeat is fresher
+  listen: true                   # answer users and the owner at once between the runs
+  listen_timeout_seconds: 15     # one long poll; below telegram.request_timeout_seconds
 
 ai:                              # Persian title, summary, funding and conditions (Gemini free tier)
   enabled: true                  # false, or no key: posts keep the source's own words
@@ -135,3 +137,17 @@ weekly_report:                   # the week on the channel, and numbers for the 
   weekday: fri
   hour: 18
   catch_up_hours: 12
+
+# --- Phase 5: the private chat for everyone. Texts: locales.yaml. ---
+users:
+  enabled: true                  # false: only the owner and the admins get answers
+  page_size: 5
+  max_saved: 30
+  max_updates_per_minute: 20     # more from one person is ignored
+  membership_cache_minutes: 10   # how long a seen membership counts
+  max_notices_per_run: 300       # reminders of saved opportunities
+  delete_blocked_after_days: 30  # who blocked the bot is forgotten after this
+
+broadcast:                       # /broadcast of the owner
+  per_second: 20
+  max_per_run: 1000              # the rest at the next run

@@ -122,6 +122,23 @@ class NoticeKind(StrEnum):
     CALENDAR = "calendar"
     WEEKLY = "weekly"
     OWNER_REPORT = "owner_report"
+    PERSONAL = "personal"  # a user's reminder
+    PERSONAL_CHANGE = "personal_change"  # a saved opportunity has another deadline
+
+
+class BroadcastStatus(StrEnum):
+    DRAFT = "draft"  # waiting for the owner's confirmation
+    SENDING = "sending"
+    DONE = "done"
+    CANCELLED = "cancelled"
+
+
+class DeliveryStatus(StrEnum):
+    PENDING = "pending"
+    CLAIMED = "claimed"
+    SENT = "sent"
+    FAILED = "failed"
+    UNCERTAIN = "uncertain"  # may have arrived: not sent again
 
 
 class RunStatus(StrEnum):

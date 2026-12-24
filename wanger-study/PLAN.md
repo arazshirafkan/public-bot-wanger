@@ -8,7 +8,7 @@
 | 2 | Gemini free tier with a daily budget, Persian summary, guard for numbers, dates and conditions, review cards and the owner's panel | ✅ built (2026-12-24) |
 | 3 | One opportunity from several items, several sources, contradictions, changed deadlines, correction posts | ✅ built (2026-12-24) |
 | 4 | Deadline calendar, reminders 30, 7 and 1 days before in the channel, weekly report | ✅ built (2026-12-24) |
-| 5 | Users in private chat: search by country, level and field, saved opportunities, personal reminders, full deletion of a user's data; mandatory membership (at most 10 channels, managed only by the owner in private) and broadcast | ⏳ |
+| 5 | Users in private chat: search by country, level and field, saved opportunities, personal reminders, full deletion of a user's data; mandatory membership (at most 10 channels, managed only by the owner in private) and broadcast | ✅ built (2026-12-24) |
 | 6 | More languages, the mother bot, the shared core if it is ready | ⏳ |
 
 ## Phase 1 — what is built
@@ -43,6 +43,22 @@
 - **Calendar** every Saturday and **weekly report** every Friday in the channel; numbers for the owner in
   private. Admin commands `/calendar` and `/report`.
 - **Database:** Alembic `0004`: `notices`.
+
+## Phase 5 — what is built
+
+- **Private chat for everyone:** search by country, level and field (buttons or words), saved opportunities,
+  reminders 30, 7 and 1 days before (each can be switched off), a message when a saved deadline changes.
+- **Privacy:** no name, username or message text is kept; `/privacy` and `/delete` work without membership.
+- **Owner:** `/channels`, `/addchannel`, `/removechannel` (at most 10), `/broadcast` (with confirmation), `/users`.
+- **Server:** `serve` answers at once (long polling); without it, messages are read at the next run.
+- **Database:** Alembic `0005`: `users`, `saved_calls`, `required_channels`, `broadcasts`, `broadcast_deliveries`.
+
+## Known limits of Phase 5
+
+- **Without the always-on server a user waits up to about 30 minutes for every tap.** Do not advertise the
+  private chat before the server runs.
+- Search covers what is on the channel (`published`), so it grows with the posts.
+- A broadcast is copied from the owner's chat: deleting that message before the end stops it from arriving.
 
 ## Known limits of Phase 4
 

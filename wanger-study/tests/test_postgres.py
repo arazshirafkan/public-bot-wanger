@@ -171,7 +171,7 @@ async def test_texts_cards_and_approval_on_postgres(pg_harness: Harness) -> None
     h.clock.advance(minutes=30)
     assert (await h.run()).errors == []
     assert h.telegram.sent() == []
-    (card,) = h.telegram.private()
+    (card,) = [p for p in h.telegram.private() if p["chat_id"] == 111]
     approve = card["reply_markup"]["inline_keyboard"][0][0]["callback_data"]
     h.telegram.tap(approve, 111)
     h.telegram.tap(approve, 111)
@@ -196,3 +196,34 @@ async def test_a_correction_on_postgres_is_sent_once(pg_harness: Harness) -> Non
     async with h.repos() as repos:
         posts = await repos.posts.all()
     assert [(p.revision, p.status) for p in posts] == [(0, "sent"), (1, "sent")]
+
+
+async def test_users_and_a_broadcast_on_postgres(pg_harness: Harness) -> None:
+    h = pg_harness
+    h.owner_id, h.admin_ids = 111, frozenset({111})
+    await h.run()
+    item = {"title": FULL, "link": "https://fund.example/x", "desc": "Deadline: 31 January 2027."}
+    h.server.add(FUND_URL, rss([item]))
+
+    async def step(user: int, *, write: str = "", tap: str = "", reply: int | None = None) -> str:
+        if write:
+            h.telegram.write(write, user, reply)
+        else:
+            h.telegram.tap(tap, user)
+        h.clock.advance(minutes=30)
+        assert (await h.run()).errors == []
+        payloads = [p for _, p in h.telegram.calls if p.get("chat_id") == user and "text" in p]
+        return str(payloads[-1])
+
+    await step(501, write="/start")
+    assert "scholarships" in await step(501, write="آلمان")
+    async with h.repos() as repos:
+        number = (await repos.posts.all())[0].article_id
+    await step(501, tap=f"u:add:{number}")
+    assert "scholarships" in await step(501, write="/saved")
+    await step(111, write="/broadcast", reply=5)
+    await step(111, tap="bc:go:1")
+    assert [m for m, _ in h.telegram.calls].count("copyMessage") == 1
+    assert "حذف شد" in await step(501, tap="u:delyes")
+    async with h.repos() as repos:
+        assert await repos.users.count() == 0 and await repos.users.all_saved() == []

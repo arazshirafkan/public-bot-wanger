@@ -33,6 +33,11 @@ TABLES = {
     "telegram_updates",
     "opportunities",
     "notices",
+    "users",
+    "saved_calls",
+    "required_channels",
+    "broadcasts",
+    "broadcast_deliveries",
 }
 
 
