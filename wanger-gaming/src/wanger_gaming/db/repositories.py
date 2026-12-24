@@ -18,10 +18,12 @@ from wanger_gaming.db.tables import (
     AIRun,
     Article,
     BaseTextRow,
+    CalendarRow,
     Channel,
     ClaimEvidence,
     Delivery,
     NameGlossary,
+    OfferRow,
     ProcessingJob,
     PublishedPost,
     ReleaseStatement,
@@ -47,6 +49,7 @@ from wanger_gaming.domain.enums import (
     Stage,
 )
 from wanger_gaming.domain.gaming import GamingClassification
+from wanger_gaming.domain.offers import Offer
 from wanger_gaming.domain.text import normalize_for_match
 
 LOCK_PREFIX = "lock:"
@@ -157,7 +160,7 @@ class SourceRepo:
                 "active": cfg.active,
                 "inactive_reason": cfg.inactive_reason,
                 "rss_url": cfg.rss_url,
-                "api_config": cfg.api_config,
+                "api_config": cfg.api_config.model_dump() if cfg.api_config else None,
                 "rate_limit": cfg.rate_limit.model_dump(),
                 "priority": cfg.priority,
                 "in_config": True,
@@ -1344,6 +1347,73 @@ class ReleaseRepo:
         return [str(k) for k in (await self.s.scalars(stmt)).all()]
 
 
+class OfferRepo:
+    """``offers``: the free games of the giveaways API."""
+
+    def __init__(self, session: AsyncSession) -> None:
+        self.s = session
+
+    async def store(self, offers: Iterable[Offer], now: datetime) -> None:
+        for o in offers:
+            values = {
+                "game": o.game[:300],
+                "store": o.store[:64],
+                "worth": o.worth[:32],
+                "url": o.url,
+                "starts_at": o.starts_at,
+                "ends_at": o.ends_at,
+                "seen_at": now,
+            }
+            stmt = _insert(self.s, OfferRow).values(external_id=o.external_id[:64], **values)
+            await self.s.execute(
+                stmt.on_conflict_do_update(index_elements=["external_id"], set_=values)
+            )
+
+    async def current(self, now: datetime, seen_since: datetime) -> list[OfferRow]:
+        """Not over, and still listed by the API lately (an offer can end early)."""
+        stmt = (
+            sa.select(OfferRow)
+            .where(OfferRow.ends_at > now, OfferRow.seen_at >= seen_since)
+            .order_by(OfferRow.ends_at, OfferRow.id)
+        )
+        return list((await self.s.scalars(stmt)).all())
+
+    async def delete_before(self, before: datetime) -> None:
+        await self.s.execute(sa.delete(OfferRow).where(OfferRow.ends_at < before))
+
+
+class CalendarRepo:
+    """``calendar_entries``: the newest answer of the calendar source."""
+
+    def __init__(self, session: AsyncSession) -> None:
+        self.s = session
+
+    async def replace(self, rows: Sequence[CalendarRow]) -> None:
+        await self.s.execute(sa.delete(CalendarRow))
+        self.s.add_all(rows)
+        await self.s.flush()
+
+    async def between(self, first: str, last: str) -> list[CalendarRow]:
+        """Entries with an exact day, most followed first within a day."""
+        stmt = (
+            sa.select(CalendarRow)
+            .where(CalendarRow.day >= first, CalendarRow.day <= last)
+            .order_by(CalendarRow.day, CalendarRow.hypes.desc(), CalendarRow.id)
+        )
+        return list((await self.s.scalars(stmt)).all())
+
+    async def like(self, key: str, limit: int = 6) -> list[CalendarRow]:
+        if not key:
+            return []
+        stmt = (
+            sa.select(CalendarRow)
+            .where(CalendarRow.game_key.like(f"%{_like(key)}%", escape="\\"))
+            .order_by(CalendarRow.hypes.desc(), CalendarRow.id)
+            .limit(limit)
+        )
+        return list((await self.s.scalars(stmt)).all())
+
+
 class Repositories:
     """One unit of work: all repositories share one session (one transaction until commit)."""
 
@@ -1365,6 +1435,8 @@ class Repositories:
         self.updates = UpdateRepo(session)
         self.stories = StoryRepo(session)
         self.releases = ReleaseRepo(session)
+        self.offers = OfferRepo(session)
+        self.calendar = CalendarRepo(session)
 
     async def commit(self) -> None:
         await self.session.commit()

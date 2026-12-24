@@ -12,10 +12,10 @@ GitHub's schedule, cron-job.org, a person or `serve`.
 
 | Layer | Contents |
 |---|---|
-| `domain/`, `formatting/` | pure rules: text, URLs, markets, screening, duplicates, freshness, quantities, guards, editorial routing, the post and the card |
+| `domain/`, `formatting/` | pure rules: text, URLs, markets, screening, duplicates, freshness, quantities, guards, editorial routing, calendar, translation rules, robots.txt, the posts and the card |
 | `ai/` | the AI port, Gemini adapter, prompt files, answer schemas |
-| `services/` | ingest, dedup, queue, AI stage, review, inbox, commands, publish, coordination (lock), health, server heartbeat |
-| `adapters/` | HTTP, feeds, Telegram |
+| `services/` | ingest, dedup, queue, AI stage, review, inbox, commands, calendar, market data, publish, editions, coordination (lock), health, server heartbeat |
+| `adapters/` | HTTP, feeds, Telegram, market data |
 | `db/` | tables, repositories (the only SQL), engine |
 | `runtime.py`, `cli.py`, `serve.py` | composition root and entrypoints |
 
@@ -23,7 +23,7 @@ Article statuses: `baseline`, `stale`, `throttled`, `duplicate`, `rejected`, `he
 `pending_review`, `queued`,
 `published`, `previewed`, `uncertain`, `failed`, `expired`.
 
-Future ports (added to `ports.py` when built): MarketDataProvider and calendar (Phase 4). A failing data API must never stop the news.
+Data ports (`ports.py`): `MarketDataProvider`, `ReferenceRateProvider`. A failing data API never stops the news.
 
 ## Decisions
 
@@ -90,3 +90,26 @@ Future ports (added to `ports.py` when built): MarketDataProvider and calendar (
   offered again.
 - **ADR-T25 — Sent posts are not edited.** An update is a reply, so claim → send → record stays the
   only way out. Confidence of a sent post keeps the value it was sent with.
+- **ADR-T26 — The calendar is made of official schedules only.** Machine-readable files where they
+  exist; dates copied by hand (with the day they were checked) where they do not. No page is
+  scraped, no hour is guessed. FRED was not used: it needs a key and some of its series carry third
+  parties' rights, and the institutions publish their own dates.
+- **ADR-T27 — A gap is said aloud.** A source that failed, is older than a week or ends before today
+  is named in the post, and the owner gets one message when that list changes. A day without events
+  has no post. A readable file without any expected release is an error, not an empty day.
+- **ADR-T28 — robots.txt by the longest rule.** Python's parser takes the first match; RFC 9309 takes
+  the most specific. This allows BEA's `/API/` file and forbids the feeds of Eurostat and EIA that
+  Phases 1-3 read by mistake: both are off.
+- **ADR-T29 — CoinGecko is built but off.** The free Demo plan is for non-commercial use, which only
+  the owner can judge. Its API host disallows crawlers in robots.txt; the documented API with a key
+  is not crawling, so that rule is not applied to it. CoinPaprika's terms forbid redistribution.
+- **ADR-T30 — A price is asked at the moment of sending** and only shown with unit, change, time and
+  source, at most 10 minutes old. It is not on the review card and not in the extra channels, because
+  both can be read or sent later. The ECB's daily rates are not current prices: only in `/asset`.
+- **ADR-T31 — Extra channels follow the main one.** They get only what the main target already sent,
+  so decisions and the owner's edits come first. Their posts have no `article_id`, only an
+  idempotency key with channel, chat and article.
+- **ADR-T32 — Translations start from the checked Persian text**, are stored in `summaries` and never
+  asked twice. Refused = closed for that language. An outage stores nothing. Labels, status and
+  disclaimer are fixed texts; the figures line is written by code or left out. Hashtags are symbols.
+- **ADR-T33 — Translations use what is left of the AI quota.** News come first.

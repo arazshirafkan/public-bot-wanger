@@ -289,7 +289,7 @@ events:
       fa: [تاخیر, "به تعویق"]
   - id: free_game
     keywords:
-      en: ["free game", "free games", "free to keep", "giving away", "free weekend", "free to play this weekend", "free this week", giveaway]
+      en: ["free game", "free games", "free to keep", "giving away", "free weekend", "free to play this weekend", "free this week", "free to claim", giveaway]
       fr: ["jeu gratuit", "jeux gratuits", "offert sur"]
       de: ["gratis-spiel*", "kostenloses spiel", "kostenlose spiele"]
       es: ["juego gratis", "juegos gratis", "gratis en epic"]
@@ -317,7 +317,8 @@ events:
   - id: sale
     keywords:
       # only the big seasonal sales of the platforms' own stores; any other shop is a "deal"
-      en: ["steam winter sale", "steam summer sale", "steam spring sale", "steam autumn sale", "playstation store’s holiday sale", "playstation store's holiday sale", "xbox winter sale", "xbox summer sale", "eshop holiday sale"]
+      en: ["steam winter sale", "steam summer sale", "steam spring sale", "steam autumn sale", "playstation store’s holiday sale", "playstation store's holiday sale", "xbox winter sale", "xbox summer sale", "eshop holiday sale",
+           "steam halloween sale", "steam lunar new year sale", "steam black friday sale", "playstation store winter sale", "playstation store summer sale", "days of play", "xbox black friday sale", "xbox countdown sale", "nintendo eshop sale", "eshop winter sale", "eshop summer sale", "epic games store holiday sale", "epic holiday sale", "epic mega sale", "gog winter sale", "gog summer sale"]
       fr: ["soldes d'hiver", "soldes d'été", "soldes steam"]
       de: ["steam winter sale", "steam summer sale"]
       es: ["rebajas de invierno", "rebajas de verano", "rebajas de steam"]

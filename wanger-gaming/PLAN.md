@@ -5,7 +5,7 @@
 | 1 | skeleton, database + migrations, tested sources, normalization, classification, dedup, publishing to the **test** channel, CLI, workflow, tests | **done** (2026-12-23) |
 | 2 | AI, verified English base text, multi-language engine, human review, glossary of game names | **done** (2026-12-23) |
 | 3 | story clustering, several sources, contradictions, claims/evidence, release-date history | **done** (2026-12-23) |
-| 4 | free games and big sales, release calendar (free, permitted APIs only) | not started |
+| 4 | free games and big sales, release calendar (free, permitted APIs only) | **done** (2026-12-24) |
 | 5 | breaking, trends, digests, editorial rules, statistics, dashboard, always-on server, mother bot | not started |
 
 A phase starts only when the owner says so.
@@ -58,7 +58,19 @@ that need a text (93 `publish`, 12 `held`).
   the reports name different ones. `/game`, `/releases`.
 - **Commands:** `/stories`, `/story N`, `/split N`.
 
-Thresholds: `config/pipeline.yaml` → `stories`, chosen on 17 real pairs in
+## Phase 4 — what exists
+
+- **Free games:** GamerPower's documented API, once an hour. Full games in the big stores with a known end at
+  least 8 hours away; no keys, DLC, betas or small shops. An offer is an article like any other (baseline,
+  dedup, stories, AI text, checks, translation). `/free` lists the current ones with their end.
+- **Big sales:** only seasonal sales of the platforms' own stores, from the news feeds. Other shops are deals
+  and are left out.
+- **Release calendar:** IGDB, once a day, 180 days ahead, games with 5 or more followers. `/releases` and
+  `/game` show it next to our own news. Works only with the owner's Twitch client.
+- **Weekly post:** Mondays from 08:00 UTC, up to 12 games of the next 7 days, in every language that is on,
+  without AI. A game whose date differs in our own news is left out.
+
+Thresholds of Phase 3: `config/pipeline.yaml` → `stories`, chosen on 17 real pairs in
 `tests/fixtures/story_pairs.yaml` and looked over on 430 live items of 2026-12-23.
 
 ## Known limits
@@ -70,6 +82,10 @@ Thresholds: `config/pipeline.yaml` → `stories`, chosen on 17 real pairs in
 - The release history starts with this phase; earlier news is not filled in. A post that is already out
   is not edited when more sources or a contradiction arrive.
 
+- **IGDB has not been tried with a real key** (none on the build machine): the request and the answer follow
+  its documentation. Run `calendar-check` first. Its calendar uses a game's *first* release, so a later port
+  to another platform is missing.
+- GamerPower gives times without a zone; they are read as New York time, which matches its RSS feed.
 - **No real AI answer has been seen yet:** the build machine has no key. The prompts must be judged on
   the test channel (`ai-check`, then `test` mode) before any public channel opens.
 - The checks see numbers, months, names, language and words of doubt. A wrong verb or cause is caught

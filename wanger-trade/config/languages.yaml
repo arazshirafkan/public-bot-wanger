@@ -1,0 +1,175 @@
+# One pack per language of an extra channel (config/channels.yaml). Persian is the base text and
+# has its own template (formatting/post.py). Labels and the disclaimer are FIXED: no AI writes or
+# translates them.
+#
+# up / down: words of direction. A translation with a direction the base text does not have is not
+#   published. hedges: words that keep "may" a "may". forbidden: wording of a signal or of
+#   guaranteed profit. A trailing * = any ending. Matching ignores case; `words: false` = no spaces
+#   between words (Chinese).
+# common / script / letters / not_letters: is the text really in this language?
+version: 1
+# Words of doubt in the PERSIAN text: a translation of such a text needs one of its own `hedges`.
+doubt_fa: ["ممکن است", احتمال*, محتمل, شاید, شایعه*, "می‌تواند", "گفته می‌شود", "منابع آگاه", تأییدنشده, مدعی, ادعا*, قصد,
+           "در نظر دارد", ظاهراً, "پیش‌بینی*", انتظار]
+languages:
+  en:
+    name: English
+    script: latin
+    common: [the, a, an, and, of, to, in, is, for, with, "on", by, its, it, has, from, at, as, are, was]
+    up: [up, rise, rises, rising, rose, risen, rais*, hik*, increas*, gain*, climb*, jump*, surg*, soar*, rall*, higher, grew, grow*, highest]
+    down: [down, fall, falls, fell, falling, fallen, drop*, declin*, decreas*, reduc*, cut, cuts, cutting, lower*, slid*, slip*, plung*, plummet*, tumbl*, slump*, sank, sink*, ease, eases, eased, easing, shrank, shrink*, contracted, contraction, crash*, lowest]
+    hedges: [intend*, claim*, sources, "people familiar", review*, tentativ*, could, may, might, reportedly, rumor*, rumour*, unconfirmed, possibl*, likely, plan*, propos*, expect*, forecast*, alleged*, consider*, weigh*, seek*, probabl*]
+    forbidden: ["buy now", "sell now", "buy signal*", "sell signal*", "trading signal*", "strong buy", "strong sell", "entry point", "entry price", "take profit", "take-profit", "stop loss", "stop-loss", "guaranteed profit*", "guaranteed return*", "risk-free", "time to buy", "time to sell"]
+    labels: {asset: Asset, actual: Actual, forecast: Forecast, previous: Previous, time: Time, status: Status, source: Source,
+             official: Official, confirmed: "Confirmed ({n} independent sources)", confirmed_one: Confirmed, early: Initial report,
+             update: Update to an earlier post, update_official: Official confirmation of an earlier post}
+    disclaimer: News only, not financial advice.
+    notes: "Decimals with a point (1.5), thousands with a comma (1,250)."
+  ru:
+    name: Russian
+    script: cyrillic
+    not_letters: "іїєґ"
+    up: [рост*, вырос*, раст*, повыс*, повыш*, увелич*, поднял*, подня*, подскоч*, взлет*, подорож*, максимум*]
+    down: [паден*, упал*, пада*, сниз*, сниж*, сократ*, сокращ*, уменьш*, обвал*, опуст*, подешев*, минимум*]
+    hedges: [утвержда*, рискует, возможн*, может, могут, мог, могл*, вероятн*, якобы, предположительно, слух*, неподтвержд*, по данным источников, источник*, планиру*, ожида*, прогноз*, рассматрив*, предлага*, намерен*]
+    forbidden: ["покупайте", "продавайте", "сигнал на покупку", "сигнал на продажу", "торговый сигнал", "точка входа", "тейк-профит", "стоп-лосс", "гарантированн* прибыл*", "гарантированн* доход*", "без риска", "пора покупать"]
+    labels: {asset: Актив, actual: Факт, forecast: Прогноз, previous: Предыдущее, time: Время, status: Статус, source: Источник,
+             official: Официально, confirmed: "Подтверждено (независимых источников: {n})", confirmed_one: Подтверждено, early: Первое сообщение,
+             update: Обновление предыдущей новости, update_official: Официальное подтверждение предыдущей новости}
+    disclaimer: Только новости, не финансовая рекомендация.
+    notes: "Decimals with a comma (1,5), thousands with a space (1 250). млн, млрд, трлн."
+  ar:
+    name: Arabic
+    script: arabic
+    letters: "ةىأإ"
+    not_letters: "پچژگ"
+    up: [ارتفع*, ارتفاع*, يرتفع, ترتفع, رفع, يرفع, ترفع, رفعت, زاد, زادت, زيادة, صعد*, صعود*, نمو, نما, قفز*, مكاسب, أعلى]
+    down: [انخفض*, انخفاض*, ينخفض, تنخفض, خفض, يخفض, تخفض, خفضت, تخفيض, تراجع*, يتراجع, هبط*, هبوط*, انكمش*, انكماش*, تباطأ*, أدنى]
+    hedges: [ينوي, تنوي, يدعي, ادعى, مرجح*, قد, ربما, محتمل*, يحتمل, مزاعم, يزعم, زعم*, شائعة, شائعات, غير مؤكد*, مصادر, تعتزم, يعتزم, يتوقع, من المتوقع, توقعات, تدرس, يدرس, تقترح, اقترح*, تخطط, يخطط]
+    forbidden: ["اشتر الآن", "اشتروا الآن", "بع الآن", "إشارة شراء", "إشارة بيع", "إشارات تداول", "نقطة الدخول", "جني الأرباح", "وقف الخسارة", "ربح مضمون", "أرباح مضمونة", "بدون مخاطر", "حان وقت الشراء"]
+    labels: {asset: الأصل, actual: الفعلي, forecast: المتوقع, previous: السابق, time: الوقت, status: الحالة, source: المصدر,
+             official: رسمي, confirmed: "مؤكد (عدد المصادر المستقلة: {n})", confirmed_one: مؤكد, early: تقرير أولي,
+             update: تحديث لخبر سابق, update_official: تأكيد رسمي لخبر سابق}
+    disclaimer: خبر فقط، وليس نصيحة مالية.
+    notes: "Modern Standard Arabic. Use the digits 0-9; decimals as 1.5, thousands as 1,250. مليون، مليار، تريليون. Gregorian month names (يناير، فبراير)."
+  zh:
+    name: Simplified Chinese
+    script: han
+    words: false
+    not_letters: "這個們來時會說為國發與戰關於對應該給從電腦灣種類樂團隊還將過後裡麼讓點實現見觀價漲"
+    up: [上涨, 上升, 上调, 增长, 增加, 加息, 飙升, 跃升, 攀升, 走高, 涨, 升至, 新高]
+    down: [下跌, 下降, 下调, 减少, 降息, 暴跌, 回落, 走低, 跌, 降至, 萎缩, 新低, 放缓]
+    hedges: [打算, 声称, 知情人士, 据消息, 可能, 或将, 或许, 据传, 传闻, 传言, 据称, 据悉, 据报道, 消息人士, 未经证实, 计划, 拟, 预计, 预期, 考虑, 有望, 提议, 寻求]
+    forbidden: [立即买入, 马上买入, 现在买入, 立即卖出, 买入信号, 卖出信号, 交易信号, 入场点, 止盈, 止损, 保证收益, 稳赚, 无风险, 抄底]
+    labels: {asset: 资产, actual: 实际, forecast: 预测, previous: 前值, time: 时间, status: 状态, source: 来源,
+             official: 官方, confirmed: "已证实（{n} 个独立来源）", confirmed_one: 已证实, early: 初步报道,
+             update: 对先前消息的更新, update_official: 官方证实先前消息}
+    disclaimer: 仅为新闻，不构成投资建议。
+    notes: "Simplified characters only. Write numbers with the digits 0-9 and 万/亿 (1.5亿, 120万), never with Chinese numerals. Basis points: 个基点. Percentage points: 个百分点."
+  uz:
+    name: Uzbek
+    script: latin
+    common: [va, bu, uchun, bilan, ham, bir, deb, esa, haqida, "bo'yicha", keyin, qildi, qilindi, "bo'ldi", "bo'ladi", tomonidan, yil, yilda, "ko'ra", foiz, foizga, dollar, bo'lib, oyida, narxi]
+    up: [osh*, ko'tar*, o's*, ortdi, ortib, ko'pay*, yuqorila*, eng yuqori]
+    down: [pasay*, tush*, kamay*, qisqar*, arzonla*, eng past]
+    hedges: [niyat*, "da'vo*", moʻljal*, mumkin, ehtimol*, go'yoki, emish, mish-mish*, tasdiqlanmagan, manbalar*, reja*, kutil*, prognoz*, taklif*, ko'rib chiq*]
+    forbidden: ["hozir sotib oling", "sotib oling", "hozir soting", "savdo signal*", "kirish nuqtasi", "take profit", "stop loss", "kafolatlangan foyda", "kafolatlangan daromad", "xavfsiz foyda"]
+    labels: {asset: Aktiv, actual: Haqiqiy, forecast: Prognoz, previous: Oldingi, time: Vaqt, status: Holati, source: Manba,
+             official: Rasmiy, confirmed: "Tasdiqlangan ({n} ta mustaqil manba)", confirmed_one: Tasdiqlangan, early: Dastlabki xabar,
+             update: Avvalgi xabarga yangilanish, update_official: Avvalgi xabarning rasmiy tasdig'i}
+    disclaimer: Faqat yangilik, moliyaviy maslahat emas.
+    notes: "Latin alphabet only (o', g', sh, ch), never Cyrillic. Decimals with a comma (1,5), thousands with a space (1 250). million, milliard, trillion; foiz = percent; foiz punkti = percentage point; bazis punkt = basis point."
+  es:
+    name: Spanish
+    script: latin
+    not_letters: "ãõç"
+    common: [el, la, los, las, de, que, en, un, una, con, para, por, se, del, es, y, su, al, ha]
+    up: [sube, suben, subió, subieron, subir, subida*, aument*, alza*, crec*, increment*, elev*, avanz*, repunt*, dispar*, máximo*]
+    down: [baja, bajan, bajó, bajaron, bajar, bajada*, caída*, cae, caen, cayó, cayeron, caer, descen*, descien*, reduc*, redujo, recort*, disminu*, retroced*, desplom*, contrajo, contracción, mínimo*]
+    hedges: [pretende*, afirma*, alega*, "tiene previsto", intención, podría*, puede, pueden, posible*, posiblemente, rumor*, supuest*, presunt*, "según fuentes", fuentes, "sin confirmar", planea*, prevé*, prevén, espera*, considera*, estudia*, propone*, propuesta, busca*, probable*]
+    forbidden: ["compre ahora", "compra ahora", "venda ahora", "señal de compra", "señal de venta", "señales de trading", "punto de entrada", "toma de ganancias", "stop loss", "stop-loss", "ganancia garantizada", "ganancias garantizadas", "sin riesgo", "es hora de comprar"]
+    labels: {asset: Activo, actual: Real, forecast: Previsión, previous: Anterior, time: Hora, status: Estado, source: Fuente,
+             official: Oficial, confirmed: "Confirmado ({n} fuentes independientes)", confirmed_one: Confirmado, early: Informe inicial,
+             update: Actualización de una noticia anterior, update_official: Confirmación oficial de una noticia anterior}
+    disclaimer: Solo noticias, no es asesoramiento financiero.
+    notes: "Decimals with a comma (1,5), thousands with a dot (1.250). 1 billion = mil millones, 1 trillion = 1 billón."
+  uk:
+    name: Ukrainian
+    script: cyrillic
+    letters: "іїє"
+    not_letters: "ыэъё"
+    up: [зрост*, зріс, зросл*, підвищ*, збільш*, піднял*, підня*, підскоч*, злет*, подорожч*, максимум*]
+    down: [паді*, впа*, упа*, знизи*, знижен*, знижу*, скорот*, скороч*, зменш*, обвал*, опусти*, подешевш*, мінімум*]
+    hedges: [стверджу*, передбача*, можливо, може, можуть, міг, могл*, ймовірн*, імовірн*, нібито, чутк*, непідтвердж*, джерел*, планує*, планують, очіку*, прогноз*, розгляда*, пропону*, має намір]
+    forbidden: ["купуйте", "продавайте", "сигнал на купівлю", "сигнал на продаж", "торговий сигнал", "точка входу", "тейк-профіт", "стоп-лос*", "гарантован* прибут*", "гарантован* дохід", "без ризику", "час купувати"]
+    labels: {asset: Актив, actual: Факт, forecast: Прогноз, previous: Попереднє, time: Час, status: Статус, source: Джерело,
+             official: Офіційно, confirmed: "Підтверджено (незалежних джерел: {n})", confirmed_one: Підтверджено, early: Перше повідомлення,
+             update: Оновлення попередньої новини, update_official: Офіційне підтвердження попередньої новини}
+    disclaimer: Лише новини, не фінансова порада.
+    notes: "Ukrainian, not Russian. Decimals with a comma (1,5), thousands with a space (1 250). млн, млрд, трлн."
+  fr:
+    name: French
+    script: latin
+    common: [le, la, les, des, un, une, et, est, pour, avec, dans, du, sur, que, de, en, au, a, par, ses]
+    up: [hauss*, augment*, progress*, monte, montent, montée, monté, grimp*, bond*, croissance, croît, relèv*, relev*, record, accroît*, envol*]
+    down: [baiss*, recul*, chut*, diminu*, rédui*, abaiss*, repli*, plong*, tomb*, effondr*, contract*]
+    hedges: [compte, comptent, affirme*, prétend*, intention*, pourrait, pourraient, peut, peuvent, serait, seraient, aurait, auraient, possible*, probable*, probablement, rumeur*, présumé*, "selon des sources", sources, "non confirmé*", prévoi*, envisag*, propos*, attend*, cherch*]
+    forbidden: ["achetez maintenant", "achetez", "vendez maintenant", "signal d'achat", "signal de vente", "signaux de trading", "point d'entrée", "take profit", "stop loss", "stop-loss", "profit garanti", "gains garantis", "rendement garanti", "sans risque"]
+    labels: {asset: Actif, actual: Réel, forecast: Prévision, previous: Précédent, time: Heure, status: Statut, source: Source,
+             official: Officiel, confirmed: "Confirmé ({n} sources indépendantes)", confirmed_one: Confirmé, early: Première information,
+             update: Mise à jour d'une information précédente, update_official: Confirmation officielle d'une information précédente}
+    disclaimer: Information uniquement, pas un conseil financier.
+    notes: "Decimals with a comma (1,5), thousands with a space (1 250). 1 billion = 1 milliard, 1 trillion = 1 000 milliards."
+  id:
+    name: Indonesian
+    script: latin
+    common: [yang, dan, di, untuk, dengan, ini, itu, akan, dari, pada, dalam, adalah, telah, ke, oleh, sebagai, juga, persen, sebesar, menjadi]
+    up: [naik, menaikkan, kenaikan, meningkat*, peningkatan, melonjak, lonjakan, tumbuh, pertumbuhan, menguat, tertinggi, bertambah]
+    down: [turun, menurunkan, penurunan, menurun, jatuh, anjlok, merosot, melemah, memangkas, dipangkas, pemangkasan, berkurang, terendah]
+    hedges: [berniat, mengklaim, klaim*, memperkirakan, mungkin, kemungkinan, dapat, bisa, berpotensi, dikabarkan, kabarnya, diduga, rumor*, "belum dikonfirmasi", sumber, berencana, rencana*, diperkirakan, perkiraan, mempertimbangkan, mengusulkan, usulan, diharapkan]
+    forbidden: ["beli sekarang", "jual sekarang", "sinyal beli", "sinyal jual", "sinyal trading", "titik masuk", "take profit", "stop loss", "keuntungan pasti", "keuntungan terjamin", "profit terjamin", "tanpa risiko", "saatnya membeli"]
+    labels: {asset: Aset, actual: Aktual, forecast: Perkiraan, previous: Sebelumnya, time: Waktu, status: Status, source: Sumber,
+             official: Resmi, confirmed: "Terkonfirmasi ({n} sumber independen)", confirmed_one: Terkonfirmasi, early: Laporan awal,
+             update: Pembaruan berita sebelumnya, update_official: Konfirmasi resmi berita sebelumnya}
+    disclaimer: Hanya berita, bukan nasihat keuangan.
+    notes: "Decimals with a comma (1,5), thousands with a dot (1.250). juta, miliar, triliun. Basis point = basis poin."
+  de:
+    name: German
+    script: latin
+    common: [der, die, das, und, ist, für, mit, ein, eine, auf, von, den, im, nicht, wird, zu, des, dem, am, sich, um, hat]
+    up: [steig*, stieg*, gestiegen, erhöh*, zuleg*, zugelegt, wachs*, wuchs, gewachsen, anstieg*, anheb*, hebt, angehoben, klettert*, sprang, plus, höchststand, rekordhoch]
+    down: [fallen, fallend*, fällt, fiel*, gefallen, sink*, sank*, gesunken, senk*, gesenkt, rückgang*, zurückgegangen, abnahm*, reduzier*, kürz*, schrumpf*, minus, einbruch, einbr*, tiefststand]
+    hedges: [beabsichtig*, behaupt*, dürfte*, voraussichtlich, könnte*, kann, können, möglich*, möglicherweise, offenbar, angeblich*, mutmaßlich*, gerücht*, unbestätigt*, quellen, wahrscheinlich, plant, planen, erwarte*, prognos*, erwäg*, schlägt, vorgeschlagen*, vorschlag, will, wollen, soll, sollen]
+    forbidden: ["jetzt kaufen", "jetzt verkaufen", "kaufsignal*", "verkaufssignal*", "handelssignal*", "einstiegspunkt", "take-profit", "take profit", "stop-loss", "stop loss", "garantierter gewinn", "garantierte gewinne", "garantierte rendite", "risikofrei*", "zeit zu kaufen"]
+    labels: {asset: Wert, actual: Aktuell, forecast: Prognose, previous: Vorher, time: Zeit, status: Status, source: Quelle,
+             official: Offiziell, confirmed: "Bestätigt ({n} unabhängige Quellen)", confirmed_one: Bestätigt, early: Erste Meldung,
+             update: Aktualisierung einer früheren Meldung, update_official: Offizielle Bestätigung einer früheren Meldung}
+    disclaimer: Nur Nachrichten, keine Finanzberatung.
+    notes: "Decimals with a comma (1,5), thousands with a dot (1.250). 1 billion = 1 Milliarde, 1 trillion = 1 Billion."
+  pt:
+    name: Portuguese
+    script: latin
+    not_letters: "ñ¿¡"
+    common: [o, a, os, as, de, que, em, um, uma, com, para, por, do, da, "no", na, não, é, e, foi, dos]
+    up: [sobe, sobem, subiu, subiram, subir, subida*, aument*, alta*, cresc*, elev*, avanç*, dispar*, salt*, ganho*, máxima*, máximo*]
+    down: [cair, caiu, caíram, cai, caem, queda*, redu*, corte, cortes, cortou, corta, cortam, baix*, recu*, diminu*, desab*, despenc*, contração, mínima*, mínimo*]
+    hedges: [pretende*, afirma*, alega*, intenção, pode, podem, poderá, poderia*, possível, possivelmente, provável, provavelmente, rumor*, suposto*, suposta*, fontes, "não confirmad*", planeja*, prevê*, preveem, espera*, considera*, estuda*, propõe*, proposta, busca*, avalia*]
+    forbidden: ["compre agora", "compre já", "venda agora", "sinal de compra", "sinal de venda", "sinais de trading", "ponto de entrada", "realização de lucros garantida", "stop loss", "stop-loss", "take profit", "lucro garantido", "lucros garantidos", "retorno garantido", "sem risco", "hora de comprar"]
+    labels: {asset: Ativo, actual: Real, forecast: Previsão, previous: Anterior, time: Horário, status: Status, source: Fonte,
+             official: Oficial, confirmed: "Confirmado ({n} fontes independentes)", confirmed_one: Confirmado, early: Relato inicial,
+             update: Atualização de uma notícia anterior, update_official: Confirmação oficial de uma notícia anterior}
+    disclaimer: Apenas notícias, não é recomendação financeira.
+    notes: "Brazilian Portuguese. Decimals with a comma (1,5), thousands with a dot (1.250). 1 billion = 1 bilhão, 1 trillion = 1 trilhão."
+  tr:
+    name: Turkish
+    script: latin
+    common: [ve, bir, bu, için, ile, da, de, olarak, çok, daha, yeni, tarafından, olan, sonra, göre, yüzde, dolar, oldu, etti, faiz, baz]
+    up: [arttı, artış*, artır*, artan, artıyor, yüksel*, çıktı, yükselt*, büyü*, sıçra*, tırman*, zirve*, rekor]
+    down: [düş*, azal*, gerile*, indirdi, indirim*, indirecek, indirme*, daral*, çakıl*]
+    hedges: [niyet*, öngör*, istiyor, olabilir, muhtemel*, belki, iddia*, söylenti*, sözde, doğrulanmamış, kaynak*, planl*, bekle*, tahmin*, öner*, değerlendir*, edebilir, yapabilir, artabilir, düşebilir, indirebilir, onaylayabilir, alabilir]
+    forbidden: ["şimdi alın", "hemen alın", "şimdi satın", "alım sinyali", "satış sinyali", "al sinyali", "sat sinyali", "işlem sinyal*", "giriş noktası", "kâr al", "kar al", "stop loss", "zarar durdur", "garantili kazanç", "garantili getiri", "risksiz", "alım zamanı"]
+    labels: {asset: Varlık, actual: Açıklanan, forecast: Beklenti, previous: Önceki, time: Saat, status: Durum, source: Kaynak,
+             official: Resmî, confirmed: "Doğrulandı ({n} bağımsız kaynak)", confirmed_one: Doğrulandı, early: İlk haber,
+             update: Önceki haberin güncellemesi, update_official: Önceki haberin resmî doğrulaması}
+    disclaimer: Yalnızca haberdir, yatırım tavsiyesi değildir.
+    notes: "Decimals with a comma (1,5), thousands with a dot (1.250), percent before the number (%25). milyon, milyar, trilyon. Basis points: baz puan."

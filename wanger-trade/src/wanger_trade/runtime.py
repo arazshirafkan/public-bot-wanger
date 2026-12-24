@@ -2,19 +2,23 @@
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator, Callable
-from contextlib import asynccontextmanager
+from collections.abc import AsyncIterator, Callable, Mapping
+from contextlib import asynccontextmanager, suppress
+from typing import Any
 
 import httpx
 
 from wanger_trade.adapters.http.fetcher import SafeFetcher
 from wanger_trade.adapters.http.robots import RobotsChecker
 from wanger_trade.adapters.http.ssrf import SystemResolver, UrlGuard
+from wanger_trade.adapters.market_data import CoinGecko, EcbReference
 from wanger_trade.adapters.telegram.client import TelegramClient
 from wanger_trade.ai.gemini import GeminiProvider
 from wanger_trade.ai.prompts import PromptLibrary
+from wanger_trade.config.loader import environment
 from wanger_trade.config.models import AppConfig
 from wanger_trade.db.engine import MEMORY_URL, create_all, create_engine
+from wanger_trade.domain.chatref import ChatRef, ChatRefError
 from wanger_trade.ports import SystemClock
 from wanger_trade.services.coordination import DbRunLock, IntervalRateLimiter
 from wanger_trade.services.pipeline import Deps
@@ -34,6 +38,19 @@ def effective_config(settings: Settings, config: AppConfig) -> AppConfig:
     if settings.max_article_age_hours is not None:
         changes["max_article_age_hours"] = settings.max_article_age_hours
     return config.with_publish(**changes) if changes else config
+
+
+def edition_chats(config: AppConfig, env: Mapping[str, str]) -> dict[str, ChatRef]:
+    """The chats of the switched-on extra channels (config/channels.yaml → ``chat_env``)."""
+    chats: dict[str, ChatRef] = {}
+    for channel in config.channels.channels:
+        raw = (env.get(channel.chat_env) or "").strip()
+        if not channel.enabled or not raw:
+            continue
+        # a wrong value counts as missing: the run reports it and the other channels go on
+        with suppress(ChatRefError):
+            chats[channel.id] = ChatRef.parse(raw)
+    return chats
 
 
 def feed_client(config: AppConfig) -> httpx.AsyncClient:
@@ -68,6 +85,7 @@ async def build(
         dry_run=dry_run,
         ai_active=ai_active,
     )
+    chats = edition_chats(config, environment())
     prompts = PromptLibrary.load(settings.prompts_dir) if ai_active else None
     if settings.database_url is None:
         if target.mode.value != "dry_run":
@@ -108,6 +126,14 @@ async def build(
         ai = None
         if settings.gemini_api_key is not None and prompts is not None:
             ai = GeminiProvider(settings.gemini_api_key, ai_http, config.pipeline.ai, prompts)
+        market: dict[str, Any] = {}
+        if config.market_data.coingecko.enabled:
+            # tg_http: no redirects, a short timeout; the key goes only to the configured host
+            market["prices"] = CoinGecko(
+                config.market_data.coingecko, tg_http, settings.coingecko_api_key
+            )
+        if config.market_data.ecb_reference.enabled:
+            market["reference"] = EcbReference(config.market_data.ecb_reference, fetcher, robots)
         try:
             yield Deps(
                 config=config,
@@ -123,6 +149,8 @@ async def build(
                 ai=ai,
                 owner_id=settings.owner_id,
                 admin_ids=settings.admin_id_set,
+                edition_chats=chats,
+                **market,
             )
         finally:
             await engine.dispose()

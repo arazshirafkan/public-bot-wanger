@@ -83,6 +83,7 @@ class PostStatus(StrEnum):
 class ChannelRole(StrEnum):
     TEST = "test"
     MAIN = "main"
+    EDITION = "edition"  # an extra channel (config/channels.yaml)
     PREVIEW = "preview"  # a virtual channel for dry runs without a configured channel
 
 
@@ -114,6 +115,7 @@ class SummaryOrigin(StrEnum):
     AI = "ai"
     REWRITE = "rewrite"
     HUMAN = "human"
+    TRANSLATION = "translation"  # of the checked Persian text, for an extra channel
 
 
 class ReviewAction(StrEnum):

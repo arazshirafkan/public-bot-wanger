@@ -1,5 +1,6 @@
 """One full pass (``run-once``): lock → seed → inbox (the owner's taps and commands) → ingest
-(classify, screen, dedup) → queue → AI (Persian summary, guards, route) → review cards → publish.
+(classify, screen, dedup) → queue → AI (Persian summary, guards, route) → review cards → calendar
+(official schedules, the daily post) → publish → editions (extra channels and languages).
 
 Every stage is isolated: a failure is recorded and the next stage still runs. Every stage is
 resumable: its input is a status (or a pending job) in the database, so an interrupted run is
@@ -10,7 +11,7 @@ from __future__ import annotations
 
 import logging
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import timedelta
 from typing import Any
@@ -23,15 +24,27 @@ from wanger_trade.config.models import AppConfig
 from wanger_trade.db.engine import session_factory
 from wanger_trade.db.repositories import Repositories
 from wanger_trade.domain.admin_state import MARKETS_OFF_KEY, PAUSED_KEY, AdminState
+from wanger_trade.domain.chatref import ChatRef
 from wanger_trade.domain.enums import RunStatus
 from wanger_trade.domain.server import alive
-from wanger_trade.ports import BotApi, Clock, FeedFetcher, RateLimiter, RunLock
+from wanger_trade.ports import (
+    BotApi,
+    Clock,
+    FeedFetcher,
+    MarketDataProvider,
+    RateLimiter,
+    ReferenceRateProvider,
+    RunLock,
+)
 from wanger_trade.services.ai_stage import AIStage
+from wanger_trade.services.calendar import CalendarService
 from wanger_trade.services.commands import CommandService
 from wanger_trade.services.context import RunContext
 from wanger_trade.services.dedup import DedupService
+from wanger_trade.services.editions import EditionService
 from wanger_trade.services.inbox import InboxService
 from wanger_trade.services.ingest import HealthSnapshot, IngestService
+from wanger_trade.services.market_data import MarketDataService
 from wanger_trade.services.posts import PostBuilder
 from wanger_trade.services.publish import PublishService, PublishSetupError, Target
 from wanger_trade.services.queue import QueueService
@@ -58,6 +71,8 @@ class RunSummary:
     publish: dict[str, Any] = field(default_factory=dict)
     ai: dict[str, Any] = field(default_factory=dict)
     review: dict[str, Any] = field(default_factory=dict)
+    calendar: dict[str, Any] = field(default_factory=dict)
+    editions: dict[str, Any] = field(default_factory=dict)
     errors: list[str] = field(default_factory=list)
 
     def as_dict(self) -> dict[str, Any]:
@@ -70,6 +85,8 @@ class RunSummary:
             "publish": self.publish,
             "ai": self.ai,
             "review": self.review,
+            "calendar": self.calendar,
+            "editions": self.editions,
             "errors": self.errors,
         }
 
@@ -90,6 +107,10 @@ class Deps:
     owner_id: int | None = None
     admin_ids: frozenset[int] = frozenset()
     sleep: Callable[[float], Any] | None = None  # spacing of AI calls (tests: no wait)
+    #: channel id of config/channels.yaml → its chat (only the switched-on ones)
+    edition_chats: Mapping[str, ChatRef] = field(default_factory=dict)
+    prices: MarketDataProvider | None = None
+    reference: ReferenceRateProvider | None = None
 
 
 async def seed(repos: Repositories, config: AppConfig, clock: Clock) -> dict[str, int]:
@@ -115,7 +136,17 @@ class Pipeline:
         self.queue = QueueService(deps.config, ai_active=self.ai.active)
         self.publisher = PublishService(deps.config, deps.bot, deps.limiter)
         self.review = ReviewService(deps.config, PostBuilder(deps.config))
-        self.commands = CommandService(deps.config, self.review, deps.target)
+        self.market_data = MarketDataService(deps.config, deps.prices, deps.reference)
+        self.calendar = CalendarService(deps.config, deps.fetcher, deps.robots)
+        self.editions = EditionService(deps.config, self.publisher, self.ai, deps.edition_chats)
+        self.commands = CommandService(
+            deps.config,
+            self.review,
+            deps.target,
+            self.calendar,
+            self.market_data,
+            deps.edition_chats,
+        )
         self.inbox = InboxService(self.commands, self.review)
 
     async def run_once(self, opts: RunOptions | None = None) -> RunSummary:
@@ -176,6 +207,7 @@ class Pipeline:
             counts = await seed(repos, ctx.config, ctx.clock)
             await repos.commit()
             ctx.count("sources_in_config", counts["sources"])
+        self.market_data.start()
         await self._stage(ctx, "inbox", self._inbox_stage, summary)
         async with self._sessions() as session:
             settings = Repositories(session).settings
@@ -186,7 +218,13 @@ class Pipeline:
         await self._stage(ctx, "queue", self._queue_stage, summary)
         await self._stage(ctx, "ai", self._ai_stage, summary)
         await self._stage(ctx, "review", self._review_stage, summary)
+        await self._stage(ctx, "schedules", self._schedules_stage, summary)
+        await self._stage(ctx, "channel", self._channel_stage, summary)
+        if summary.publish.get("skipped"):  # paused, or the channel cannot be written to
+            return
+        await self._stage(ctx, "calendar", self._calendar_stage, summary)
         await self._stage(ctx, "publish", self._publish_stage, summary)
+        await self._stage(ctx, "editions", self._editions_stage, summary)
 
     async def _stage(
         self, ctx: RunContext, name: str, fn: Callable[..., Any], summary: RunSummary
@@ -262,7 +300,14 @@ class Pipeline:
         for market, n in counts.items():
             ctx.count(f"queued:{market}", n)
 
-    async def _publish_stage(self, ctx: RunContext, summary: RunSummary) -> None:
+    async def _schedules_stage(self, ctx: RunContext, summary: RunSummary) -> None:
+        if ctx.only_sources is not None:  # a run for some feeds only
+            return
+        async with self._sessions() as session:
+            read = await self.calendar.refresh(Repositories(session), ctx)
+        summary.calendar = {"read": read}
+
+    async def _channel_stage(self, ctx: RunContext, summary: RunSummary) -> None:
         target = self.deps.target
         if ctx.admin.paused:
             summary.publish = {"skipped": "paused by an admin (/resume)"}
@@ -276,9 +321,27 @@ class Pipeline:
                 repos = Repositories(session)
                 await ctx.event(repos, "error", "publish_setup_failed", error=str(exc))
                 await repos.commit()
-            return
+
+    async def _calendar_stage(self, ctx: RunContext, summary: RunSummary) -> None:
         async with self._sessions() as session:
-            report = await self.publisher.run(Repositories(session), ctx, target)
+            summary.calendar["post"] = await self.calendar.post(
+                Repositories(session), ctx, self.publisher, self.deps.target
+            )
+
+    async def _editions_stage(self, ctx: RunContext, summary: RunSummary) -> None:
+        async with self._sessions() as session:
+            report = await self.editions.run(Repositories(session), ctx, self.deps.target)
+        if self.editions.enabled:
+            summary.editions = report.as_dict()
+        for problem in report.problems:
+            ctx.error(f"editions: {problem}")
+
+    async def _publish_stage(self, ctx: RunContext, summary: RunSummary) -> None:
+        target = self.deps.target
+        async with self._sessions() as session:
+            report = await self.publisher.run(
+                Repositories(session), ctx, target, self.market_data.for_article
+            )
         summary.publish = {"mode": target.mode.value, "channel": target.key, **report.as_dict()}
         for error in report.errors:
             ctx.error(f"publish: {error}")

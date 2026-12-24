@@ -28,7 +28,7 @@ class Transport(StrEnum):
     """How items of a source are obtained."""
 
     RSS = "rss"
-    API = "api"  # interface only (Phase 4: free games, release calendar)
+    API = "api"  # a documented JSON API (free games, release calendar)
 
 
 class Decision(StrEnum):

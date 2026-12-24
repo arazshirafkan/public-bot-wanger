@@ -45,6 +45,9 @@ class Settings(BaseSettings):
     bot_token: SecretStr | None = None
     database_url: SecretStr | None = None
     gemini_api_key: SecretStr | None = None  # without it: Phase 1 posts, test channel only
+    #: the owner's own Twitch application, for the release calendar (IGDB). Empty: no calendar
+    igdb_client_id: SecretStr | None = None
+    igdb_client_secret: SecretStr | None = None
     #: the owner's numeric Telegram id. Read from the environment, never hard-coded.
     owner_id: int | None = None
     admin_ids: str = ""  # comma-separated numeric ids, besides the owner
@@ -74,7 +77,14 @@ class Settings(BaseSettings):
     log_format: Literal["json", "text"] = "json"
     telegram_api_base: str = "https://api.telegram.org"
 
-    @field_validator("bot_token", "database_url", "gemini_api_key", mode="before")
+    @field_validator(
+        "bot_token",
+        "database_url",
+        "gemini_api_key",
+        "igdb_client_id",
+        "igdb_client_secret",
+        mode="before",
+    )
     @classmethod
     def _empty_is_none(cls, value: object) -> object:
         if isinstance(value, str):
@@ -131,6 +141,12 @@ class Settings(BaseSettings):
         """Secret values, for log redaction."""
         return [
             s.get_secret_value()
-            for s in (self.bot_token, self.database_url, self.gemini_api_key)
+            for s in (
+                self.bot_token,
+                self.database_url,
+                self.gemini_api_key,
+                self.igdb_client_id,
+                self.igdb_client_secret,
+            )
             if s is not None and s.get_secret_value()
         ]

@@ -4,6 +4,7 @@ Phase 1: sources, source_health, channels, articles, published_posts, processing
 system_logs, settings. Phase 2: base_texts, translations, deliveries, name_glossary, ai_runs,
 review_requests, telegram_updates. The taxonomy (platforms, publishers, series) is config, not a
 table (ADR-003). Phase 3: stories, claims, claim_evidence, release_statements.
+Phase 4: offers (free games), calendar_entries (upcoming releases).
 """
 
 from __future__ import annotations
@@ -439,3 +440,37 @@ class ReleaseStatement(Base):
     source_name: Mapped[str] = mapped_column(sa.String(120))
     disputed: Mapped[bool] = mapped_column(sa.Boolean, server_default=sa.false())
     stated_at: Mapped[datetime] = mapped_column(index=True)
+
+
+# ------------------------------------------------------------------------------ Phase 4
+
+
+class OfferRow(Base):
+    """A free game of the giveaways API, for /free. Its news is an article like any other."""
+
+    __tablename__ = "offers"
+    id: Mapped[int] = mapped_column(BigId, primary_key=True, autoincrement=True)
+    external_id: Mapped[str] = mapped_column(sa.String(64), unique=True)
+    game: Mapped[str] = mapped_column(sa.String(300))
+    store: Mapped[str] = mapped_column(sa.String(64))
+    worth: Mapped[str] = mapped_column(sa.String(32), server_default="")
+    url: Mapped[str] = mapped_column(sa.Text)
+    starts_at: Mapped[datetime] = mapped_column()
+    ends_at: Mapped[datetime] = mapped_column(index=True)
+    seen_at: Mapped[datetime] = mapped_column()
+
+
+class CalendarRow(Base):
+    """An upcoming release as IGDB states it; replaced as a whole at every refresh."""
+
+    __tablename__ = "calendar_entries"
+    id: Mapped[int] = mapped_column(BigId, primary_key=True, autoincrement=True)
+    game: Mapped[str] = mapped_column(sa.String(200))
+    game_key: Mapped[str] = mapped_column(sa.String(200), index=True)
+    platforms: Mapped[list[str]] = mapped_column(JSONType, default=list)
+    release: Mapped[dict[str, Any]] = mapped_column(JSONType)
+    #: "2027-02-18" when the exact day is known
+    day: Mapped[str | None] = mapped_column(sa.String(10), index=True)
+    hypes: Mapped[int] = mapped_column(sa.Integer, server_default="0")
+    url: Mapped[str] = mapped_column(sa.Text)
+    updated_at: Mapped[datetime] = mapped_column()

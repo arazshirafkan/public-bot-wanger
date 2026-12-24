@@ -9,7 +9,12 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from wanger_trade.ai.provider import AIResult, AIUsage
-from wanger_trade.ai.schemas import SummarizeOutput, VerifyOutput
+from wanger_trade.ai.schemas import (
+    CheckTranslationOutput,
+    SummarizeOutput,
+    TranslateOutput,
+    VerifyOutput,
+)
 
 GENERIC: dict[str, Any] = {
     "title": "عنوان فارسی آزمایشی",
@@ -35,6 +40,10 @@ class FakeAI:
     unsupported: dict[str, list[str]] = field(default_factory=dict)
     #: substring of the source text → the model "forgets" this item
     missing: set[str] = field(default_factory=set)
+    #: language name → title and summary of its translation
+    translations: dict[str, dict[str, str]] = field(default_factory=dict)
+    #: language name → problems the translation check reports
+    translation_problems: dict[str, list[str]] = field(default_factory=dict)
     failures: dict[str, list[Exception]] = field(default_factory=dict)
     calls: list[tuple[str, list[str]]] = field(default_factory=list)
     payloads: list[tuple[str, list[dict[str, Any]]]] = field(default_factory=list)
@@ -144,3 +153,27 @@ class FakeAI:
                 }
             )
         return AIResult(VerifyOutput.model_validate({"articles": answers}), self._usage("verify"))
+
+    async def translate(self, items: Sequence[dict[str, Any]]) -> AIResult[TranslateOutput]:
+        self._check("translate", items)
+        answers = [
+            {"id": i["id"], **self.translations[i["language"]]}
+            for i in items
+            if i["language"] in self.translations
+        ]
+        return AIResult(
+            TranslateOutput.model_validate({"translations": answers}), self._usage("translate")
+        )
+
+    async def check_translation(
+        self, items: Sequence[dict[str, Any]]
+    ) -> AIResult[CheckTranslationOutput]:
+        self._check("check_translation", items)
+        answers = []
+        for item in items:
+            problems = self.translation_problems.get(item["language"], [])
+            answers.append({"id": item["id"], "ok": not problems, "problems": problems})
+        return AIResult(
+            CheckTranslationOutput.model_validate({"translations": answers}),
+            self._usage("check_translation"),
+        )

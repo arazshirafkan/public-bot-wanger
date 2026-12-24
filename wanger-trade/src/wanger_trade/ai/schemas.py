@@ -25,6 +25,26 @@ class SummarizeOutput(_Model):
     articles: list[SummarizedArticle]
 
 
+class Translation(_Model):
+    id: str
+    title: str
+    summary: str = ""
+
+
+class TranslateOutput(_Model):
+    translations: list[Translation]
+
+
+class TranslationVerdict(_Model):
+    id: str
+    ok: bool
+    problems: list[str] = []
+
+
+class CheckTranslationOutput(_Model):
+    translations: list[TranslationVerdict]
+
+
 class ClaimVerdict(_Model):
     index: int = Field(ge=0)
     supported: bool

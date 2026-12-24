@@ -8,7 +8,7 @@ then the headline. Without an AI there is no summary and the headline is the ori
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from datetime import datetime
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -100,6 +100,7 @@ def render_post(
     confirmed: bool = False,
     sources: int = 1,
     contradictions: Sequence[Mapping[str, Any]] = (),
+    prices: Sequence[str] = (),
     note: str = "",
     limit: int = 4096,
 ) -> str:
@@ -111,6 +112,7 @@ def render_post(
     data = figures_line(figures or {})
     if data:
         tail.append(data)
+    tail += prices
     tail += contradiction_lines(contradictions)
     tail += [
         f"🕒 {'زمان' if dated else 'زمان دریافت'}: {local_time(when, tz)}",
@@ -131,6 +133,11 @@ def render_post(
         ]
         return "\n\n".join(b for b in blocks if b)
 
+    return fit(build, title, summary, limit)
+
+
+def fit(build: Callable[[str, str], str], title: str, summary: str, limit: int) -> str:
+    """The summary gives way first, then the headline; the rest of the post is never cut."""
     text = build(title, summary)
     while utf16_len(text) > limit and len(summary) > 40:
         summary = truncate(summary, int(len(summary) * 0.8))

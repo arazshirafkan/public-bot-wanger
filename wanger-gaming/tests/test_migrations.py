@@ -35,7 +35,8 @@ PHASE2_TABLES = PHASE1_TABLES | {
     "review_requests",
     "telegram_updates",
 }
-TABLES = PHASE2_TABLES | {"stories", "claims", "claim_evidence", "release_statements"}
+PHASE3_TABLES = PHASE2_TABLES | {"stories", "claims", "claim_evidence", "release_statements"}
+TABLES = PHASE3_TABLES | {"offers", "calendar_entries"}
 
 
 def alembic_config(url: str) -> Config:
@@ -78,6 +79,8 @@ def roundtrip(url: str) -> None:
     command.upgrade(cfg, "head")
     assert tables(url) == TABLES
     assert drift(url) == []
+    command.downgrade(cfg, "0003")
+    assert tables(url) == PHASE3_TABLES
     command.downgrade(cfg, "0002")
     assert tables(url) == PHASE2_TABLES
     command.downgrade(cfg, "0001")

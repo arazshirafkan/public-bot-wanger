@@ -135,6 +135,31 @@ stories:                         # one event in several outlets = one post (doma
                  mgs: metal gear solid, botw: breath of the wild, totk: tears of the kingdom,
                  rdr: red dead redemption, kotor: knights of the old republic, wow: world of warcraft}
 
+giveaways:                       # free games (source gamerpower)
+  min_hours_left: 8              # more than max_article_age_hours: never posted after its end
+  stores: {Epic Games Store: the Epic Games Store, Steam: Steam, GOG: GOG, Playstation 5: PlayStation,
+           Playstation 4: PlayStation, "Xbox Series X|S": Xbox, Xbox One: Xbox,
+           Nintendo Switch: the Nintendo eShop}
+  devices: {Android: Android, iOS: iOS}
+
+calendar:                        # upcoming releases (source igdb; needs the owner's Twitch client)
+  enabled: true
+  refresh_hours: 20
+  horizon_days: 180
+  min_hypes: 5                   # people who follow the game on IGDB
+  max_games: 200
+  platforms: {PC (Microsoft Windows): PC, Mac: Mac, Linux: Linux, PlayStation 4: PS4, PlayStation 5: PS5,
+              Xbox One: Xbox One, "Xbox Series X|S": Xbox Series X|S, Nintendo Switch: Nintendo Switch,
+              Nintendo Switch 2: Nintendo Switch 2, Android: Android, iOS: iOS, PlayStation VR2: PS VR2,
+              Meta Quest 3: Meta Quest 3}
+  weekly_post: true              # Mondays from 08:00 UTC, once a week
+  weekly_weekday: 0
+  weekly_hour_utc: 8
+  weekly_days: 7
+  weekly_max_games: 12
+  weekly_min_games: 3
+  weekly_priority: 60
+
 publish:
   max_posts_per_run: 5           # items per language and run; env WANGER_GAMING_MAX_POSTS_PER_RUN overrides
   max_article_age_hours: 6       # env WANGER_GAMING_MAX_ARTICLE_AGE_HOURS overrides

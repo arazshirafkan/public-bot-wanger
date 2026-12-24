@@ -92,7 +92,7 @@ def strip_noise(text: str) -> str:
 
 def normalize_numbers(text: str) -> str:
     """``۱٬۲۵۰٫۵٪`` / ``1,250.5%`` → ``1250.5%``; the Unicode minus → ``-`` (English and Persian
-    notation only; the other languages come with their channels, PLAN.md Phase 4)."""
+    notation only: the sources' languages; other notations: domain/quantities.py)."""
     text = normalize_for_match(text.translate(_NUMBER_SIGNS))
     return _THOUSANDS.sub(lambda m: m.group(0).replace(",", ""), text)
 

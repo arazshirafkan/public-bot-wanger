@@ -12,7 +12,6 @@ from typing import NamedTuple
 
 from wanger_gaming.config.models import DedupConfig, IngestConfig, SourceConfig
 from wanger_gaming.domain.article import ArticleDraft, Rejected
-from wanger_gaming.domain.enums import Transport
 from wanger_gaming.domain.feed import RawEntry
 from wanger_gaming.domain.fingerprint import content_hash, simhash64, to_signed64
 from wanger_gaming.domain.text import clean_text, html_to_text, tokens, truncate
@@ -74,7 +73,7 @@ def entry_to_draft(
     prints = fingerprints(title, description or content, dedup)
     return ArticleDraft(
         source_id=source.id,
-        transport=Transport.RSS,
+        transport=source.transport,
         external_id=external,
         url=(original_url or canonical)[:2048],
         canonical_url=canonical[:2048],
