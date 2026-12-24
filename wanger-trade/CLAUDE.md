@@ -61,6 +61,8 @@ python -m wanger_trade serve | health       # the always-on server (deploy/), he
   through gets a test in `tests/test_finance_guard.py` first.
 - Numbers are news: sign, decimals and unit are part of a token (`domain/text.py`), and two items
   with different numbers or directions are never duplicates (`domain/duplicates.py`).
+- Two reports are compared only in `domain/stories.py`, from the source texts. A contradiction always
+  goes to the owner with both values. A wrong match or miss gets a line in `tests/test_stories.py`.
 - Institutions reuse headlines: the same text is a copy only within `dedup.window_hours`.
 - Telegram: every dynamic value escaped in `formatting/`; the disclaimer, source and link are
   never cut.

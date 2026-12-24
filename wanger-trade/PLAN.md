@@ -5,8 +5,8 @@
 | Phase | Scope | Status |
 |---|---|---|
 | 1 | Skeleton, database, tested sources, normalization, classification, screening, dedup, the **test** channel, CLI, workflow, tests | ✅ built (2026-12-23), approved |
-| 2 | AI (Gemini free tier), Persian summary, hallucination guard and financial guard, human review cards and admin commands, financial glossary | ✅ built (2026-12-23), waiting for the owner's review |
-| 3 | Story clustering, multi-source verification, contradictions, claim/evidence, comparing numbers between sources | ⏳ |
+| 2 | AI (Gemini free tier), Persian summary, hallucination guard and financial guard, human review cards and admin commands, financial glossary | ✅ built (2026-12-23), approved |
+| 3 | Story clustering, multi-source verification, contradictions, claim/evidence, comparing numbers between sources | ✅ built (2026-12-23), waiting for the owner's review |
 | 4 | Economic calendar, market data from a free API whose terms allow it, separate channels and other languages | ⏳ |
 | 5 | Breaking, trending, daily and weekly digests, editorial rules, analytics, read-only dashboard, the server switched on, mother bot | ⏳ |
 
@@ -41,14 +41,36 @@
 - **Database:** Alembic `0002`: `ai_runs`, `summaries`, `review_requests`, `name_glossary`,
   `telegram_updates`, and new columns of `articles`.
 
+## Phase 3 — what is built
+
+- **Stories** (`domain/stories.py`, `services/stories.py`, `config/stories.yaml`): reports meet by
+  subject (economy, institution, indicator, asset, month, direction) and figure, so a Persian and an
+  English report of one event meet. A plain repeat of a prepared story is merged without an AI call.
+- **Independent sources:** one `owner_group` = one; agency copies and outlets that only quote the
+  same agency = one. Two or more, or the institution itself: «تأییدشده», confidence up to 89.
+- **Contradictions:** figure, forecast, previous value, decision, denial. Both reports wait for the
+  owner, also one already approved or queued; the card and the post show both values. A price that
+  moved between two reports is not a contradiction (thresholds: `pipeline.yaml → stories`).
+- **Updates:** the institution's confirmation, the first figure, or a much bigger price move is a
+  reply under the story's post.
+- **Claims and evidence:** reported / confirmed / denied / unverified; `/story N` shows them.
+- **Database:** Alembic `0003`: `story_clusters`, `claims`, `evidence`, two columns of `articles`.
+
 ## Known limits
+
+- With the active sources (one English outlet, one Persian crypto outlet, institutions) two
+  independent reports of one event will be rare; most posts stay «گزارش اولیه» or «رسمی».
+- Matching needs a subject listed in `config/stories.yaml` or `markets.yaml`. A missed match costs an
+  extra post. A monthly and an annual rate with no period in the text can look contradictory: the
+  owner is asked.
+- A sent post is never edited; what comes later is a reply. Without an AI key there are no stories.
 
 - The guards compare words and figures, not meaning. The AI verifier covers part of the rest; a wrong
   but plausible sentence without figures can still pass. Watch the test channel before `main`.
 - Unforeseen wording in a correct draft costs a rewrite or a card.
 - No real Gemini call was made while building (no key here): run `ai-check` first.
 - Buttons and commands are read at the next run (15 minutes on Actions, 1 minute on the server).
-- One outlet is never "confirmed" (confidence ≤ 69) before Phase 3.
+- One outlet is never "confirmed" (confidence ≤ 69).
 - The rules read words, not meaning: some news is held or dropped without need, and a sensitive item
   worded in an unforeseen way can pass.
 - Mostly official institutions, one English news feed and one Persian crypto feed: the other media
@@ -58,7 +80,6 @@
 
 - Dedup still reads numbers with `domain/text.normalize_numbers` (English and Persian notation): move
   it to `domain/quantities.py` when a source in another language is switched on.
-- Phase 3: `owner_group` = one independent source; "⚠️ گزارش‌های متفاوت"; the "تأییدشده" status.
 - Phase 4: official release calendars or FRED, CoinGecko — report limits and publishing terms before
   building; US/EU daylight saving; `config/channels.yaml` (13 languages, off); `/calendar`; a fixed
   disclaimer per language.

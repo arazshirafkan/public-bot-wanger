@@ -290,8 +290,8 @@ def first_feeds(server: FeedServer) -> None:
 
 OPEC = "OPEC+ agrees to raise oil output by 411,000 barrels a day"
 RETAIL = "US retail sales rise 0.6% in November"
-CPI_OTHER = "Eurozone inflation eases to 2.3% in November"
-CPI_FA = "تورم منطقه یورو در ماه نوامبر به ۱٫۹ درصد رسید"
+CPI_OTHER = "Eurozone inflation eases to 2.3% in October"
+CPI_FA = "تورم بریتانیا در ماه نوامبر به ۱٫۹ درصد رسید"
 HACK = "Crypto exchange Example hacked, $40 million in bitcoin stolen"
 PUBLISHABLE = 4  # OPEC, RETAIL, CPI_OTHER, CPI_FA
 

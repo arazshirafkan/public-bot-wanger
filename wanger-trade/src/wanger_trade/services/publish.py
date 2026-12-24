@@ -38,6 +38,8 @@ from wanger_trade.domain.enums import (
     PostStatus,
     PublishMode,
     Stage,
+    StoryRole,
+    StoryStatus,
 )
 from wanger_trade.domain.freshness import too_old
 from wanger_trade.formatting.telegram_html import split_html
@@ -330,10 +332,11 @@ class PublishService:
             await self._already(repos, ctx, job, article, channel)
             return False
         await repos.commit()  # the claim is durable BEFORE anything is sent
+        reply_to = await self._reply_to(repos, article, channel)
 
         try:
             await self._limiter.wait(f"chat:{target.key}")
-            message_ids = await self._send(target, text)
+            message_ids = await self._send(target, text, reply_to)
         except TelegramRateLimited as exc:
             await self._failed(repos, ctx, post, job, article, exc, count_attempt=False)
             report.errors.append(f"rate limited {exc.retry_after}s")
@@ -343,6 +346,7 @@ class PublishService:
             await repos.posts.finish(post, PostStatus.UNCERTAIN, now, error=str(exc))
             await repos.articles.set_status(article, ArticleStatus.UNCERTAIN, now, str(exc))
             await repos.jobs.finish(job, JobStatus.FAILED, now, error=f"uncertain: {exc}")
+            await self._story_published(repos, ctx, article)  # it may well be out
             await ctx.event(
                 repos, "error", "post_uncertain", article=article.id, error=str(exc)[:200]
             )
@@ -373,11 +377,29 @@ class PublishService:
             article, ArticleStatus.PUBLISHED, now, f"sent to {target.role.value}"
         )
         await repos.jobs.finish(job, JobStatus.DONE, now, details={"message_ids": message_ids})
+        await self._story_published(repos, ctx, article)
         await repos.commit()
         report.sent += 1
         return False
 
-    async def _send(self, target: Target, text: str) -> list[int]:
+    @staticmethod
+    async def _reply_to(repos: Repositories, article: Article, channel: Channel) -> int | None:
+        """An update, or an approved report that disagrees, hangs under the story's first post."""
+        if article.story_role not in (StoryRole.UPDATE.value, StoryRole.CONTRADICTION.value):
+            return None
+        story = await repos.stories.get(article.story_id)
+        if story is None:
+            return None
+        others = [int(e["article_id"]) for e in story.reports if e["article_id"] != article.id]
+        return await repos.stories.sent_message(others, channel.id)
+
+    @staticmethod
+    async def _story_published(repos: Repositories, ctx: RunContext, article: Article) -> None:
+        story = await repos.stories.get(article.story_id)
+        if story is not None and story.status == StoryStatus.OPEN.value:
+            story.status, story.published_at = StoryStatus.PUBLISHED.value, ctx.now()
+
+    async def _send(self, target: Target, text: str, reply_to: int | None = None) -> list[int]:
         assert self._bot is not None
         assert target.chat is not None
         ids: list[int] = []
@@ -392,6 +414,11 @@ class PublishService:
             }
             if ids:
                 payload["reply_parameters"] = {"message_id": ids[0]}
+            elif reply_to is not None:  # that post may have been deleted: send anyway
+                payload["reply_parameters"] = {
+                    "message_id": reply_to,
+                    "allow_sending_without_reply": True,
+                }
             try:
                 result = await self._bot.call("sendMessage", payload)
             except TelegramNotSent as exc:

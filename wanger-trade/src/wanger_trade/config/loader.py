@@ -21,6 +21,7 @@ from wanger_trade.config.models import (
     MarketsFile,
     PipelineConfig,
     SourcesFile,
+    StoriesFile,
 )
 
 _VAR = re.compile(r"\$\{([A-Z][A-Z0-9_]*)(?::-([^}]*))?\}")
@@ -32,6 +33,7 @@ FILES = {
     "editorial": "editorial.yaml",
     "guard": "guard.yaml",
     "glossary": "glossary.yaml",
+    "stories": "stories.yaml",
     "pipeline": "pipeline.yaml",
 }
 
@@ -80,6 +82,7 @@ def load_config(config_dir: Path, env: Mapping[str, str] | None = None) -> AppCo
             editorial=EditorialFile.model_validate(raw["editorial"]),
             guard=GuardFile.model_validate(raw["guard"]),
             glossary=GlossaryFile.model_validate(raw["glossary"]),
+            stories=StoriesFile.model_validate(raw["stories"]),
             pipeline=PipelineConfig.model_validate(raw["pipeline"]),
         )
     except ValidationError as exc:

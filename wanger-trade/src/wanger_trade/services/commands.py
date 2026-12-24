@@ -3,8 +3,9 @@
 Only numeric ids from WANGER_TRADE_OWNER_ID / WANGER_TRADE_ADMIN_IDS are answered; anyone else is
 ignored without a reply. Commands and buttons are read on the next run (getUpdates).
 
-/start /help · /panel · /status · /pending · /approve N · /publish N · /reject N · /names ·
-/name ID [نام] · /markets · /asset SYMBOL · /sources · /pause · /resume · /calendar (Phase 4)
+/start /help · /panel · /status · /pending · /approve N · /publish N · /reject N · /story N ·
+/names · /name ID [نام] · /markets · /asset SYMBOL · /sources · /pause · /resume ·
+/calendar (Phase 4)
 """
 
 from __future__ import annotations
@@ -20,7 +21,9 @@ from wanger_trade.db.repositories import Repositories
 from wanger_trade.domain.admin_state import MARKETS_OFF_KEY, PAUSED_KEY, AdminState
 from wanger_trade.domain.editorial import reason_fa
 from wanger_trade.domain.enums import ArticleStatus, PublishMode, ReviewAction
+from wanger_trade.domain.stories import CLAIM_FA
 from wanger_trade.domain.text import to_persian_digits, truncate
+from wanger_trade.formatting.post import contradiction_lines
 from wanger_trade.formatting.telegram_html import esc, split_html
 from wanger_trade.services.ai_stage import daily_quota, quota_day_start
 from wanger_trade.services.context import RunContext
@@ -42,6 +45,7 @@ HELP = """🤖 <b>Wanger Trade News — دستورهای ادمین</b>
 /approve N — تأیید خبر N (در صف انتشار)
 /publish N — انتشار فوری خبر N
 /reject N — رد خبر N
+/story N — منبع‌ها، اختلاف‌ها و ادعاهای ماجرای خبر N
 /markets — روشن/خاموش کردن هر بازار
 /asset نماد — تازه‌ترین خبرهای یک دارایی، مثل /asset BTC
 /names — نام‌های تأییدنشدهٔ واژه‌نامه
@@ -64,12 +68,21 @@ STATUS_FA = {
     "rejected": "ردشده",
     "expired": "منقضی",
     "duplicate": "تکراری",
+    "merged": "ادغام‌شده",
     "failed": "ناموفق",
     "uncertain": "نامعلوم",
     "skipped": "کنارگذاشته",
 }
 
 
+STORY_SHOWN = 8
+ROLE_FA = {
+    "lead": "خبر اصلی",
+    "support": "گزارش هم‌خوان",
+    "update": "به‌روزرسانی",
+    "contradiction": "گزارش متفاوت",
+    "rejected": "ردشده",
+}
 MODE_FA = {
     PublishMode.DRY_RUN: "آزمایشی (چیزی فرستاده نمی‌شود)",
     PublishMode.TEST: "کانال تست",
@@ -124,6 +137,7 @@ class CommandService:
             "approve": self._decision(ReviewAction.APPROVE),
             "publish": self._decision(ReviewAction.PUBLISH),
             "reject": self._decision(ReviewAction.REJECT),
+            "story": self._story,
             "names": self._names,
             "name": self._name,
             "sources": self._sources,
@@ -275,6 +289,35 @@ class CommandService:
             return await self._review.decide(repos, ctx, article_id, action, sender)
 
         return run
+
+    async def _story(self, repos: Repositories, ctx: RunContext, sender: int, args: str) -> str:
+        try:
+            article = await repos.articles.get(int(args.split()[0].lstrip("#")))
+        except (IndexError, ValueError):
+            return "شمارهٔ خبر لازم است: /story N"
+        story = await repos.stories.get(article.story_id) if article else None
+        if story is None:
+            return "این خبر ماجرایی ندارد (پیدا نشد یا هنوز آماده نشده)."
+        lines = [
+            f"🧩 <b>{esc(truncate(story.title, 120))}</b>",
+            f"منبع‌های مستقل: {fa(story.independent_sources)}"
+            + (" · تأیید رسمی دارد" if story.official_confirmation else ""),
+            "",
+        ]
+        for entry in story.reports[:STORY_SHOWN]:
+            role = ROLE_FA.get(entry["role"], entry["role"])
+            title = truncate(entry["text"].split("\n", 1)[0], 90)
+            lines.append(f"• #{fa(entry['article_id'])} {esc(entry['source'])} — {role}")
+            lines.append(f"   {esc(title)}")
+        if story.contradictions:
+            lines += ["", *contradiction_lines(story.contradictions)]
+        claims = await repos.claims.for_story(story.id)
+        if claims:
+            lines += ["", "<b>ادعاها</b>"]
+            for claim in claims[:STORY_SHOWN]:
+                status = CLAIM_FA.get(claim.status, claim.status)
+                lines.append(f"• {esc(truncate(claim.text, 120))} ({status})")
+        return "\n".join(lines)
 
     async def _names(self, repos: Repositories, ctx: RunContext, sender: int, args: str) -> str:
         rows = await repos.glossary.unverified(15)

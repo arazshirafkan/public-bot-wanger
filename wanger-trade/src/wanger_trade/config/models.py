@@ -275,6 +275,45 @@ class GuardFile(StrictModel):
     not_previous: KeywordSet
 
 
+class Subject(StrictModel):
+    """One thing a report can be about, under one id in every language (stories.yaml)."""
+
+    id: str = Field(pattern=r"^[a-z0-9][a-z0-9-]{0,31}$")
+    en: list[str] = []
+    fa: list[str] = []
+    codes: list[str] = []  # case-sensitive: "US" is not "us"
+    economy: str | None = None  # an institution stands for its economy
+    owner_groups: list[str] = []  # its own feeds (sources.yaml)
+
+
+class Decisions(StrictModel):
+    cut: KeywordSet
+    raise_: KeywordSet = Field(alias="raise")
+    hold: KeywordSet
+
+
+class StoriesFile(StrictModel):
+    version: int = 1
+    economies: list[Subject]
+    institutions: list[Subject]
+    indicators: list[Subject]
+    decisions: Decisions
+    denial: KeywordSet
+    quoted_outlets: list[Subject] = []
+
+    @model_validator(mode="after")
+    def _known(self) -> StoriesFile:
+        economies = {e.id for e in self.economies}
+        for subject in self.institutions:
+            if subject.economy is not None and subject.economy not in economies:
+                raise ValueError(f"institution {subject.id}: unknown economy {subject.economy!r}")
+        for group in (self.economies, self.institutions, self.indicators, self.quoted_outlets):
+            ids = [s.id for s in group]
+            if len(ids) != len(set(ids)):
+                raise ValueError(f"stories.yaml: repeated ids in {sorted(ids)}")
+        return self
+
+
 class GlossaryEntry(StrictModel):
     original: str = Field(min_length=2)
     fa: str = Field(min_length=1)
@@ -451,11 +490,38 @@ class ScoringConfig(StrictModel):
     primary_source_score: int = Field(default=100, ge=0, le=100)
     secondary_source_score: int = Field(default=60, ge=0, le=100)
     guard_scores: dict[str, int] = {"passed": 100, "after_rewrite": 80, "human": 90, "failed": 0}
-    #: one outlet is never "confirmed" (independent confirmation is Phase 3); an official
-    #: institution speaking for itself is not capped
+    #: one outlet is never "confirmed", two are at most "likely"; an official institution
+    #: speaking for itself is not capped
     single_source_cap: int = Field(default=69, ge=0, le=100)
+    two_sources_cap: int = Field(default=89, ge=0, le=100)
+    extra_source_bonus: int = Field(default=8, ge=0, le=50)  # per independent source after the 1st
+    max_source_bonus: int = Field(default=24, ge=0, le=100)
+    official_confirmation_floor: int = Field(default=95, ge=0, le=100)
+    contradiction_cap: int = Field(default=59, ge=0, le=100)
     guard_failed_cap: int = Field(default=49, ge=0, le=100)
     label_thresholds: dict[str, int] = {"confirmed": 90, "likely": 70, "preliminary": 50}
+
+
+class StoriesConfig(StrictModel):
+    """Story clustering and the comparison of figures between sources (domain/stories.py)."""
+
+    enabled: bool = True
+    window_hours: float = Field(default=12, gt=0)
+    #: two reports of a price move further apart than this are two moves
+    price_move_window_hours: float = Field(default=2, gt=0)
+    min_title_jaccard: float = Field(default=0.5, gt=0, le=1)
+    min_title_jaccard_with_subject: float = Field(default=0.3, gt=0, le=1)
+    #: nearly the same text on two sites = one agency copy = one source
+    syndication_min_jaccard: float = Field(default=0.8, gt=0, le=1)
+    #: a plain repeat of a prepared story is merged without an AI call
+    attach_before_ai: bool = True
+    max_open_stories: int = Field(default=300, ge=10)
+    #: figures of a moving price are compared only when the reports are this close in time …
+    price_compare_minutes: float = Field(default=30, ge=0)
+    #: … and differ by more than this: a level in %, a move in percentage points
+    price_level_tolerance_percent: dict[str, float] = {}
+    price_change_tolerance_points: dict[str, float] = {}
+    default_tolerance: float = Field(default=1, ge=0)
 
 
 class PipelineConfig(StrictModel):
@@ -472,6 +538,7 @@ class PipelineConfig(StrictModel):
     ai: AIConfig = AIConfig()
     guard: GuardConfig = GuardConfig()
     scoring: ScoringConfig = ScoringConfig()
+    stories: StoriesConfig = StoriesConfig()
 
 
 class AppConfig(StrictModel):
@@ -481,6 +548,7 @@ class AppConfig(StrictModel):
     editorial: EditorialFile
     guard: GuardFile
     glossary: GlossaryFile
+    stories: StoriesFile
     pipeline: PipelineConfig
 
     @model_validator(mode="after")

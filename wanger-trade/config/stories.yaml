@@ -1,0 +1,116 @@
+# Phase 3: what makes two reports ONE event (domain/stories.py). Every subject has one id in every
+# language, so an English and a Persian report of the same news meet. Matching as in markets.yaml:
+# whole words, case-insensitive, trailing * = any ending; codes: case-sensitive ("US", not "us").
+# The longest spelling wins ("core
+# inflation" is not "inflation"). Two reports with different subjects of one kind never merge.
+version: 1
+
+economies:
+  - {id: us, codes: [US, U.S.], en: ["united states", american, america], fa: [آمریکا, "ایالات متحده", "ایالات متحدهٔ آمریکا"]}
+  - {id: eurozone, en: [eurozone, "euro zone", "euro area"], fa: ["منطقه یورو", "منطقهٔ یورو", "حوزه یورو", "حوزهٔ یورو"]}
+  - {id: eu, codes: [EU], en: ["european union"], fa: ["اتحادیه اروپا", "اتحادیهٔ اروپا"]}
+  - {id: uk, codes: [UK, U.K.], en: ["united kingdom", british, britain], fa: [بریتانیا, انگلیس, انگلستان]}
+  - {id: germany, en: [germany, german], fa: [آلمان]}
+  - {id: france, en: [france, french], fa: [فرانسه]}
+  - {id: italy, en: [italy, italian], fa: [ایتالیا]}
+  - {id: spain, en: [spain, spanish], fa: [اسپانیا]}
+  - {id: switzerland, en: [switzerland, swiss], fa: [سوئیس]}
+  - {id: china, en: [china, chinese], fa: [چین]}
+  - {id: japan, en: [japan, japanese], fa: [ژاپن]}
+  - {id: korea, en: ["south korea", korea, korean], fa: ["کرهٔ جنوبی", "کره جنوبی"]}
+  - {id: india, en: [india, indian], fa: [هند]}
+  - {id: canada, en: [canada, canadian], fa: [کانادا]}
+  - {id: australia, en: [australia, australian], fa: [استرالیا]}
+  - {id: new-zealand, en: ["new zealand"], fa: [نیوزیلند]}
+  - {id: turkey, en: [turkey, turkish, türkiye], fa: [ترکیه]}
+  - {id: russia, en: [russia, russian], fa: [روسیه]}
+  - {id: brazil, en: [brazil, brazilian], fa: [برزیل]}
+  - {id: iran, en: [iran, iranian], fa: [ایران]}
+  - {id: saudi, en: ["saudi arabia", saudi], fa: [عربستان]}
+
+# economy: the institution stands for it. owner_groups: its own feeds (sources.yaml) speak for it
+# even when the headline does not repeat the name.
+institutions:
+  - {id: fed, economy: us, owner_groups: [federal-reserve], en: [fed, "federal reserve", fomc], fa: ["فدرال رزرو", "بانک مرکزی آمریکا"]}
+  - {id: ecb, economy: eurozone, owner_groups: [ecb], en: [ecb, "european central bank"], fa: ["بانک مرکزی اروپا"]}
+  - {id: boe, economy: uk, owner_groups: [bank-of-england], en: [boe, "bank of england"], fa: ["بانک انگلستان", "بانک مرکزی انگلیس", "بانک مرکزی انگلستان", "بانک مرکزی بریتانیا"]}
+  - {id: boj, economy: japan, en: [boj, "bank of japan"], fa: ["بانک ژاپن", "بانک مرکزی ژاپن"]}
+  - {id: pboc, economy: china, en: [pboc, "people's bank of china"], fa: ["بانک خلق چین", "بانک مرکزی چین"]}
+  - {id: snb, economy: switzerland, en: [snb, "swiss national bank"], fa: ["بانک ملی سوئیس", "بانک مرکزی سوئیس"]}
+  - {id: boc, economy: canada, en: [boc, "bank of canada"], fa: ["بانک کانادا", "بانک مرکزی کانادا"]}
+  - {id: rba, economy: australia, en: [rba, "reserve bank of australia"], fa: ["بانک مرکزی استرالیا"]}
+  - {id: rbnz, economy: new-zealand, en: [rbnz, "reserve bank of new zealand"], fa: ["بانک مرکزی نیوزیلند"]}
+  - {id: rbi, economy: india, en: [rbi, "reserve bank of india"], fa: ["بانک مرکزی هند"]}
+  - {id: cbrt, economy: turkey, en: [cbrt, "central bank of turkey", "turkish central bank"], fa: ["بانک مرکزی ترکیه"]}
+  - {id: cbr, economy: russia, en: ["bank of russia", "russian central bank"], fa: ["بانک مرکزی روسیه"]}
+  - {id: sec, economy: us, owner_groups: [sec], codes: [SEC], en: ["securities and exchange commission"], fa: ["کمیسیون بورس و اوراق بهادار", "کمیسیون بورس آمریکا"]}
+  - {id: cftc, economy: us, owner_groups: [cftc], en: [cftc, "commodity futures trading commission"], fa: ["کمیسیون معاملات آتی کالا"]}
+  - {id: opec, en: [opec, opec+], fa: [اوپک, "اوپک پلاس", "اوپک‌پلاس"]}
+  - {id: eia, economy: us, owner_groups: [eia], en: [eia, "energy information administration"], fa: ["ادارهٔ اطلاعات انرژی", "اداره اطلاعات انرژی"]}
+  - {id: bls, economy: us, owner_groups: [bls], en: [bls, "bureau of labor statistics"], fa: ["ادارهٔ آمار کار"]}
+  - {id: bea, economy: us, owner_groups: [bea], en: [bea, "bureau of economic analysis"], fa: ["دفتر تحلیل اقتصادی"]}
+  - {id: eurostat, economy: eurozone, owner_groups: [eurostat], en: [eurostat], fa: [یورواستات]}
+  - {id: imf, en: [imf, "international monetary fund"], fa: ["صندوق بین‌المللی پول"]}
+
+indicators:
+  - {id: core-cpi, en: ["core cpi", "core inflation", "core consumer price*"], fa: ["تورم هسته", "تورم هسته‌ای", "تورم پایه"]}
+  - {id: core-pce, en: ["core pce"], fa: ["pce هسته", "هستهٔ pce"]}
+  - {id: core-ppi, en: ["core ppi", "core producer price*"], fa: []}
+  - {id: pce, en: [pce, "personal consumption expenditure*"], fa: ["شاخص مخارج مصرف شخصی"]}
+  - {id: ppi, en: [ppi, "producer price*", "industrial producer price*", "wholesale inflation"], fa: ["قیمت تولیدکننده", "تورم تولیدکننده", "شاخص قیمت تولیدکننده"]}
+  - {id: cpi, en: [cpi, hicp, inflation, "consumer price*"], fa: [تورم, "شاخص قیمت مصرف‌کننده", "قیمت مصرف‌کننده", "نرخ تورم"]}
+  - {id: payrolls, en: ["nonfarm payroll*", "non-farm payroll*", payroll*, nfp, "jobs report"], fa: ["اشتغال غیرکشاورزی", "گزارش اشتغال", "حقوق‌بگیران غیرکشاورزی"]}
+  - {id: adp, en: ["adp employment", adp, "private payrolls"], fa: ["اشتغال بخش خصوصی"]}
+  - {id: unemployment, en: [unemployment, "jobless rate"], fa: [بیکاری, "نرخ بیکاری"]}
+  - {id: jobless-claims, en: ["jobless claims", "initial claims", "unemployment claims"], fa: ["مدعیان بیکاری", "درخواست‌های بیکاری", "مدعیان بیمهٔ بیکاری"]}
+  - {id: job-openings, en: [jolts, "job openings"], fa: ["فرصت‌های شغلی"]}
+  - {id: gdp, en: [gdp, "gross domestic product", "economic growth"], fa: ["تولید ناخالص داخلی", "رشد اقتصادی"]}
+  - {id: retail-sales, en: ["retail sales", "retail trade"], fa: [خرده‌فروشی, "خرده فروشی"]}
+  - {id: industrial-production, en: ["industrial production", "industrial output", "factory output"], fa: ["تولید صنعتی", "تولیدات صنعتی"]}
+  - {id: factory-orders, en: ["factory orders", "durable goods"], fa: ["سفارش کارخانه‌ها", "سفارشات کارخانه", "کالاهای بادوام"]}
+  - {id: services-pmi, en: ["services pmi", "ism services"], fa: ["pmi خدمات"]}
+  - {id: manufacturing-pmi, en: ["manufacturing pmi", "ism manufacturing"], fa: ["pmi تولید", "pmi تولیدی"]}
+  - {id: pmi, en: [pmi, "purchasing managers*"], fa: [شامخ, "مدیران خرید"]}
+  - {id: trade-balance, en: ["trade balance", "trade surplus", "trade deficit", "trade in goods"], fa: ["تراز تجاری", "کسری تجاری", "مازاد تجاری"]}
+  - {id: consumer-confidence, en: ["consumer confidence", "consumer sentiment"], fa: ["اعتماد مصرف‌کننده", "اعتماد مصرف‌کنندگان"]}
+  - {id: housing-starts, en: ["housing starts", "building permits"], fa: ["شروع ساخت مسکن", "مجوز ساخت"]}
+  - {id: home-sales, en: ["home sales"], fa: ["فروش خانه"]}
+  - {id: house-prices, en: ["house price*", "home price*"], fa: ["قیمت مسکن", "قیمت خانه"]}
+  - {id: wages, en: ["average hourly earnings", "wage growth", "labour cost*", "labor cost*"], fa: ["متوسط دستمزد", "رشد دستمزد"]}
+  - {id: oil-inventories, en: ["crude inventories", "oil inventories", "crude stockpile*", "oil stockpile*", "crude stocks"], fa: ["ذخایر نفت", "ذخایر نفت خام", "موجودی نفت"]}
+  - {id: gas-storage, en: ["natural gas storage", "gas storage", "gas inventories"], fa: ["ذخایر گاز"]}
+  - {id: money-supply, en: ["money supply", "monetary developments", m3], fa: ["عرضهٔ پول", نقدینگی]}
+
+# What a central bank or OPEC decided. Two different ones for one event = a contradiction.
+decisions:
+  cut:
+    en: [cut, cuts, cutting, lower, lowers, lowered, reduc*, trim*, slash*]
+    fa: [کاهش*, "کم کرد", "پایین آورد"]
+  raise:
+    en: [raise*, raising, hike*, hiking, increas*, lift*, boost*]
+    fa: [افزایش*, "بالا برد", "زیاد کرد"]
+  hold:
+    en: [hold, holds, held, keep, keeps, kept, unchanged, maintain*, pause*, "leaves rates", "left rates", steady]
+    fa: ["ثابت نگه", "بدون تغییر", "حفظ کرد", ثابت, "تغییر نداد"]
+
+# the headline says an earlier report is not true
+denial:
+  en: [denies, denied, deny, denial, "not true", refutes, refuted, "false report*"]
+  fa: [تکذیب*, "صحت ندارد", "نادرست است"]
+
+# Outlets others quote. Two reports that quote the same one are ONE source, not two.
+quoted_outlets:
+  - {id: reuters, owner_groups: [], en: [reuters], fa: [رویترز]}
+  - {id: bloomberg, owner_groups: [], en: [bloomberg], fa: [بلومبرگ]}
+  - {id: wsj, owner_groups: [dow-jones], en: [wsj, "wall street journal", "dow jones newswires"], fa: ["وال استریت ژورنال", "وال‌استریت ژورنال"]}
+  - {id: ft, owner_groups: [nikkei-ft], en: ["financial times"], fa: ["فایننشال تایمز", "فایننشیال تایمز"]}
+  - {id: nikkei, owner_groups: [nikkei-ft], en: ["nikkei asia", "nikkei reported", "nikkei reports"], fa: ["روزنامهٔ نیکی", "نیکی آسیا"]}
+  - {id: cnbc, owner_groups: [versant-cnbc], en: [cnbc], fa: ["سی‌ان‌بی‌سی"]}
+  - {id: ap, owner_groups: [], en: ["associated press"], fa: ["آسوشیتدپرس"]}
+  - {id: afp, owner_groups: [], en: [afp, "agence france-presse"], fa: ["خبرگزاری فرانسه"]}
+  - {id: axios, owner_groups: [], en: [axios], fa: [آکسیوس, اکسیوس]}
+  - {id: nyt, owner_groups: [], en: ["new york times"], fa: ["نیویورک تایمز"]}
+  - {id: coindesk, owner_groups: [bullish-coindesk], en: [coindesk], fa: [کوین‌دسک, کویندسک]}
+  - {id: the-block, owner_groups: [the-block], codes: [The Block], en: [], fa: ["د بلاک"]}
+  - {id: cointelegraph, owner_groups: [cointelegraph], en: [cointelegraph], fa: [کوین‌تلگراف, کوینتلگراف]}
+  - {id: decrypt, owner_groups: [decrypt], en: [decrypt], fa: [دیکریپت]}

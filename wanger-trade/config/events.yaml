@@ -71,7 +71,8 @@ events:
            "services production", "wage tracker",
            "crude inventories", "oil inventories", "gas storage", "natural gas storage", "personal income",
            "balance of payments", "interest rate statistics", "monetary developments", "oil stocks"]
-      fa: ["نرخ تورم", "تورم منطقه یورو", "نرخ بیکاری", "تولید ناخالص داخلی", "رشد اقتصادی", "شاخص قیمت", "ذخایر نفت"]
+      fa: ["نرخ تورم", "تورم منطقه یورو", "نرخ بیکاری", "تولید ناخالص داخلی", "رشد اقتصادی", "شاخص قیمت", "ذخایر نفت", خرده‌فروشی, "تولید صنعتی",
+           "اشتغال غیرکشاورزی"]
   - id: central_bank_speech
     name_fa: سخنرانی بانک مرکزی
     icon: 🏦
