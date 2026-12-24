@@ -1,4 +1,5 @@
-"""HTTP (FastAPI): ``GET /health`` and, in webhook mode, the Telegram webhook.
+"""HTTP (FastAPI): ``GET /health``, in webhook mode the Telegram webhook, and (Phase 6, D-49) the
+read-only dashboard under ``/dashboard`` when its token is set (``api/dashboard.py``).
 
 The webhook is checked before anything else: Telegram sends the ``secret_token`` given to
 setWebhook in ``X-Telegram-Bot-Api-Secret-Token``; a request without the right value is refused
@@ -12,13 +13,16 @@ from __future__ import annotations
 import hmac
 import json
 import logging
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, Response
 
 from wanger_rapnews.ingestion.adapter import BotApiWebhook
 from wanger_rapnews.observability.metrics import StatsService
+
+if TYPE_CHECKING:
+    from wanger_rapnews.api.dashboard import Dashboard
 
 log = logging.getLogger("wanger_rapnews.api")
 
@@ -63,9 +67,13 @@ def create_app(
     webhook: BotApiWebhook | None = None,
     webhook_path: str = "/telegram/webhook",
     webhook_secret: str | None = None,
+    dashboard: Dashboard | None = None,
 ) -> FastAPI:
-    """``webhook`` and ``webhook_secret`` both set = webhook mode; otherwise no webhook route."""
+    """``webhook`` and ``webhook_secret`` both set = webhook mode; otherwise no webhook route.
+    ``dashboard`` (Phase 6): its routes under ``/dashboard``; None = no such route (404)."""
     app = FastAPI(title="wanger-rap-news", docs_url=None, redoc_url=None, openapi_url=None)
+    if dashboard is not None:
+        app.include_router(dashboard.router)
 
     @app.api_route("/health", methods=["GET", "HEAD"])
     async def health() -> JSONResponse:

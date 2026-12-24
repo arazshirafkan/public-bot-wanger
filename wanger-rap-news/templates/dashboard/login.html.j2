@@ -1,0 +1,16 @@
+{% extends "base.html.j2" %}
+{% block title %}ورود{% endblock %}
+{% block body %}
+<main class="login">
+<h1>داشبورد Wanger Rap News</h1>
+{% if error %}
+<p class="error" role="alert">{{ error }}</p>
+{% endif %}
+<form method="post" action="/dashboard/login">
+<label for="token">توکن داشبورد</label>
+<input id="token" name="token" type="password" autocomplete="current-password" required minlength="32" maxlength="256" dir="ltr" spellcheck="false">
+<button type="submit">ورود</button>
+</form>
+<p class="note">توکن همان <code dir="ltr">WANGER_RAPNEWS_DASHBOARD_TOKEN</code> سرور است. این صفحه را فقط از راه تونل SSH یا HTTPS باز کنید.</p>
+</main>
+{% endblock %}

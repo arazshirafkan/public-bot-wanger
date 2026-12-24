@@ -202,6 +202,13 @@ class ReviewService:
             f"منبع: {esc(source)}{link}",
             f"حالت انتشار: {esc(mode)}" + (f" · رسانه: {media}" if media else ""),
             f"دلیل: {esc(reason_text or '-')}",
+        ]
+        semi = (
+            None if edit else texts.semi_line(post.review, self._cfg.languages.pack(None).timezone)
+        )
+        if semi:  # Phase 5 (D-42)
+            lines.append(semi)
+        lines += [
             "",
             esc(truncate(body.strip(), preview_len)),
             "",
@@ -240,6 +247,56 @@ class ReviewService:
                     "review_card_sent", self._clock.now(), post_id=post_id, admins=len(sent)
                 )
         return sent_total
+
+    # ---------------------------------------------------------------- Phase 5: semi-automatic
+    async def approve_due(self) -> int:
+        """A semi-automatic post nobody rejected goes out at its moment (D-42): the same path
+        as an admin's ✅, by ``auto``. A decision, a pending edit or a new version (the source
+        edited it: the pipeline decides again) leaves it alone."""
+        cfg = self._cfg.pipeline
+        now = self._clock.now()
+        async with self._db.tx() as repos:
+            due = await repos.posts.due_auto_approve(now, cfg.review.semi_per_cycle)
+        approved: list[str] = []
+        for post_id in due:
+            async with self._db.tx() as repos:
+                post = await repos.posts.get_for_update(post_id)
+                if (
+                    post is None
+                    or post.processing_status != PostStatus.PENDING_REVIEW.value
+                    or post.auto_approve_at is None
+                    or post.auto_approve_at > now
+                ):
+                    continue
+                review = dict(post.review or {})
+                post.auto_approve_at = None
+                if (
+                    review.get("decision")
+                    or review.get("level") != "semi"
+                    or review.get("version", post.content_version) != post.content_version
+                    or post.pending_edit
+                ):
+                    continue
+                post.processing_status = PostStatus.APPROVED.value
+                post.status_reason = None
+                if not post.mode_used:
+                    post.mode_used = Mode.COPY.value
+                review.update({"decision": "approved", "by": "auto", "at": now.isoformat()})
+                post.review = review
+                post.updated_at = now
+                await enqueue_publish(
+                    repos, post.id, post.content_version, now, cfg.publish.max_attempts
+                )
+                await repos.logs.add("approved_semi_auto", now, post_id=post.id)
+                approved.append(short_id(post.id))
+        if approved:
+            await self._wake.notify(WORK_TOPIC)
+            ids = " ".join(f"<code>{sid}</code>" for sid in approved)
+            await self._notifier.send(
+                f"⏳ نیمه‌خودکار: مهلت بازبینی تمام شد و کسی رد نکرد؛ منتشر می‌شود: {ids}\n"
+                "اگر لازم شد: /correct &lt;id&gt; delete"
+            )
+        return len(approved)
 
     async def pending_text(self) -> str:
         limit = self._cfg.pipeline.review.pending_list_limit

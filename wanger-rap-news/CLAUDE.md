@@ -46,7 +46,9 @@ docker compose up -d --build && curl http://127.0.0.1:8080/health
 
 - Layers: `processing/`, `publishing/fit.py`, `planner.py`, `ingestion/extract.py`, `links.py` and
   `normalize.py` are pure (no I/O). Services get ports (`ports.py`) injected; `runtime.py` is the only
-  composition root. SQL only in `storage/repositories.py`.
+  composition root. SQL only in `storage/repositories.py` (Phase 3+ also `repositories_intel.py`,
+  Phase 5+ also `repositories_review.py`, Phase 6+ also `repositories_routing.py` and
+  `repositories_dashboard.py`).
 - `core/` is a copy of Wanger News' core (D-01): fix a bug there AND in the other copies.
 - Every threshold and limit lives in `config/pipeline.yaml` / `classification.yaml` (defaults in
   `config/models.py`) — no magic numbers. Templates in `templates/`, prompts in `prompts/`.
@@ -62,7 +64,8 @@ docker compose up -d --build && curl http://127.0.0.1:8080/health
 - Sensitive topics: a minimum list is built into `processing/classify.py` (YAML can add, never
   remove). A sensitive post or edit always waits for a human.
 - AI: only through `AIProvider`; Pydantic-validated output; versioned prompt files; every call an
-  `ai_runs` row; the deterministic post-check sends invented facts to review. No AI in COPY.
+  `ai_runs` row; the deterministic post-check sends invented facts to review. No AI text in COPY (D-31:
+  embeddings and facts are analysis and read COPY posts too; what is published is the source's text).
   Tests use `FakeAIProvider`; tests never touch the network or a real AI API.
 - The bot token, database URL and webhook secret never reach a log or an exception message.
 - Every admin input is validated (`bot/parsing.py`, `channel_settings.py`); admin check is the
@@ -89,3 +92,74 @@ docker compose up -d --build && curl http://127.0.0.1:8080/health
   corrections go to the chat the post was published in (`destinations.py`).
 - Tests: `FakeWeb` (`tests/fakes.py`) stands in for the network — the fetcher is real, the
   transport and DNS are fake; `FakeAIProvider` for the AI. Never a real site or AI API.
+
+## Phase 3 rules (events, duplicates, claims, the six states)
+
+- **Every item joins one event of its language** before any AI text is written
+  (`intelligence/events.py`); a semantic duplicate of a live lead is `ignored_duplicate` (level
+  `semantic`), never published automatically. When unsure (no AI, no budget, no vector) an item opens
+  its own event: **a wrong merge is worse than a duplicate** (D-29). Thresholds: `pipeline.yaml`.
+- **Facts only with a verbatim quote** from the item's own text (`processing/facts.py`): names,
+  quotes, values and attributions the text does not have are dropped (golden rule 2). AI-found names
+  are candidates (`verified: false`); real names, countries and cities come from admins only
+  (golden rule 9).
+- **One origin never confirms** (D-35): same channel, a forward of it or a SimHash copy is one origin.
+- **The «📌» line only rises** (`claims.raised`: with a second origin) and is never lowered by the
+  machine; «متناقض» is never printed by the machine — a conflict goes to the admins and holds the
+  unpublished post (`intelligence/status.py`, `PublishGate`). A raised published line is edited in
+  place under its own send key (`status:<item>:<line>:<n>`), never as a correction message.
+- Facts and status-edit jobs (`intel`, `article_intel`) run in the collector (scheduler role,
+  D-36), never in the worker. Tests: `FakeAIProvider.vectors` decides which texts are one news.
+
+## Phase 4 rules (importance, breaking news, trends, releases, disses)
+
+- Rap-specific logic lives in `intelligence/rap.py` (RapIntel, TrendService) on top of the pure
+  `processing/importance.py`, `trending.py`, `releases.py`, `disses.py`; it runs inside the status
+  service's transactions. Weights, thresholds and caps: `pipeline.yaml` (`importance`, `breaking`,
+  `trending`, `releases`, `disses`).
+- **Breaking news «🚨» never for a rumour or a single unconfirmed report** (golden rule 1): only
+  official / confirmed lines, high importance, a fresh event, under the caps (D-38). The publish
+  transaction writes only the ITEM's `breaking_at` (never the event row: lock order); a published
+  item gets «🚨» by one edit under its own key `breaking:<item>`. Only items with a «📌» line.
+- Artist news priority orders news only, never artistic worth; a candidate never raises importance.
+- Trends count independent origins across events (one channel = one origin); never streams.
+- Release fields: verbatim inside the work's own quote; a column only when official / confirmed;
+  only full dates are parsed (D-40). A diss only from a diss / beef claim; «تأییدنشده» unless that
+  claim is official / confirmed; sides never guessed (D-41).
+
+## Phase 5 rules (review levels, corrections, the daily brief, reports)
+
+- **A review level only adds review** (`processing/review_levels.py`, D-42): the strictest level of
+  an item's categories; `semi` only when nothing else holds the item; the sensitive categories are
+  always `manual` (config validation and `/review` both refuse less — golden rule 8). A semi item
+  goes out through the same path as an admin's ✅ (`approve_due` in the worker cycle), never around it.
+- **Corrections** (`publishing/corrections.py`, D-43): only published news; every one a
+  `corrections` row; each send under its own key (`correct:`, `correction:<item>:c`, `withdraw:`,
+  `note:`). An edit Telegram refuses follows the channel's `edit_fallback`; delete only within 48
+  hours (Bot API), after that a withdrawal note. A withdrawn item (`withdrawn_at`) is never edited
+  again (source edits, «📌», «🚨») and never listed; the admin's corrected text is never replaced by
+  a later source edit. `/correct` arguments are never cut (`bot/parsing.py` TEXT_ARGS_COMMANDS).
+- **The daily brief** (`publishing/daily.py`, D-44) lists only what the channel already published,
+  with each headline as published, its source and its «📌» line; no AI. One a day per channel under
+  `daily:<chat>:<local date>:0`. Reports (`observability/reports.py`, D-45, D-46) only read the
+  database and go to the admins, never to a channel. Periodic work goes in `Scheduler.steps`.
+
+## Phase 6 rules (routed channels, multilingual copies, the dashboard, the mother bot)
+
+- **A routed channel is a destination row with `active = false`** plus a `routes` row (D-47): the
+  main channel of each language stays the only active one, so the loop guard and "a destination is
+  never a source" cover routed channels unchanged. Copies are made only of items published in their
+  main channel, only after the rule's `since` (every rule change sets it to now), one per item ×
+  channel (`route_copies` UNIQUE, send key `route:<chat>:<item>:<index>`, kind `routed`), by the
+  scheduler step `routes` (`publishing/routing.py`). A copy never re-renders while its item waits for
+  a human (`settled()`); it follows withdrawals, edits, «📌» and notes under its own keys.
+- **A copy in another language is an AI text** (D-48): `Transformer.run(mode=SMART, analyse=False)`
+  from what was published, with the post-check and the channel's quote mark; sensitive, reviewed or
+  post-checked items wait for an admin (`rc:a:<id>`). Never the source's text in another language:
+  without AI the copy waits, then is skipped. Every AI text is audited (D-24).
+- **The dashboard is read only** (D-49, `api/dashboard.py`): off without
+  `WANGER_RAPNEWS_DASHBOARD_TOKEN`; no action buttons, no script (CSP), autoescape on, the security
+  headers on every response, links only http(s). Page data comes from `observability/dashboard.py`.
+- **The mother bot is one-way** (D-50, `ecosystem/mother.py`): signed HTTPS POSTs of public events,
+  at least once with stable ids; nothing listens for it. Never send it a token, a review card or a
+  held item.
