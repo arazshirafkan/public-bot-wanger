@@ -139,3 +139,7 @@ sudo systemctl restart wanger-bots
 بررسی: `curl http://127.0.0.1:8082/health` روی سرور، یا `/status` در خود ربات. دیتابیس: `wanger-rap-news/PLAN.md`
 («گزینه‌های Deploy رایگان»): این ربات دیتابیس را هیچ‌وقت بیکار نمی‌گذارد، پس سهمیهٔ ساعتی Neon Free را زود تمام
 می‌کند؛ Supabase Free یا PostgreSQL روی همین سرور مناسب‌تر است.
+
+از فاز ۳ دیتابیس این ربات باید افزونهٔ **pgvector** داشته باشد (Neon و Supabase دارند). برای PostgreSQL روی همین سرور
+ایمیج `pgvector/pgvector:pg16` را بگذارید (همان که `wanger-rap-news/docker-compose.yml` دارد؛ برای amd64 و arm64 هست).
+بدون آن، `wanger-rap-news-migrate` در مهاجرت `0004` با یک پیام روشن متوقف می‌شود و ربات بالا نمی‌آید.

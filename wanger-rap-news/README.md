@@ -45,7 +45,7 @@ uv venv --python 3.12 .venv && uv pip install --python .venv/bin/python -e ".[de
 | متغیر | توضیح |
 |---|---|
 | `WANGER_RAPNEWS_BOT_TOKEN` | توکن از @BotFather (فقط در `.env` یا Secret؛ هیچ‌وقت در git) |
-| `WANGER_RAPNEWS_DATABASE_URL` | PostgreSQL |
+| `WANGER_RAPNEWS_DATABASE_URL` | PostgreSQL با افزونهٔ pgvector (از فاز ۳ لازم است؛ Neon و Supabase دارند) |
 | `WANGER_RAPNEWS_REDIS_URL` | اختیاری (`docs/DECISIONS.md` D-03) |
 | `WANGER_RAPNEWS_ADMIN_IDS` | شناسه‌های عددی ادمین‌ها، با کاما؛ اولی مالک است (`5557901897`) |
 | `WANGER_RAPNEWS_TELEGRAM_MODE` | `polling` (پیش‌فرض) یا `webhook` |

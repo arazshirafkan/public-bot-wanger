@@ -458,6 +458,8 @@ The mother bot's cursor and backoff are the `settings` row `mother.feed`; copies
 - GitHub Actions (`.github/workflows/wanger-rap-news.yml`): tests on every change; the scheduled
   `run-once` does nothing until the database secret exists, and stands by while the server's
   heartbeats are fresh.
+- Database: PostgreSQL with pgvector, required since Phase 3 (migration `0004` stops with a clear
+  message otherwise): Neon, Supabase or the `pgvector/pgvector:pg16` image (amd64 and arm64).
 - Free options and their risks: `PLAN.md`.
 
 ## 9. Later phases (design only; spec §11)
