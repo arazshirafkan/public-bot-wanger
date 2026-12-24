@@ -28,7 +28,7 @@ from wanger_rapnews.enums import (
     PostStatus,
     Verification,
 )
-from wanger_rapnews.intelligence.events import EventService, merge_names
+from wanger_rapnews.intelligence.events import EventService, MergeSettled, merge_names
 from wanger_rapnews.intelligence.items import ItemRef
 from wanger_rapnews.intelligence.status import StatusService
 from wanger_rapnews.ports import Clock
@@ -139,6 +139,48 @@ def _priority(raw: str) -> int:
 
 def _done(value: str | None) -> str:
     return "پاک شد" if value is None else "ثبت شد"
+
+
+#: D-55: items named one by one in a merge's reply (a merged event rarely has more waiting)
+MERGE_LISTED = 10
+
+
+def merge_reply(keep_id: int, other_id: int, moved: int, settled: MergeSettled | None) -> str:
+    """The admin's answer to ``/event <keep> merge <other>`` (D-55: what changed, by item)."""
+    lines = [
+        f"✅ رویداد {fa(other_id)} در {fa(keep_id)} ادغام شد ({fa(moved)} منبع). "
+        "وضعیت دوباره حساب شد."
+    ]
+    if settled is None:  # no event service in this run: the waiting items are the admin's
+        lines.append("پست‌های منتشرنشدهٔ آن تغییری نکردند؛ اگر لازم است /reject کنید.")
+    else:
+        lead = settled.lead
+        if settled.lead_changed is not None and lead is not None:
+            why = (
+                f"چون آن منتشر شده بود و خبر اصلیِ رویداد {fa(keep_id)} نه"
+                if settled.lead_changed == "out"
+                else f"چون خبر اصلیِ رویداد {fa(keep_id)} دیگر منتشر نمی‌شود"
+            )
+            lines.append(
+                f"خبر اصلیِ رویداد حالا {lead.label_fa} <code>{lead.short}</code> است، {why}."
+            )
+        for ref in settled.duplicates[:MERGE_LISTED]:
+            lines.append(
+                f"• {ref.label_fa} <code>{ref.short}</code> منتظر بود و حالا «تکراری» است؛ "
+                f"منتشر نمی‌شود. برای انتشارش با وجود این: <code>/approve {ref.short}</code>"
+            )
+        for ref in settled.decided[:MERGE_LISTED]:
+            lines.append(
+                f"• {ref.label_fa} <code>{ref.short}</code> پیش‌تر تأیید یا منتشر شده بود و "
+                "دست نخورد؛ اگر دو بار منتشر شد: "
+                f"<code>/correct {ref.short} delete</code>"
+            )
+        rest = max(0, len(settled.duplicates) - MERGE_LISTED)
+        rest += max(0, len(settled.decided) - MERGE_LISTED)
+        if rest:
+            lines.append(f"و {fa(rest)} مورد دیگر (فهرست کامل: <code>/event {keep_id}</code>)")
+    lines.append(f"جزئیات: <code>/event {keep_id}</code>")
+    return "\n".join(lines)
 
 
 def status_fa(value: str | None) -> str:
@@ -692,18 +734,20 @@ class IntelAdmin:
             other.merged_into = keep.id
             other.member_count = 0
             other.updated_at = now
+            settled = None
+            if self._events is not None:  # D-55: one lead; what still waits is its duplicate
+                settled = await self._events.settle_merge(
+                    repos, keep, other, members, admin_id, now
+                )
             await repos.logs.add(
                 "events_merged", now, event_id=keep.id, merged=other.id, members=moved,
                 by=admin_id,
+                lead_changed=settled.lead_changed if settled is not None else None,
+                duplicates=[r.short for r in settled.duplicates] or None if settled else None,
             )  # fmt: skip
         if self._status is not None:
             await self._status.refresh(keep_id)
-        return Reply(
-            f"✅ رویداد {fa(other_id)} در {fa(keep_id)} ادغام شد ({fa(moved)} منبع). "
-            "وضعیت دوباره حساب شد. پست‌های منتشرنشدهٔ آن تغییری نکردند؛ "
-            "اگر لازم است /reject کنید.\nجزئیات: "
-            f"<code>/event {keep_id}</code>"
-        )
+        return Reply(merge_reply(keep_id, other_id, moved, settled))
 
     async def _split(self, event_id: int, raw: str, admin_id: int) -> Reply:
         """D-52: an item that joined the event by mistake gets an event of its own; its

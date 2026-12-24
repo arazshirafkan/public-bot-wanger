@@ -116,6 +116,10 @@ docker compose up -d --build && curl http://127.0.0.1:8080/health
   an event of their own, its status stays (only `/approve` publishes a semantic duplicate), and
   the lead or an exact / near copy never splits. SQLite does not enforce foreign keys: anything
   that deletes rows (claims, events) needs a PostgreSQL test.
+- An admin's `/event <keep> merge <other>` (D-55, `EventService.settle_merge`) leaves one lead —
+  what is already out if only one side is, else the kept live lead — and what still waits (in the
+  pipeline or for an admin) becomes its semantic duplicate. Approved, published or uncertain items
+  are never touched by a merge; the reply names them.
 
 ## Phase 4 rules (importance, breaking news, trends, releases, disses)
 

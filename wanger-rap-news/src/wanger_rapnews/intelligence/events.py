@@ -62,6 +62,28 @@ log = logging.getLogger("wanger_rapnews.events")
 
 #: names kept on an event (the "shared names" signal)
 MAX_EVENT_NAMES = 60
+#: D-55: an item in one of these is out, or on its way out (a human or the semi-automatic rule
+#: decided it): an admin's merge never touches it (the same values for posts and articles)
+OUT = frozenset(
+    {
+        PostStatus.APPROVED.value,
+        PostStatus.PUBLISHED.value,
+        PostStatus.UNCERTAIN.value,
+        ArticleStatus.APPROVED.value,
+        ArticleStatus.PUBLISHED.value,
+        ArticleStatus.UNCERTAIN.value,
+    }
+)
+#: D-55: still undecided (in the pipeline, or waiting for an admin): after a merge it is a
+#: duplicate of the merged event's live lead, as if it had joined that event by itself
+WAITING = frozenset(
+    {
+        PostStatus.PROCESSING.value,
+        PostStatus.PENDING_REVIEW.value,
+        ArticleStatus.PROCESSING.value,
+        ArticleStatus.PENDING_REVIEW.value,
+    }
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -89,6 +111,21 @@ class Split:
     refused: str | None = None
     #: the item's status: a semantic duplicate stays one (an admin's /approve publishes it)
     status: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class MergeSettled:
+    """What an admin's ``/event <keep> merge <other>`` did to the two leads (D-55)."""
+
+    #: the merged event's lead: the item that is (or will be) its post
+    lead: ItemRef | None = None
+    #: the lead is the other event's: ``out`` (it was out and the kept lead was not) or
+    #: ``dead`` (the kept lead will never be the event's post: failed, ignored)
+    lead_changed: str | None = None
+    #: undecided items that are semantic duplicates of the lead now (only /approve publishes)
+    duplicates: tuple[ItemRef, ...] = ()
+    #: items already decided (approved, published, uncertain) besides the lead: never touched
+    decided: tuple[ItemRef, ...] = ()
 
 
 def lead_of(event: Event) -> ItemRef | None:
@@ -389,6 +426,130 @@ class EventService:
         article.processed_at = now
         article.updated_at = now
         await repos.logs.add("duplicate", now, article_id=article.id, match=info)
+
+    # ---------------------------------------------------------------- admin: merge (D-55)
+    async def settle_merge(
+        self,
+        repos: Repos,
+        keep: Event,
+        other: Event,
+        moved: Sequence[EventMember],
+        admin_id: int,
+        now: datetime,
+    ) -> MergeSettled:
+        """Inside the admin's merge transaction, after ``moved`` (the other event's members)
+        joined ``keep``: the merged event keeps ONE lead, and what still waits becomes its
+        semantic duplicate, as if it had joined the event by itself — a post waiting for an
+        admin would otherwise be approved and the same news posted twice (golden rule 6).
+
+        The lead is the item already out when only one side is out (what was published is the
+        event's post); else the kept event's live lead; else the other's. Waiting = in the
+        pipeline or waiting for an admin; an item already approved, published or uncertain is
+        never touched (a human or the semi-automatic rule decided it, it may be on its way
+        out): it is only named to the admin. Nothing is sent or deleted here."""
+        first, second = lead_of(keep), lead_of(other)
+        first_status = await self._status_of(repos, first)
+        second_status = await self._status_of(repos, second)
+        first_alive = first is not None and first_status is not None and alive(first, first_status)
+        second_alive = (
+            second is not None and second_status is not None and alive(second, second_status)
+        )
+        lead, why = first, None
+        if second is not None and second_status in OUT and first_status not in OUT:
+            lead, why = second, "out"
+        elif not first_alive and second_alive:
+            lead, why = second, "dead"
+        changed = why is not None
+        if changed and lead is not None:
+            keep.lead_post_id = lead.id if lead.is_post else None
+            keep.lead_article_id = None if lead.is_post else lead.id
+            keep.title = other.title
+            for member in moved:
+                if ref_of(member) == lead:
+                    member.role = MemberRole.LEAD.value
+            if first is not None:
+                former = await repos.events.member_for(**first.ids())
+                if former is not None:
+                    former.role = MemberRole.DUPLICATE.value
+            await repos.logs.add(
+                "event_lead_changed", now, event_id=keep.id, **lead.ids(), by=admin_id
+            )
+        candidates = [ref_of(member) for member in moved]
+        if changed and first is not None:
+            candidates.append(first)
+        lead_alive = second_alive if why is not None else first_alive
+        duplicates: list[ItemRef] = []
+        decided: list[ItemRef] = []
+        for ref in candidates:
+            if lead is None or ref == lead:
+                continue
+            status = await self._status_of(repos, ref)
+            if status in OUT:
+                decided.append(ref)
+            elif (
+                status in WAITING
+                and lead_alive
+                and await self._merged_duplicate(repos, ref, keep, other.id, lead, admin_id, now)
+            ):
+                duplicates.append(ref)
+        return MergeSettled(lead, why, tuple(duplicates), tuple(decided))
+
+    @staticmethod
+    async def _status_of(repos: Repos, ref: ItemRef | None) -> str | None:
+        if ref is None:
+            return None
+        if ref.is_post:
+            post = await repos.posts.get(ref.id)
+            return post.processing_status if post is not None else None
+        article = await repos.articles.get(ref.id)
+        return article.status if article is not None else None
+
+    @staticmethod
+    async def _merged_duplicate(
+        repos: Repos,
+        ref: ItemRef,
+        event: Event,
+        merged: int,
+        lead: ItemRef,
+        admin_id: int,
+        now: datetime,
+    ) -> bool:
+        """An undecided item the admin's merge made the same news as the lead (D-55): what a
+        semantic duplicate is when it joins an event by itself, with who merged."""
+        info = {
+            "level": "semantic",
+            "event": event.id,
+            "of_kind": lead.kind.value,
+            "of": lead.id.hex,
+            "match": None,
+            "merged": merged,
+            "by": admin_id,
+        }
+        if ref.is_post:
+            post = await repos.posts.get_for_update(ref.id)
+            if post is None or post.processing_status not in WAITING:
+                return False
+            post.processing_status = PostStatus.IGNORED_DUPLICATE.value
+            post.duplicate_of = lead.id if lead.is_post else None
+            post.duplicate_info = info
+            post.status_reason = "semantic duplicate"
+            post.auto_approve_at = None  # a semi-automatic post is not published at its moment
+            post.processed_at = post.processed_at or now
+            post.updated_at = now
+            await repos.logs.add("duplicate", now, post_id=post.id, match=info)
+            return True
+        article = await repos.articles.get_for_update(ref.id)
+        if article is None or article.status not in WAITING:
+            return False
+        article.status = ArticleStatus.IGNORED_DUPLICATE.value
+        article.duplicate_of = None if lead.is_post else lead.id
+        article.duplicate_info = info
+        article.status_reason = "semantic duplicate"
+        article.auto_approve_at = None
+        article.processed_at = article.processed_at or now
+        article.updated_at = now
+        await repos.logs.add("duplicate", now, article_id=article.id, match=info)
+        return True
 
     # ---------------------------------------------------------------- admin: split (D-52)
     async def split(self, event_id: int, ref: ItemRef, admin_id: int) -> Split:

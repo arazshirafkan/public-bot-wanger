@@ -586,3 +586,128 @@ async def test_a_long_translations_card_is_cut_by_what_telegram_counts(
     (card,) = [m for m in h.tg.sent(OWNER) if "rc:a:" in str(m.get("reply_markup"))]
     assert signs in card["text"]  # whole: within Telegram's limit
     assert re.search(r"&(?!amp;|lt;|gt;|quot;)", str(card["html"])) is None
+
+
+# ------------------------------------------------- D-55: what still waits after an admin's merge
+#: a sensitive post (it waits for an admin) about a concert: its own event until the merge
+WAITING_TEXT = "خبر بازداشت هیچ‌کس بعد از کنسرت امشب"
+#: the merged event's centroid is halfway between SAME and OTHER: a third report about it
+MID = [1.0, 1.0, 0.0, 0.0]
+
+
+async def a_published_and_a_waiting_event(h: Harness, fake: FakeAIProvider) -> tuple[Any, Any]:
+    fake.vectors = {"سکوت": SAME, "کنسرت": OTHER, "میانه": MID}
+    await h.deliver(h.u.post(h.source(), 1, text=A1))
+    await h.run()
+    await h.deliver(h.u.post(two(h), 2, text=WAITING_TEXT))
+    await h.run()
+    first, waiting = await h.post(SOURCE_ID, 1), await h.post(SOURCE2_ID, 2)
+    assert first.processing_status == "published"
+    assert waiting.processing_status == "pending_review"
+    assert len(await rows(h, Event)) == 2
+    return first, waiting
+
+
+async def test_a_waiting_post_merged_into_a_published_event_is_a_duplicate(
+    hd: Harness, fake: FakeAIProvider
+) -> None:
+    """The machine missed that the two are one piece of news; the admin's merge says so, and the
+    post still waiting is the published one's duplicate — never approved by mistake later."""
+    h = hd
+    first, waiting = await a_published_and_a_waiting_event(h, fake)
+    sid = short_id(waiting.id)
+    async with h.rt.db.tx() as repos:  # as if its review level were semi-automatic
+        post = await repos.posts.get_for_update(waiting.id)
+        assert post is not None
+        post.auto_approve_at = h.clock.now() + timedelta(minutes=10)
+    keep, gone = await rows(h, Event)
+    reply = (await h.command(OWNER, f"/event {keep.id} merge {gone.id}"))[0]
+    assert "«تکراری»" in reply and f"/approve {sid}" in reply, reply
+    assert "خبر اصلیِ رویداد حالا" not in reply
+    waiting = await h.post(SOURCE2_ID, 2)
+    assert waiting.processing_status == "ignored_duplicate"
+    assert waiting.status_reason == "semantic duplicate"
+    assert waiting.duplicate_of == first.id and waiting.auto_approve_at is None
+    info = waiting.duplicate_info or {}
+    assert (info["level"], info["event"], info["merged"], info["by"]) == (
+        "semantic",
+        keep.id,
+        gone.id,
+        OWNER,
+    )
+    keep, _ = await rows(h, Event)
+    assert keep.lead_post_id == first.id
+    assert sid not in (await h.command(OWNER, "/pending"))[0]
+    h.clock.advance(30 * 60)
+    await h.run()
+    assert len(h.destination()) == 1  # its moment passed: nothing more went out
+    logs = [log.context for log in await rows(h, SystemLog) if log.event == "events_merged"]
+    assert logs[-1]["duplicates"] == [sid]
+    # the admin can still publish it, as any semantic duplicate
+    assert "✅" in (await h.command(OWNER, f"/approve {sid}"))[0]
+    await h.run()
+    assert len(h.destination()) == 2
+
+
+async def test_merged_the_other_way_what_is_out_becomes_the_lead(
+    hd: Harness, fake: FakeAIProvider
+) -> None:
+    """The kept event's lead only waited and the other was published: the published post is
+    the merged event's lead, so the waiting one and later reports are its duplicates."""
+    h = hd
+    first, waiting = await a_published_and_a_waiting_event(h, fake)
+    out, held = await rows(h, Event)
+    reply = (await h.command(OWNER, f"/event {held.id} merge {out.id}"))[0]
+    assert f"خبر اصلیِ رویداد حالا پست {short_id(first.id)} است" in reply, reply
+    assert "منتشر شده بود" in reply and f"/approve {short_id(waiting.id)}" in reply
+    out, held = await rows(h, Event)
+    assert (out.state, held.state) == ("merged", "open")
+    assert held.lead_post_id == first.id and held.title == out.title
+    roles = {m.telegram_post_id: m.role for m in await rows(h, EventMember)}
+    assert roles == {first.id: "lead", waiting.id: "duplicate"}
+    assert (await h.post(SOURCE2_ID, 2)).processing_status == "ignored_duplicate"
+    changed = [log for log in await rows(h, SystemLog) if log.event == "event_lead_changed"]
+    assert changed[-1].telegram_post_id == first.id
+    # a third report of the same news joins the merged event as a duplicate of what is out
+    await h.deliver(h.u.post(h.source(), 3, text="میانهٔ شب خبر تازه‌ای از هیچ‌کس رسید"))
+    await h.run()
+    third = await h.post(SOURCE_ID, 3)
+    assert third.processing_status == "ignored_duplicate" and third.duplicate_of == first.id
+    assert len(h.destination()) == 1
+
+
+async def test_two_waiting_leads_leave_one_to_decide(hd: Harness, fake: FakeAIProvider) -> None:
+    """Neither is out: the kept event's post still waits for an admin, the other is its
+    duplicate — approving both would post the same news twice."""
+    h = hd
+    fake.vectors = {"سکوت": SAME, "کنسرت": OTHER}
+    await h.deliver(h.u.post(h.source(), 1, text="خبر بازداشت هیچ‌کس بعد از انتشار «سکوت»"))
+    await h.run()
+    await h.deliver(h.u.post(two(h), 2, text=WAITING_TEXT))
+    await h.run()
+    kept, other = await h.post(SOURCE_ID, 1), await h.post(SOURCE2_ID, 2)
+    assert {kept.processing_status, other.processing_status} == {"pending_review"}
+    keep, gone = await rows(h, Event)
+    reply = (await h.command(OWNER, f"/event {keep.id} merge {gone.id}"))[0]
+    assert f"/approve {short_id(other.id)}" in reply and short_id(kept.id) not in reply
+    assert (await h.post(SOURCE_ID, 1)).processing_status == "pending_review"
+    other = await h.post(SOURCE2_ID, 2)
+    assert other.processing_status == "ignored_duplicate" and other.duplicate_of == kept.id
+    assert "✅" in (await h.command(OWNER, f"/approve {short_id(kept.id)}"))[0]
+    await h.run()
+    assert len(h.destination()) == 1
+
+
+async def test_an_approved_post_is_left_alone_and_named(hd: Harness, fake: FakeAIProvider) -> None:
+    """An admin already decided it (it may be on its way out): the merge never touches it,
+    and the reply says how to take it down if it goes out twice."""
+    h = hd
+    _, waiting = await a_published_and_a_waiting_event(h, fake)
+    sid = short_id(waiting.id)
+    assert "✅" in (await h.command(OWNER, f"/approve {sid}"))[0]
+    keep, gone = await rows(h, Event)
+    reply = (await h.command(OWNER, f"/event {keep.id} merge {gone.id}"))[0]
+    assert f"/correct {sid} delete" in reply and "«تکراری»" not in reply, reply
+    assert (await h.post(SOURCE2_ID, 2)).processing_status in ("approved", "published")
+    await h.run()
+    assert len(h.destination()) == 2
