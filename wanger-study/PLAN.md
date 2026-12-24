@@ -13,7 +13,7 @@
 
 ## Phase 1 — what is built
 
-- **Config:** 32 sources (9 active), 8 countries, 5 levels, 9 fields, 5 categories.
+- **Config:** 32 sources (11 active), 8 countries, 5 levels, 9 fields, 5 categories.
 - **Database:** Alembic `0001`: `taxonomy_terms`, `sources`, `source_health`, `channels`, `articles`,
   `deadlines`, `published_posts`, `processing_jobs`, `system_logs`, `settings`.
 - **Deadlines:** several in one text, no year, time zones, ambiguous dates, expired ones, rolling
@@ -24,8 +24,8 @@
 ## Known limits of Phase 1
 
 - **Few posts.** Official feeds mostly carry other news. When the sources were checked on 2026-12-24,
-  one of 220 items could have been published and six were for the owner.
-- **No active official source for the Netherlands, Türkiye, Australia and the language tests:** no feed,
+  7 of 285 items could have been published (six of them from LSAC, mostly old) and 11 were for the owner.
+- **No active official source for the Netherlands, Türkiye, Australia, IELTS, TOEFL, PTE and GRE:** no feed,
   or refused (`docs/SOURCES_CHECK.md`). DAAD is unavailable since an incident on 17 December 2026.
 - Only the feed's text is read, not the page: «در منبع ذکر نشده» means "not in the feed".
 - Headlines and quotes are in the source's language until Phase 2.
@@ -52,4 +52,4 @@ opposite direction (opens/closes), no replaced word.
 ## Waiting for the owner
 
 - Confirm `reliability_score`, `priority` and `owner_group` in `config/sources.yaml`.
-- Doubtful sources: Duolingo English Test and LSAC (terms), DAAD (after the incident).
+- Doubtful source: DAAD (after the incident).

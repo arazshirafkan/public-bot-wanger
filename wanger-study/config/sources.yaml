@@ -10,6 +10,7 @@
 # default_category: decides only when the headline does not.
 # excerpt: true only where the licence allows quoting the feed's own summary.
 # own_names: for an institution that also relays the calls of others; an item without one of these waits.
+# title_names: for a blog about many things; an item whose headline names none of these is dropped.
 # owner_group: one newsroom/institution = ONE independent source (used from Phase 3).
 version: 1
 sources:
@@ -119,6 +120,30 @@ sources:
     rate_limit: {min_fetch_interval_minutes: 60}
     rss_url: https://www.interno.gov.it/it/rss/news.xml
     terms: CC BY 4.0 — reuse allowed with attribution
+  - id: duolingo-test
+    name: "Duolingo English Test"
+    domain: englishtest.duolingo.com
+    country: INT
+    language: en
+    source_type: official_test
+    owner_group: duolingo
+    default_category: test
+    reliability_score: 95
+    title_names: ["duolingo english test", det]
+    rss_url: "https://blog.englishtest.duolingo.com/rss/"
+    terms: "terms page not readable by a machine; switched on by the owner (2026-12-24) — headline, short facts and link only"
+  - id: lsac
+    name: "LSAC (LSAT)"
+    domain: lsac.org
+    country: US
+    language: en
+    source_type: official_test
+    owner_group: lsac
+    default_category: test
+    reliability_score: 95
+    title_names: [lsat]   # the blog is mostly about law schools and careers
+    rss_url: "https://www.lsac.org/blog.xml"
+    terms: "no terms about reuse found; switched on by the owner (2026-12-24) — headline, short facts and link only"
   # ------------------------------------------------------------------ unofficial: always the owner
   - id: opportunity-desk
     name: Opportunity Desk
@@ -289,32 +314,6 @@ sources:
     inactive_reason: "funding for researchers and organisations, not for students"
     rss_url: "https://www.ukri.org/opportunity/feed/"
     terms: "CC BY-NC-SA"
-  - id: duolingo-test
-    name: "Duolingo English Test"
-    domain: englishtest.duolingo.com
-    country: INT
-    language: en
-    source_type: official_test
-    owner_group: duolingo
-    default_category: test
-    reliability_score: 95
-    active: false
-    inactive_reason: "works, but its terms page cannot be read by a machine: the owner reads it and decides"
-    rss_url: "https://blog.englishtest.duolingo.com/rss/"
-    terms: "not readable: owner's decision"
-  - id: lsac
-    name: "LSAC (LSAT)"
-    domain: lsac.org
-    country: US
-    language: en
-    source_type: official_test
-    owner_group: lsac
-    default_category: test
-    reliability_score: 95
-    active: false
-    inactive_reason: "no terms about reuse were found: the owner decides"
-    rss_url: "https://www.lsac.org/blog.xml"
-    terms: "not found"
   - id: magoosh-gre
     name: "Magoosh GRE"
     domain: magoosh.com
