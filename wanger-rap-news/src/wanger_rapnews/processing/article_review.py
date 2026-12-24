@@ -205,6 +205,11 @@ class ArticleReviewService:
             f"کانال: {esc(self._cfg.languages.describe(article.scene))}",
             f"حالت انتشار: {esc(texts.MODE_FA.get(mode, mode))} · 📌 {esc(status)}",
             f"دلیل: {esc(reason_text or '-')}",
+        ]
+        semi = texts.semi_line(article.review, self._cfg.languages.pack(None).timezone)
+        if semi:  # Phase 5 (D-42)
+            lines.append(semi)
+        lines += [
             "",
             f"🎤 <b>{esc(headline)}</b>",
         ]
@@ -241,6 +246,50 @@ class ArticleReviewService:
                     admins=len(sent),
                 )  # fmt: skip
         return total
+
+    # ---------------------------------------------------------------- Phase 5: semi-automatic
+    async def approve_due(self) -> int:
+        """A semi-automatic article nobody rejected goes out at its moment (D-42): the same
+        path as an admin's ✅, by ``auto``."""
+        cfg = self._cfg.pipeline
+        now = self._clock.now()
+        async with self._db.tx() as repos:
+            due = await repos.articles.due_auto_approve(now, cfg.review.semi_per_cycle)
+        approved: list[str] = []
+        for article_id in due:
+            async with self._db.tx() as repos:
+                article = await repos.articles.get_for_update(article_id)
+                if (
+                    article is None
+                    or article.status != ArticleStatus.PENDING_REVIEW.value
+                    or article.auto_approve_at is None
+                    or article.auto_approve_at > now
+                ):
+                    continue
+                review = dict(article.review or {})
+                article.auto_approve_at = None
+                if review.get("decision") or review.get("level") != "semi":
+                    continue
+                if not article.mode_used:
+                    article.mode_used = Mode.COPY.value
+                if article.verification is None:
+                    article.verification = Verification.UNVERIFIED.value
+                article.status = ArticleStatus.APPROVED.value
+                article.status_reason = None
+                review.update({"decision": "approved", "by": "auto", "at": now.isoformat()})
+                article.review = review
+                article.updated_at = now
+                await enqueue_article_publish(repos, article.id, now, cfg.publish.max_attempts)
+                await repos.logs.add("approved_semi_auto", now, article_id=article.id)
+                approved.append(short_id(article.id))
+        if approved:
+            await self._wake.notify(WORK_TOPIC)
+            ids = " ".join(f"<code>{sid}</code>" for sid in approved)
+            await self._notifier.send(
+                f"⏳ نیمه‌خودکار: مهلت بازبینی تمام شد و کسی رد نکرد؛ منتشر می‌شود: {ids}\n"
+                "اگر لازم شد: /correct &lt;id&gt; delete"
+            )
+        return len(approved)
 
     async def pending_lines(self, limit: int) -> tuple[int, list[str]]:
         """(how many articles wait, one line each for /pending)."""

@@ -1,0 +1,284 @@
+"""Entities and claims of one event member (spec §11 Phase 3; docs/DECISIONS.md D-32, D-34).
+
+One AI call per item (``extract_facts``), in the scheduler role with the article jobs (slow
+calls never delay a channel post). Its answer is checked against THE ITEM'S OWN TEXT
+(processing/facts.py) before anything is stored:
+
+- names → the registry: a known spelling links the artist / label; an unknown one becomes a
+  candidate (``verified`` false, shown in /artists as «پیشنهادی») — never a fact about a person
+  (golden rule 9: real names, cities and countries come from admins only);
+- works → ``tracks`` / ``albums`` rows (their release fields are Phase 4's, from claims);
+- claims → ``claims`` of the event with this item's ``evidence`` (a verbatim quote);
+then the event's status is computed again (``status.py``).
+"""
+
+from __future__ import annotations
+
+import logging
+from datetime import datetime
+
+from wanger_rapnews.ai.provider import AIBlocked, AIBudgetExhausted, AIFailed, AIUnavailable
+from wanger_rapnews.ai.service import AIService
+from wanger_rapnews.config.models import AppConfig
+from wanger_rapnews.enums import (
+    ArtistCategory,
+    EntityKind,
+    EntityRole,
+    MemberRole,
+    ReleaseStatus,
+    Verification,
+)
+from wanger_rapnews.intelligence.events import merge_names
+from wanger_rapnews.intelligence.items import ItemRef, describe
+from wanger_rapnews.intelligence.rap import RapIntel
+from wanger_rapnews.intelligence.status import StatusService
+from wanger_rapnews.ports import Clock
+from wanger_rapnews.processing.facts import CheckedFacts, check_facts
+from wanger_rapnews.processing.similarity import name_key
+from wanger_rapnews.storage.db import Database
+from wanger_rapnews.storage.models import Album, Article, Event, EventMember, TelegramPost, Track
+from wanger_rapnews.storage.repositories import Repos
+from wanger_rapnews.workers.errors import Deferred, RetryLater
+
+log = logging.getLogger("wanger_rapnews.facts")
+
+FACTS = "extract_facts"
+
+
+class FactsService:
+    def __init__(
+        self,
+        db: Database,
+        cfg: AppConfig,
+        clock: Clock,
+        ai: AIService,
+        status: StatusService,
+        rap: RapIntel | None = None,
+    ) -> None:
+        self._db = db
+        self._cfg = cfg
+        self._clock = clock
+        self._ai = ai
+        self._status = status
+        #: Phase 4: release evidence of the works an item names (D-40)
+        self._rap = rap
+
+    async def run(self, ref: ItemRef) -> str:
+        """The ``intel`` / ``article_intel`` job of one member."""
+        cfg = self._cfg.pipeline.intelligence
+        async with self._db.tx() as repos:
+            member = await repos.events.member_for(**ref.ids())
+            if member is None:
+                return "no_event"
+            if member.facts_status in ("done", "skipped", "failed"):
+                event_id = member.event_id
+                done = member.facts_status
+            else:
+                done = None
+        if done is not None:  # a retried job: the facts are stored, the refresh is redone
+            await self._status.refresh(event_id)
+            return f"skip:{done}"
+        async with self._db.tx() as repos:
+            member = await repos.events.member_for(**ref.ids())
+            if member is None:
+                return "no_event"
+            item = await describe(repos, self._cfg, ref)
+            if item is None:
+                return "missing"
+            member_id = member.id
+        why = await self._ai.usable()
+        if why == "budget":
+            raise Deferred(cfg.facts_retry_minutes * 60, "ai_budget")
+        if why is not None:
+            await self._finish(member_id, "skipped", why)
+            return f"skipped:{why}"
+        text = item.text[: cfg.facts_text_chars]
+        provider = self._ai.provider
+        post_id, article_id = ref.ai_ids()
+        try:
+            output = await self._ai.run(
+                FACTS, post_id, lambda: provider.extract_facts(text), article_id=article_id
+            )
+        except AIBudgetExhausted:
+            raise Deferred(cfg.facts_retry_minutes * 60, "ai_budget") from None
+        except AIUnavailable as exc:
+            await self._finish(member_id, "skipped", type(exc).__name__)
+            return "skipped:unavailable"
+        except AIBlocked:  # a safety block will not change on a retry: the item keeps no facts
+            await self._finish(member_id, "failed", "blocked")
+            return "failed:blocked"
+        except AIFailed:
+            raise RetryLater("ai_failed", delay=cfg.facts_retry_minutes * 60) from None
+        checked = check_facts(output, text, rumor_in_text=item.rumor, cfg=cfg)
+        now = self._clock.now()
+        async with self._db.tx() as repos:
+            member = await repos.events.member(member_id)
+            if member is None or member.facts_status == "done":
+                return "stale"
+            event = await repos.events.get_for_update(member.event_id)
+            if event is None:
+                return "no_event"
+            row = await (repos.posts.get(ref.id) if ref.is_post else repos.articles.get(ref.id))
+            await self._store(repos, event, member, checked, now, row)
+            member.facts_status = "done"
+            event_id = event.id
+            post_id, article_id = ref.ai_ids()
+            await repos.logs.add(
+                "facts", now, post_id=post_id, article_id=article_id, event_id=event_id,
+                found=checked.summary(),
+            )  # fmt: skip
+        outcome = await self._status.refresh(event_id)
+        return f"facts:{len(checked.claims)}:{outcome}"
+
+    async def _finish(self, member_id: int, status: str, why: str) -> None:
+        async with self._db.tx() as repos:
+            member = await repos.events.member(member_id)
+            if member is not None and member.facts_status == "pending":
+                member.facts_status = status
+                await repos.logs.add(
+                    "facts_" + status, self._clock.now(), event_id=member.event_id, why=why
+                )
+
+    # ---------------------------------------------------------------- storing
+    async def _store(
+        self,
+        repos: Repos,
+        event: Event,
+        member: EventMember,
+        facts: CheckedFacts,
+        now: datetime,
+        item: TelegramPost | Article | None = None,
+    ) -> None:
+        cfg = self._cfg.pipeline.intelligence
+        scene = event.scene
+        names: list[str] = []
+        # ---- artists
+        keyed = [(name, role, name_key(name)) for name, role in facts.artists]
+        known = await repos.artists.by_keys(scene, [k for _, _, k in keyed if k])
+        artist_ids: dict[str, int] = {}
+        for name, role, key in keyed:
+            if not key:
+                continue
+            artist = known.get(key)
+            if artist is None and cfg.auto_candidates:
+                category = (
+                    ArtistCategory.PRODUCER if role is EntityRole.PRODUCER else ArtistCategory.OTHER
+                )
+                artist = await repos.artists.add_candidate(scene, name, key, category.value, now)
+            if artist is None:
+                continue
+            artist_ids[key] = artist.id
+            names.append(artist.name_key)
+            await repos.events.add_entity(
+                event.id, EntityKind.ARTIST.value, artist.id, role.value, now
+            )
+        await repos.artists.mentioned(sorted(set(artist_ids.values())), now)
+        # ---- labels
+        label_keys = [(name, name_key(name)) for name in facts.labels]
+        known_labels = await repos.labels.by_keys(scene, [k for _, k in label_keys if k])
+        label_ids: list[int] = []
+        for name, key in label_keys:
+            if not key:
+                continue
+            label = known_labels.get(key)
+            if label is not None:
+                label_id = label.id
+            elif cfg.auto_candidates:
+                label_id = await repos.labels.add(scene, name, key, now)
+            else:
+                continue
+            label_ids.append(label_id)
+            names.append(key)
+            await repos.events.add_entity(
+                event.id, EntityKind.LABEL.value, label_id, EntityRole.MENTIONED.value, now
+            )
+        await repos.labels.mentioned(sorted(set(label_ids)), now)
+        # ---- works (tracks / albums)
+        main_artist = next(
+            (artist_ids.get(k) for _, role, k in keyed if role is EntityRole.MAIN), None
+        )
+        releases = {r.title: r for r in facts.releases}
+        for title, kind, artist_name in facts.works:
+            title_key = name_key(title)
+            if not title_key:
+                continue
+            artist_key = name_key(artist_name) if artist_name else ""
+            artist_id = artist_ids.get(artist_key) if artist_key else main_artist
+            table: type[Album] | type[Track] = Album if kind.is_album else Track
+            work_id = await repos.works.upsert(
+                table,
+                {
+                    "scene": scene,
+                    "title": title[:300],
+                    "title_key": title_key[:300],
+                    "work_key": f"{artist_id or '-'}|{title_key}"[:420],
+                    "kind": kind.value,
+                    "artist_id": artist_id,
+                    "featured": [],
+                    "producers": [],
+                    "release_date": None,
+                    "platforms": [],
+                    "official_url": None,
+                    "status": ReleaseStatus.UNCONFIRMED.value,
+                    "facts": {},
+                    "event_id": event.id,
+                    "first_seen_at": now,
+                    "last_seen_at": now,
+                    "created_at": now,
+                    "updated_at": now,
+                },
+            )
+            names.append(title_key)
+            entity = EntityKind.ALBUM if kind.is_album else EntityKind.TRACK
+            await repos.events.add_entity(
+                event.id, entity.value, work_id, EntityRole.MAIN.value, now
+            )
+            if self._rap is not None:  # Phase 4: what this item says about the release
+                entry = self._rap.release_evidence(
+                    member, event, releases.get(title), item, single_work=len(facts.works) == 1
+                )
+                work = await repos.works.get(table, work_id) if entry is not None else None
+                if work is not None and entry is not None:
+                    self._rap.add_evidence(work, entry)
+        names += [name_key(name) for name in facts.events]
+        event.names = merge_names(event.names or [], names)
+        event.updated_at = now
+        # ---- claims and evidence
+        lead = member.role == MemberRole.LEAD.value
+        main_key: str | None = None
+        for claim in facts.claims:
+            claim_id = await repos.events.claim_id(
+                event.id,
+                claim.key,
+                {
+                    "kind": claim.kind.value,
+                    "slot": claim.slot.value,
+                    "main": False,
+                    "status": Verification.UNVERIFIED.value,
+                    "confidence": 0,
+                    "origins": 0,
+                    "versions": [],
+                    "created_at": now,
+                    "updated_at": now,
+                },
+            )
+            await repos.events.put_evidence(
+                {
+                    "claim_id": claim_id,
+                    "member_id": member.id,
+                    "stance": claim.stance.value,
+                    "value": claim.value,
+                    "value_key": claim.value_key,
+                    "quote": claim.quote,
+                    "hedged": claim.hedged,
+                    "attributed_to": claim.attributed_to,
+                    "created_at": now,
+                }
+            )
+            if lead and claim.main:
+                main_key = claim.key
+        if lead and main_key is None and facts.claims:
+            main_key = facts.claims[0].key  # the lead's first claim is its headline fact
+        if main_key is not None:  # the lead's headline fact is the event's main claim
+            for row in await repos.events.claims(event.id):
+                row.main = row.claim_key == main_key

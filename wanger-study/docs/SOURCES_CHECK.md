@@ -18,6 +18,8 @@ feed that day (pass / hold for the owner / reject). Times are Tehran time. `reli
 | [USCIS Alerts](https://www.uscis.gov/news/rss-feed/22984) (`uscis-alerts`) | US | official_government | 100 | 50 items (50 dated), newest 2026-12-17 22:37; reject=50 | US government work, public domain; the site offers the feed |
 | [European Education and Culture Executive Agency (Erasmus+)](https://www.eacea.ec.europa.eu/node/49/rss_en) (`eacea`) | INT | official_scholarship | 100 | 30 items (30 dated), newest 2026-12-16 02:30; reject=30 | CC BY 4.0 — reuse allowed with attribution |
 | [Ministero dell'Interno](https://www.interno.gov.it/it/rss/news.xml) (`italy-interno`) | IT | official_government | 100 | 10 items (0 dated), newest undated; reject=10 | CC BY 4.0 — reuse allowed with attribution |
+| [Duolingo English Test](https://blog.englishtest.duolingo.com/rss/) (`duolingo-test`) | INT | official_test | 95 | 15 items (15 dated), newest 2026-12-18 18:05; reject=15 | terms page not readable by a machine; switched on by the owner (2026-12-24) — headline, short facts and link only |
+| [LSAC (LSAT)](https://www.lsac.org/blog.xml) (`lsac`) | US | official_test | 95 | 50 items (50 dated), newest 2026-12-23 03:30; expired=1, hold=5, pass=6, reject=38 | no terms about reuse found; switched on by the owner (2026-12-24) — headline, short facts and link only |
 | [Opportunity Desk](https://opportunitydesk.org/feed/) (`opportunity-desk`) | – | blog | 55 | 10 items (10 dated), newest 2026-12-24 07:17; hold=1, reject=9 | public feed; the disclaimer does not forbid reuse — headline, short facts and link only |
 
 Opportunity Desk is a blog, so all its items wait for the owner. The feed of the Ministero dell'Interno
@@ -40,8 +42,6 @@ writes its dates in a form the parser does not know; its items get the time they
 | [Institute of International Education](https://www.iie.org/feed/) (`iie`) | 10 items (10 dated), newest 2026-12-09 14:30; reject=10 | the terms forbid automated access |
 | [USCIS All News](https://www.uscis.gov/news/rss-feed/59144) (`uscis-news`) | 50 items (50 dated), newest 2026-12-22 22:50; hold=1, reject=49 | works, but mostly enforcement news; the alerts feed carries what matters to students |
 | [UK Research and Innovation — opportunities](https://www.ukri.org/opportunity/feed/) (`ukri`) | 20 items (20 dated), newest 2026-12-23 15:36; reject=20 | funding for researchers and organisations, not for students |
-| [Duolingo English Test](https://blog.englishtest.duolingo.com/rss/) (`duolingo-test`) | 15 items (15 dated), newest 2026-12-18 18:05; pass=1, reject=14 | works, but its terms page cannot be read by a machine: the owner reads it and decides |
-| [LSAC (LSAT)](https://www.lsac.org/blog.xml) (`lsac`) | 50 items (50 dated), newest 2026-12-23 03:30; expired=1, hold=6, pass=13, reject=30 | no terms about reuse were found: the owner decides |
 | [Magoosh GRE](https://magoosh.com/gre/feed/) (`magoosh-gre`) | 10 items (10 dated), newest 2026-06-16 19:30; hold=1, reject=9 | a commercial prep company (advertising), last item June 2026 |
 | [The PIE News](https://thepienews.com/feed/) (`pie-news`) | 10 items (10 dated), newest 2026-12-23 17:21; hold=5, reject=5 | the terms allow personal, non-commercial use only and forbid extraction |
 | [Study International](https://studyinternational.com/feed) (`study-international`) | 10 items (10 dated), newest 2026-12-24 08:27; hold=1, reject=9 | no terms that allow reuse were found; sponsored content is common |
@@ -66,15 +66,16 @@ writes its dates in a form the parser does not know; its items get the time they
 | Tests | IELTS, ETS (TOEFL, GRE), Pearson PTE, GMAC, College Board, ACT, Cambridge, IDP: no feed. |
 | News and blogs | ICEF Monitor, University World News, scholars4dev, Youth Opportunities: no feed advertised. ApplyBoard: HTTP 404. WENR: an empty feed. |
 
-**Consequence:** the Netherlands, Türkiye, Australia and the language tests have no active official source in
-Phase 1. Their public pages or APIs are the next step (transport `page`, PLAN.md); the terms and robots.txt
+**Consequence:** the Netherlands, Türkiye, Australia and most tests (IELTS, TOEFL, PTE, GRE) have no active
+official source in Phase 1. Their public pages or APIs are the next step (transport `page`, PLAN.md); the terms and robots.txt
 of each come first.
 
 ## Notes
 
 - **DAAD:** since 17 December 2026 every DAAD site redirects to an interim domain after an incident. The feed
   there is empty and the domain is new, so the source stays off until the original site is back.
-- **For the owner to decide:** Duolingo English Test (the feed works; its terms page cannot be read by a
-  machine) and LSAC (the feed works; no terms about reuse found).
+- **Switched on by the owner on 2026-12-24:** Duolingo English Test (its terms page cannot be read by a
+  machine) and LSAC (no terms about reuse found). Both are blogs about many things, so only headlines that
+  name the test pass (`title_names`), and only the headline, short facts and the link are posted.
 - Sites without an open licence get the headline, short quoted facts and the link; the feed's own summary is
   shown only where the licence allows it (`excerpt: true`).

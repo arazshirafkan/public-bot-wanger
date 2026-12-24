@@ -1,0 +1,57 @@
+{% extends "base.html.j2" %}
+{% block title %}{{ page.title }}{% endblock %}
+{% block body %}
+<header>
+<nav aria-label="بخش‌ها">
+{% for slug, label in pages %}
+<a href="/dashboard{{ '/' ~ slug if slug else '' }}"{% if slug == current %} aria-current="page"{% endif %}>{{ label }}</a>
+{% endfor %}
+</nav>
+<form method="post" action="/dashboard/logout"><button type="submit">خروج</button></form>
+</header>
+<main>
+<h1>{{ page.title }}</h1>
+{% if filters %}
+<p class="filters">زبان:
+{% for code, label, active in filters %}
+<a href="/dashboard/{{ current }}{{ '?scene=' ~ code if code else '' }}"{% if active %} aria-current="true"{% endif %}>{{ label }}</a>
+{% endfor %}
+</p>
+{% endif %}
+{% if page.note %}
+<p class="note">{{ page.note }}</p>
+{% endif %}
+{% if page.cards %}
+<section class="cards">
+{% for label, value in page.cards %}
+<div class="card"><span>{{ label }}</span><strong>{{ value }}</strong></div>
+{% endfor %}
+</section>
+{% endif %}
+{% for table in page.tables %}
+<section>
+<h2>{{ table.title }}</h2>
+{% if table.note %}
+<p class="note">{{ table.note }}</p>
+{% endif %}
+{% if table.rows %}
+<div class="scroll">
+<table>
+<thead><tr>{% for header in table.headers %}<th scope="col">{{ header }}</th>{% endfor %}</tr></thead>
+<tbody>
+{% for row in table.rows %}
+<tr>{% for cell in row %}<td{% if cell.cls %} class="{{ cell.cls }}"{% endif %}>{% set url = cell.href | safe_url %}{% if url %}<a href="{{ url }}" rel="noopener noreferrer nofollow" target="_blank"><bdi>{{ cell.text }}</bdi></a>{% else %}<bdi>{{ cell.text }}</bdi>{% endif %}</td>{% endfor %}</tr>
+{% endfor %}
+</tbody>
+</table>
+</div>
+{% else %}
+<p class="empty">{{ table.empty }}</p>
+{% endif %}
+</section>
+{% endfor %}
+{% for text in page.texts %}
+<section><pre class="report">{{ text }}</pre></section>
+{% endfor %}
+</main>
+{% endblock %}

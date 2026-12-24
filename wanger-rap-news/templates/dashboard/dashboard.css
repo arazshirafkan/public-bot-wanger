@@ -1,0 +1,147 @@
+/* The dashboard's only stylesheet (Phase 6, D-49): the Content-Security-Policy allows styles from
+   this file alone (no inline style, no web font, no script). Right to left; light and dark. */
+
+:root {
+  color-scheme: light dark;
+  --bg: #f6f7f9;
+  --panel: #ffffff;
+  --text: #1d2330;
+  --muted: #5d6677;
+  --line: #dde1e8;
+  --accent: #3657c9;
+  --bad: #b3261e;
+  font-family: Vazirmatn, Tahoma, "Segoe UI", system-ui, sans-serif;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #12151b;
+    --panel: #1b1f27;
+    --text: #e6e9ef;
+    --muted: #9aa3b2;
+    --line: #2c323d;
+    --accent: #8aa4ff;
+    --bad: #ff8a80;
+  }
+}
+
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  line-height: 1.7;
+  font-size: 15px;
+}
+
+header {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1rem;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0.6rem 1rem;
+  background: var(--panel);
+  border-bottom: 1px solid var(--line);
+}
+
+nav { display: flex; flex-wrap: wrap; gap: 0.25rem; }
+
+nav a, .filters a {
+  padding: 0.25rem 0.7rem;
+  border-radius: 999px;
+  color: var(--text);
+  text-decoration: none;
+}
+
+nav a[aria-current], .filters a[aria-current] {
+  background: var(--accent);
+  color: var(--panel);
+}
+
+main { max-width: 1200px; margin: 0 auto; padding: 1rem; }
+
+h1 { font-size: 1.4rem; margin: 0.5rem 0 1rem; }
+h2 { font-size: 1.1rem; margin: 1.5rem 0 0.5rem; }
+
+section {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 0.75rem 1rem;
+  margin-bottom: 1rem;
+}
+
+.cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+  gap: 0.75rem;
+  background: none;
+  border: none;
+  padding: 0;
+}
+
+.card {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 0.6rem 0.8rem;
+  display: flex;
+  flex-direction: column;
+}
+
+.card span { color: var(--muted); font-size: 0.85rem; }
+
+.scroll { overflow-x: auto; }
+
+table { border-collapse: collapse; width: 100%; }
+
+th, td {
+  text-align: right;
+  padding: 0.4rem 0.5rem;
+  border-bottom: 1px solid var(--line);
+  vertical-align: top;
+}
+
+th { color: var(--muted); font-weight: 600; white-space: nowrap; }
+
+td.code, code {
+  font-family: ui-monospace, "Cascadia Mono", Menlo, monospace;
+  direction: ltr;
+  unicode-bidi: embed;
+}
+
+td.withdrawn, td.withdrawn a { text-decoration: line-through; color: var(--muted); }
+
+a { color: var(--accent); }
+
+.note, .empty, footer { color: var(--muted); font-size: 0.9rem; }
+
+.error { color: var(--bad); font-weight: 600; }
+
+pre.report {
+  white-space: pre-wrap;
+  unicode-bidi: plaintext; /* each line takes the direction of its first letter */
+  margin: 0;
+  font-family: inherit;
+}
+
+footer { text-align: center; padding: 1rem; }
+
+.login { max-width: 420px; margin-top: 10vh; }
+
+.login form { display: flex; flex-direction: column; gap: 0.5rem; }
+
+input, button {
+  font: inherit;
+  padding: 0.5rem 0.75rem;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  color: var(--text);
+}
+
+button { cursor: pointer; background: var(--accent); color: var(--panel); border: none; }
+
+header button { padding: 0.25rem 0.8rem; }

@@ -99,7 +99,7 @@ are rejected, as the owner's scope says; single-outlet reviews, columns and podc
 **ADR-008 — Bankruptcy counts as `legal`,** so it is held; "Report: …" headlines count as `rumor_leak`.
 
 **ADR-009 — `serve` already exists in Phase 1, without the dashboard.** The deploy kit needs a service to
-run. Port 8083 is reserved; the read-only dashboard comes in Phase 5.
+run. Port 8083 is reserved; the read-only dashboard came in Phase 5 (ADR-038).
 
 **ADR-010 — Retention.** The server runs every minute, so a run that did nothing is not logged; logs go
 after 14 days and article texts after 30. Article rows stay: without their keys an old feed item
@@ -188,3 +188,26 @@ endpoints of Steam and Epic.
 **ADR-032 — The weekly post is made by rules in every language.** Names, platforms and dates from the language
 pack need no AI and no quota; the texts are stored as checked translations (`calendar_v1`) and use the same
 queues. Our own news wins: a game with another date there is left out.
+
+**ADR-033 — Breaking is a flag, not a way in.** It is set only on an item that is already approved, never on a
+rumour or a follow-up, and changes the icon, the order and the sound. Fixed caps keep it rare.
+
+**ADR-034 — Digests are per language channel, without AI.** They repeat titles that channel already published, so
+nothing new has to be checked and a language that is off changes nothing elsewhere. They use `published_posts`
+with a key of their own (`digest:daily:<date>:channel:…`) and the same claim → send → record.
+
+**ADR-035 — Quiet hours mean silence, not delay.** Waiting until morning would let news expire and would need
+a second queue per time zone; Telegram's `disable_notification` does the job.
+
+**ADR-036 — Editorial rules can only be stricter.** Actions are skip, hold and review; there is no "publish".
+Rules on the original title run before the AI (no quota spent), all rules again on the checked text. A daily
+limit never leaves out an item above the breaking threshold.
+
+**ADR-037 — Trends are computed, not stored.** Without two earlier windows of history there is no trend.
+
+**ADR-038 — The dashboard only reads.** Bearer token (16+ characters), strict CSP, port on the server's
+localhost only. Decisions stay in Telegram. Without a token it is not served, and a dashboard problem never
+stops the bot.
+
+**ADR-039 — The mother bot gets counts and ids only,** signed with HMAC, over https, never in a dry run; a
+failure is logged and ignored.

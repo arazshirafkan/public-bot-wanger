@@ -18,6 +18,7 @@ from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncEngine
 
+from wanger_gaming import PHASE
 from wanger_gaming.adapters.http.robots import RobotsChecker
 from wanger_gaming.adapters.telegram.client import TelegramError
 from wanger_gaming.ai.provider import AIProvider
@@ -28,7 +29,15 @@ from wanger_gaming.domain import admin_settings
 from wanger_gaming.domain.admin_settings import AdminState
 from wanger_gaming.domain.enums import PublishMode, RunStatus
 from wanger_gaming.domain.server import alive
-from wanger_gaming.ports import BotApi, CalendarSource, Clock, FeedFetcher, RateLimiter, RunLock
+from wanger_gaming.ports import (
+    BotApi,
+    CalendarSource,
+    Clock,
+    FeedFetcher,
+    MotherSender,
+    RateLimiter,
+    RunLock,
+)
 from wanger_gaming.services.ai_stage import BaseTextStage
 from wanger_gaming.services.budget import AICaller
 from wanger_gaming.services.calendar import CalendarService
@@ -36,6 +45,7 @@ from wanger_gaming.services.commands import CommandService
 from wanger_gaming.services.context import RunContext
 from wanger_gaming.services.dedup import DedupService
 from wanger_gaming.services.deliver import DeliveryService
+from wanger_gaming.services.digest import DigestService
 from wanger_gaming.services.inbox import InboxService
 from wanger_gaming.services.ingest import HealthSnapshot, IngestService
 from wanger_gaming.services.languages import Rules, active_languages
@@ -100,6 +110,7 @@ class Deps:
     owner_id: int | None = None
     admin_ids: frozenset[int] = frozenset()
     calendar: CalendarSource | None = None
+    mother: MotherSender | None = None
 
 
 async def seed(repos: Repositories, config: AppConfig, clock: Clock) -> dict[str, int]:
@@ -131,6 +142,7 @@ class Pipeline:
         self.base_texts = BaseTextStage(config, rules)
         self.translator = TranslateStage(config, rules)
         self.calendar = CalendarService(config, deps.calendar, rules)
+        self.digest = DigestService(config, self.publisher, deps.limiter, rules)
         self.review = ReviewService(config, self.base_texts, self.delivery, rules, self.languages)
         commands = CommandService(
             config, deps.config, self.review, deps.target, rules, self.languages
@@ -208,7 +220,35 @@ class Pipeline:
             )
             await repos.commit()
         log.info("run_finished", extra=summary.as_dict())
+        await self._tell_mother(summary)
         return summary
+
+    async def _tell_mother(self, summary: RunSummary) -> None:
+        """Counts and ids only, when something happened; a failure never stops the bot."""
+        publish, mother = summary.publish, self.deps.mother
+        sent, cards = int(publish.get("sent") or 0), int(summary.review.get("cards") or 0)
+        digests = publish.get("digests") or {}
+        if mother is None or summary.dry_run or not (sent or cards or digests or summary.errors):
+            return
+        try:
+            async with self._sessions() as session:
+                counts = await Repositories(session).articles.status_counts()
+            await mother.send(
+                "run",
+                {
+                    "phase": PHASE,
+                    "run_id": summary.run_id,
+                    "status": summary.status.value,
+                    "published": sent,
+                    "languages": publish.get("languages") or {},
+                    "review_cards": cards,
+                    "pending_review": counts.get("pending_review", 0),
+                    "digests": digests,
+                    "errors": len(summary.errors),
+                },
+            )
+        except Exception:
+            log.exception("mother_report_failed", extra={"run_id": summary.run_id})
 
     async def _stages(self, ctx: RunContext, summary: RunSummary) -> None:
         async with self._sessions() as session:
@@ -244,7 +284,7 @@ class Pipeline:
     @staticmethod
     def _idle(summary: RunSummary) -> bool:
         fetched = any("skipped" not in source for source in summary.sources.values())
-        done = any(summary.publish.get(key) for key in ("sent", "previewed", "failed", "uncertain"))
+        done = any(summary.publish.get(key) for key in ("sent", "previewed", "failed", "digests"))
         asked = summary.ai.get("calls") or summary.review
         return not (fetched or done or asked or summary.errors)
 
@@ -393,11 +433,16 @@ class Pipeline:
                 totals = {k: n + found[k] for k, n in totals.items()}
                 totals["expired"] = plain.expired
                 errors = errors + plain.errors
+        digests: dict[str, str] = {}
+        if self.ai_on:
+            async with self._sessions() as session:
+                digests = await self.digest.run(Repositories(session), ctx, target, self.languages)
         summary.publish = {
             "mode": target.mode.value,
             "channel": target.key,
             **totals,
             "languages": report.languages,
+            **({"digests": digests} if digests else {}),
         }
         for error in errors:
             ctx.error(f"publish: {error}")

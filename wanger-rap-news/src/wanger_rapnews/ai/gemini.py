@@ -32,6 +32,7 @@ from wanger_rapnews.ai.provider import (
     DuplicateOutput,
     EmbedOutput,
     EntitiesOutput,
+    FactsOutput,
     HeadlineOutput,
     RewriteOutput,
     SensitiveOutput,
@@ -192,16 +193,28 @@ class GeminiProvider:
             "verify", text, VerifyOutput, source_reliability=source or "unknown"
         )
 
-    async def embed(self, text: str) -> AICall[EmbedOutput]:
+    async def embed(
+        self, text: str, *, task: str | None = None, dimensions: int | None = None
+    ) -> AICall[EmbedOutput]:
         model = self._cfg.embedding_model
         url = f"{self._cfg.api_base}/models/{model}:embedContent"
-        body = {"model": f"models/{model}", "content": {"parts": [{"text": text}]}}
+        body: dict[str, Any] = {
+            "model": f"models/{model}",
+            "content": {"parts": [{"text": text}]},
+        }
+        if task:  # Phase 3: CLUSTERING vectors, smaller when asked (outputDimensionality)
+            body["taskType"] = task
+        if dimensions:
+            body["outputDimensionality"] = dimensions
         data = await self._post_mapped(url, body)
         try:
             vector = [float(v) for v in data["embedding"]["values"]]
         except (KeyError, TypeError, ValueError):
             raise AIFailed("gemini embedding: unexpected answer") from None
         return AICall(EmbedOutput(vector=vector), model, "embed.v1", None, None, None)
+
+    async def extract_facts(self, text: str) -> AICall[FactsOutput]:
+        return await self._call("extract_facts", text, FactsOutput)
 
     # ---------------------------------------------------------------- transport
     async def _call[T: BaseModel](

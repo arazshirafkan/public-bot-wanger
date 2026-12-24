@@ -43,6 +43,17 @@ from wanger_rapnews.storage.models import (
     TerminologyTerm,
     Translation,
 )
+from wanger_rapnews.storage.repositories_dashboard import DashboardRepo
+from wanger_rapnews.storage.repositories_intel import (
+    ArtistRepo,
+    EmbeddingRepo,
+    EventRepo,
+    LabelRepo,
+    RapRepo,
+    WorkRepo,
+)
+from wanger_rapnews.storage.repositories_review import CorrectionRepo, ReportRepo
+from wanger_rapnews.storage.repositories_routing import CopyRepo, FeedRepo, RouteRepo
 
 #: posts a newer copy is compared with (a failed post never reached the destination)
 SEEN_STATUSES = (
@@ -447,6 +458,20 @@ class PostRepo:
             .order_by(TelegramPost.published_at.desc())
             .limit(1)
         )
+
+    async def due_auto_approve(self, now: datetime, limit: int) -> list[uuid.UUID]:
+        """Phase 5 (D-42): semi-automatic posts whose moment has come (still waiting)."""
+        stmt = (
+            sa.select(TelegramPost.id)
+            .where(
+                TelegramPost.processing_status == PostStatus.PENDING_REVIEW.value,
+                TelegramPost.auto_approve_at.is_not(None),
+                TelegramPost.auto_approve_at <= now,
+            )
+            .order_by(TelegramPost.auto_approve_at)
+            .limit(limit)
+        )
+        return list((await self.s.scalars(stmt)).all())
 
 
 class PublishedRepo:
@@ -905,21 +930,31 @@ class AIRunRepo:
         self.s.add(run)
         await self.s.flush()
 
-    async def count_calls_since(self, since: datetime, provider: str) -> int:
+    async def count_calls_since(
+        self,
+        since: datetime,
+        provider: str,
+        *,
+        only: Sequence[str] = (),
+        exclude: Sequence[str] = (),
+    ) -> int:
         """Calls that reached the provider (the daily budget, D-21): not the ones refused
-        before an answer (``unavailable``, ``quota``)."""
-        return int(
-            await self.s.scalar(
-                sa.select(sa.func.count())
-                .select_from(AIRun)
-                .where(
-                    AIRun.created_at >= since,
-                    AIRun.provider == provider,
-                    AIRun.status.in_(["ok", "error", "blocked"]),
-                )
+        before an answer (``unavailable``, ``quota``). Phase 3: ``only`` / ``exclude`` count
+        some operations (the embedding model has a quota of its own)."""
+        stmt = (
+            sa.select(sa.func.count())
+            .select_from(AIRun)
+            .where(
+                AIRun.created_at >= since,
+                AIRun.provider == provider,
+                AIRun.status.in_(["ok", "error", "blocked"]),
             )
-            or 0
         )
+        if only:
+            stmt = stmt.where(AIRun.operation.in_(list(only)))
+        if exclude:
+            stmt = stmt.where(AIRun.operation.not_in(list(exclude)))
+        return int(await self.s.scalar(stmt) or 0)
 
     async def for_article(self, article_id: uuid.UUID, limit: int = 50) -> list[AIRun]:
         stmt = (
@@ -1372,6 +1407,20 @@ class ArticleRepo:
             .limit(1)
         )
 
+    async def due_auto_approve(self, now: datetime, limit: int) -> list[uuid.UUID]:
+        """Phase 5 (D-42): semi-automatic articles whose moment has come (still waiting)."""
+        stmt = (
+            sa.select(Article.id)
+            .where(
+                Article.status == ArticleStatus.PENDING_REVIEW.value,
+                Article.auto_approve_at.is_not(None),
+                Article.auto_approve_at <= now,
+            )
+            .order_by(Article.auto_approve_at)
+            .limit(limit)
+        )
+        return list((await self.s.scalars(stmt)).all())
+
 
 class AITextRepo:
     """``translations`` and ``summaries``: every AI text with its model and prompt (D-24)."""
@@ -1474,6 +1523,23 @@ class Repos:
         self.articles = ArticleRepo(session)
         self.ai_texts = AITextRepo(session)
         self.terms = TerminologyRepo(session)
+        # Phase 3 (repositories_intel.py)
+        self.artists = ArtistRepo(session)
+        self.labels = LabelRepo(session)
+        self.works = WorkRepo(session)
+        self.events = EventRepo(session)
+        self.embeddings = EmbeddingRepo(session)
+        # Phase 4
+        self.rap = RapRepo(session)
+        # Phase 5 (repositories_review.py)
+        self.corrections = CorrectionRepo(session)
+        self.reports = ReportRepo(session)
+        # Phase 6 (repositories_routing.py)
+        self.routes = RouteRepo(session)
+        self.copies = CopyRepo(session)
+        self.feed = FeedRepo(session)
+        # Phase 6: the web dashboard's read-only queries (repositories_dashboard.py, D-49)
+        self.dashboard = DashboardRepo(session)
 
     async def flush(self) -> None:
         await self.session.flush()

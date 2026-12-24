@@ -6,7 +6,7 @@
 | 2 | AI, verified English base text, multi-language engine, human review, glossary of game names | **done** (2026-12-23) |
 | 3 | story clustering, several sources, contradictions, claims/evidence, release-date history | **done** (2026-12-23) |
 | 4 | free games and big sales, release calendar (free, permitted APIs only) | **done** (2026-12-24) |
-| 5 | breaking, trends, digests, editorial rules, statistics, dashboard, always-on server, mother bot | not started |
+| 5 | breaking, trends, digests, editorial rules, statistics, dashboard, always-on server, mother bot | **done** (2026-12-24) |
 
 A phase starts only when the owner says so.
 
@@ -70,10 +70,25 @@ that need a text (93 `publish`, 12 `held`).
 - **Weekly post:** Mondays from 08:00 UTC, up to 12 games of the next 7 days, in every language that is on,
   without AI. A game whose date differs in our own news is left out.
 
+## Phase 5 — what exists
+
+- **Breaking:** `articles.breaking_at` (migration 0005), set on approval (rules or human). 🚨, first in the
+  queues, with sound at night. Thresholds and caps: `config/pipeline.yaml` → `breaking`.
+- **Trends:** distinct stories of a day or week against the usual rate of 14 days; `/trends`, dashboard, digests.
+- **Digests:** daily 21:00, Sunday 19:00, local time of each language; titles and links of the channel's own posts.
+- **Editorial rules and daily limits:** `config/editorial.yaml`, `/rules`. They only make the bot stricter.
+- **Quiet hours:** silent posts from 23:00 to 08:00 local time.
+- `/stats [days]`, the read-only dashboard (`serve`, port 8083 of the server's localhost), the signed mother webhook.
+- The server itself is **off** until the owner adds `wanger-gaming` to `COMPOSE_PROFILES`.
+
 Thresholds of Phase 3: `config/pipeline.yaml` → `stories`, chosen on 17 real pairs in
 `tests/fixtures/story_pairs.yaml` and looked over on 430 live items of 2026-12-23.
 
 ## Known limits
+
+- The breaking and trend thresholds were chosen without real traffic; judge them on the test channel.
+- No mother bot exists yet; the webhook was tested only against a fake receiver.
+- The owner's server was not reachable from the build machine: its free memory is unknown.
 
 - Matching is lexical, on the English texts. Two outlets that describe one event with few common words
   stay two stories (two posts); a wrong merge is undone with `/split N`.

@@ -34,7 +34,13 @@ from wanger_rapnews.bot.notify import Notifier
 from wanger_rapnews.config.models import AppConfig
 from wanger_rapnews.core.telegram_html import esc
 from wanger_rapnews.destinations import active_scenes
-from wanger_rapnews.enums import ArticleOrigin, ArticleStatus, JobKind, SourceKind
+from wanger_rapnews.enums import (
+    INTEL_JOB_KINDS,
+    ArticleOrigin,
+    ArticleStatus,
+    JobKind,
+    SourceKind,
+)
 from wanger_rapnews.ports import WORK_TOPIC, Clock, WakeBus
 from wanger_rapnews.processing.articles import enqueue_article, is_manual
 from wanger_rapnews.scheduler.scheduler import parse_moment
@@ -188,6 +194,9 @@ class Collector:
         self._sleep = sleep
         self._monotonic = monotonic
         self._policy = policy_of(cfg.pipeline.sources.url_policy)
+        #: Phase 4+: periodic steps of the scheduler role (trending snapshots, reports), each
+        #: due by its own clock; one failing never stops the cycle (set by runtime.py)
+        self.steps: list[tuple[str, Callable[[], Awaitable[Any]]]] = []
 
     # ---------------------------------------------------------------- the cycle
     async def _extend(self) -> bool:
@@ -205,6 +214,15 @@ class Collector:
         try:
             out["sources"] = await self.fetch_due(deadline)
             out["articles"] = await self.process_due(deadline)
+            out["intel"] = await self.process_intel(deadline)
+            for name, step in self.steps:
+                if self._monotonic() >= deadline:
+                    break
+                try:
+                    out[name] = await step()
+                except Exception:  # a report or a snapshot never stops the collector
+                    log.exception("collector step %s failed", name)
+                    out[name] = "error"
         finally:
             async with self._db.tx() as repos:
                 await repos.locks.release(COLLECTOR_LOCK, self._id)
@@ -246,6 +264,20 @@ class Collector:
             done = await self._runner.run_due(
                 1, kinds=[JobKind.ARTICLE.value], before_each=self._extend
             )
+            if not done:
+                break
+            counts.update(done)
+        return dict(counts)
+
+    async def process_intel(self, deadline: float) -> dict[str, int]:
+        """Phase 3: facts (one AI call each) and status edits, one at a time — a slow AI
+        never delays a channel post (D-22)."""
+        counts: Counter[str] = Counter()
+        kinds = sorted(INTEL_JOB_KINDS)
+        for _ in range(self._cfg.pipeline.intelligence.intel_jobs_per_tick):
+            if self._monotonic() >= deadline:
+                break
+            done = await self._runner.run_due(1, kinds=kinds, before_each=self._extend)
             if not done:
                 break
             counts.update(done)

@@ -4,18 +4,20 @@
 from __future__ import annotations
 
 import re
-from typing import Literal
+from typing import Any, Literal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from wanger_rapnews.enums import (
+    SENSITIVE_CATEGORIES,
     CaptionOverflow,
     Category,
     EditBehavior,
     EditFallback,
     Mode,
     Reliability,
+    ReviewLevel,
     SourceScope,
     Verification,
 )
@@ -23,6 +25,24 @@ from wanger_rapnews.enums import (
 
 class _Strict(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
+
+
+#: a time of day, 24 hours (Phase 5: the daily brief, the weekly report)
+TIME_OF_DAY = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
+
+
+def time_of_day(value: str, what: str) -> str:
+    if not TIME_OF_DAY.match(value):
+        raise ValueError(f"{what}: a time is HH:MM (24 hours), not {value!r}")
+    return value
+
+
+def time_zone(value: str, what: str) -> str:
+    try:
+        ZoneInfo(value)
+    except (ZoneInfoNotFoundError, ValueError):
+        raise ValueError(f"{what}: unknown time zone {value!r}") from None
+    return value
 
 
 class TelegramConfig(_Strict):
@@ -104,6 +124,36 @@ class ReviewConfig(_Strict):
     max_cards_per_cycle: int = Field(10, ge=0)
     preview_chars: int = Field(900, ge=100, le=3500)
     pending_list_limit: int = Field(10, ge=1, le=50)
+    # ---- Phase 5 (D-42): the review level of each category
+    #: automatic: published at once when nothing else needs a human; semi: the admins get the
+    #: card and it is published after ``semi_delay_minutes`` unless one rejects it; manual:
+    #: waits for an admin's ✅. An item of several categories gets the strictest level, and
+    #: every other reason (sensitive, low scores, the post-check …) applies at any level.
+    #: /review changes a level at runtime (stored in ``settings``, which wins).
+    default_level: ReviewLevel = ReviewLevel.AUTOMATIC
+    levels: dict[Category, ReviewLevel] = Field(default_factory=dict)
+    semi_delay_minutes: int = Field(30, ge=1, le=1440)
+    #: how many due semi-automatic items one worker cycle approves
+    semi_per_cycle: int = Field(20, ge=1, le=200)
+    #: the AI's categories (its classify answer) count too: they can only make review stricter
+    ai_categories: bool = True
+
+    @field_validator("levels")
+    @classmethod
+    def _sensitive_stay_manual(
+        cls, value: dict[Category, ReviewLevel]
+    ) -> dict[Category, ReviewLevel]:
+        lowered = sorted(
+            c.value
+            for c, level in value.items()
+            if c in SENSITIVE_CATEGORIES and level is not ReviewLevel.MANUAL
+        )
+        if lowered:
+            raise ValueError(
+                f"review.levels: {', '.join(lowered)} are sensitive news (golden rule 8): "
+                "always manual"
+            )
+        return value
 
 
 class WorkerConfig(_Strict):
@@ -245,6 +295,8 @@ class TemplatesConfig(_Strict):
     #: attribution (📰 source, 🔗 link to the article, CTA)
     article: str = "article.fa.html.j2"
     article_attribution: str = "article_attribution.fa.html.j2"
+    #: Phase 5 (D-44): the daily brief
+    daily: str = "daily.fa.html.j2"
 
 
 # ------------------------------------------------------------------ Phase 2: public sources
@@ -381,6 +433,384 @@ class RelevanceConfig(_Strict):
     unsure_without_ai: Literal["ignore", "review"] = "ignore"
 
 
+class IntelligenceConfig(_Strict):
+    """Phase 3 (spec §11; docs/DECISIONS.md D-29 … D-35): events (= story clusters), semantic
+    duplicates, entities, claims and the six-state status line. Conservative by design: a
+    wrong merge hides news, so a match needs meaning AND names or time AND (when both items
+    have rule categories) a shared category."""
+
+    enabled: bool = True
+    # ---- embeddings (the AI provider's embedding model, ``ai.embedding_model``)
+    embed: bool = True
+    #: smaller vectors keep a free-tier database small (Gemini supports 768 / 1536 / 3072)
+    embedding_dimensions: int = Field(768, ge=16, le=3072)
+    embedding_task: Literal["CLUSTERING", "SEMANTIC_SIMILARITY"] = "CLUSTERING"
+    #: the start of the item (headline + text) that is embedded, in its own language
+    embed_text_chars: int = Field(1500, ge=100)
+    #: the embedding model has its own quota: counted apart from ``ai.max_calls_per_day``
+    max_embeddings_per_day: int = Field(1000, ge=0)
+    # ---- same event (D-29): recent events of the item's scene are compared with it
+    window_hours: float = Field(72, gt=0)
+    max_candidates: int = Field(300, ge=10)
+    #: same event when cosine >= min_cosine AND (cosine >= strong_cosine OR shared names)
+    min_cosine: float = Field(0.86, gt=0, le=1)
+    strong_cosine: float = Field(0.93, gt=0, le=1)
+    min_name_overlap: float = Field(0.25, ge=0, le=1)
+    #: closer than this in time counts fully; farther, less, until window_hours
+    time_full_hours: float = Field(12, gt=0)
+    #: two items with rule categories but none in common are never one event
+    require_shared_category: bool = True
+    score_weights: dict[str, float] = Field(
+        default_factory=lambda: {"cosine": 0.7, "names": 0.2, "time": 0.1}
+    )
+    # ---- entities and claims (D-32, D-34): one AI call per item that joined an event
+    facts: bool = True
+    #: also for semantic duplicates (their claims confirm or contradict the lead's)
+    facts_for_duplicates: bool = True
+    facts_text_chars: int = Field(4000, ge=500)
+    max_claims: int = Field(12, ge=1, le=40)
+    max_entities: int = Field(15, ge=1, le=50)
+    facts_retry_minutes: float = Field(30, gt=0)
+    facts_max_attempts: int = Field(4, ge=1, le=20)
+    #: intel jobs (facts, status edits) the collector runs per cycle (scheduler role, D-22)
+    intel_jobs_per_tick: int = Field(10, ge=1, le=200)
+    #: AI-found names that are not in the registry become candidate artists / labels (shown in
+    #: /artists as «پیشنهادی»; never facts about a person, golden rule 9)
+    auto_candidates: bool = True
+    # ---- verification (D-33)
+    #: «تأییدشده»: this many independent origins of at least this reliability
+    confirm_min_origins: int = Field(2, ge=2, le=10)
+    confirm_min_reliability: Reliability = Reliability.MEDIUM
+    #: two texts this close (SimHash bits) are one origin (a copied / syndicated text)
+    syndication_max_distance: int = Field(3, ge=0, le=32)
+    #: a published line that became stronger (e.g. «گزارش» → «تأییدشده») is edited in place
+    edit_status_on_upgrade: bool = True
+    #: the six states' marks after the label (🟢 🔵 🟡 🟠 🔴 ⚠️)
+    status_icons: bool = True
+    # ---- admin views
+    events_list_limit: int = Field(15, ge=1, le=50)
+    artists_list_limit: int = Field(25, ge=1, le=100)
+
+    @model_validator(mode="after")
+    def _cosines(self) -> IntelligenceConfig:
+        if self.strong_cosine < self.min_cosine:
+            raise ValueError("intelligence.strong_cosine must be >= min_cosine")
+        if self.time_full_hours >= self.window_hours:
+            raise ValueError("intelligence.time_full_hours must be < window_hours")
+        return self
+
+
+def _category_keys(values: dict[str, Any], what: str) -> None:
+    known = {c.value for c in Category}
+    unknown = sorted(set(values) - known)
+    if unknown:
+        raise ValueError(f"{what}: unknown categories {', '.join(unknown)}")
+
+
+_LINES = {v.value for v in Verification}
+
+
+class ImportanceConfig(_Strict):
+    """Phase 4 (spec §11; docs/DECISIONS.md D-37): an event's importance, 0–100, as the
+    weighted mean of its signals (each 0–100). It orders news and gates breaking news; the
+    artist's ``news_priority_score`` is a news priority only, never a measure of artistic
+    worth. A signal that is missing (no AI score) leaves the mean instead of counting as 0."""
+
+    enabled: bool = True
+    weights: dict[str, float] = Field(
+        default_factory=lambda: {
+            "category": 30.0,
+            "artist": 25.0,
+            "sources": 15.0,
+            "verification": 15.0,
+            "source_priority": 5.0,
+            "ai": 10.0,
+        }
+    )
+    #: per rule category (0–100); an event takes its highest
+    category_scores: dict[str, int] = Field(default_factory=dict)
+    default_category_score: int = Field(20, ge=0, le=100)
+    #: when no verified, active artist is linked (a candidate never raises importance)
+    default_artist_priority: int = Field(30, ge=0, le=100)
+    #: this many independent origins give the full "sources" signal
+    sources_full: int = Field(4, ge=1, le=50)
+    verification_scores: dict[str, int] = Field(
+        default_factory=lambda: {
+            "official": 100,
+            "confirmed": 90,
+            "reported": 60,
+            "conflicting": 40,
+            "rumor": 20,
+            "unverified": 10,
+        }
+    )
+
+    @model_validator(mode="after")
+    def _check(self) -> ImportanceConfig:
+        allowed = {"category", "artist", "sources", "verification", "source_priority", "ai"}
+        unknown = sorted(set(self.weights) - allowed)
+        if unknown:
+            raise ValueError(f"importance.weights: unknown signals {', '.join(unknown)}")
+        if any(w < 0 for w in self.weights.values()) or not any(self.weights.values()):
+            raise ValueError("importance.weights: non-negative, and at least one above 0")
+        _category_keys(self.category_scores, "importance.category_scores")
+        if any(not 0 <= v <= 100 for v in self.category_scores.values()):
+            raise ValueError("importance.category_scores: 0–100")
+        if set(self.verification_scores) - _LINES or any(
+            not 0 <= v <= 100 for v in self.verification_scores.values()
+        ):
+            raise ValueError("importance.verification_scores: the six states, 0–100")
+        return self
+
+
+class BreakingConfig(_Strict):
+    """Phase 4 (D-38): «🚨 خبر فوری». Only an important, fresh event whose line is strong
+    enough (never a rumour or a single unconfirmed report: golden rule 1), at most so many an
+    hour and a day per channel language."""
+
+    enabled: bool = True
+    min_importance: int = Field(75, ge=0, le=100)
+    lines: list[Verification] = Field(
+        default_factory=lambda: [Verification.OFFICIAL, Verification.CONFIRMED]
+    )
+    #: empty: any category
+    categories: list[str] = Field(default_factory=list)
+    max_age_minutes: float = Field(180, gt=0)
+    max_per_hour: int = Field(2, ge=0)
+    max_per_day: int = Field(6, ge=0)
+    #: an event that becomes breaking after its post went out gets «🚨» in place (an edit)
+    edit_published: bool = True
+
+    @model_validator(mode="after")
+    def _check(self) -> BreakingConfig:
+        _category_keys(dict.fromkeys(self.categories, 0), "breaking.categories")
+        bad = {Verification.RUMOR, Verification.UNVERIFIED, Verification.CONFLICTING}
+        if bad & set(self.lines):
+            raise ValueError("breaking.lines: a rumour or an unverified / conflicting event")
+        return self
+
+
+class TrendingConfig(_Strict):
+    """Phase 4 (D-39): names (artists, works, labels) talked about much more in the window than
+    in the baseline before it. Counted in independent origins of the events naming them."""
+
+    enabled: bool = True
+    window_hours: float = Field(6, gt=0, le=168)
+    baseline_days: float = Field(7, gt=0, le=60)
+    min_mentions: int = Field(3, ge=1)
+    min_ratio: float = Field(2.0, ge=1)
+    max_topics: int = Field(10, ge=1, le=50)
+    #: the collector stores a snapshot (``trending_topics``) this often
+    snapshot_minutes: float = Field(60, ge=5)
+    keep_days: int = Field(30, ge=1)
+
+    @model_validator(mode="after")
+    def _check(self) -> TrendingConfig:
+        if self.window_hours >= self.baseline_days * 24:
+            raise ValueError("trending.window_hours must be shorter than baseline_days")
+        return self
+
+
+class ReleasesConfig(_Strict):
+    """Phase 4 (D-40): release intelligence. A field (date, featured artists, producers, label,
+    platforms) is taken only from a sentence of the source that names the work; its status
+    follows the same rules as a claim's. A link's host names a platform."""
+
+    enabled: bool = True
+    #: host (or its parent domain) of a link → platform
+    platform_hosts: dict[str, str] = Field(
+        default_factory=lambda: {
+            "spotify.com": "Spotify",
+            "music.apple.com": "Apple Music",
+            "itunes.apple.com": "Apple Music",
+            "youtube.com": "YouTube",
+            "youtu.be": "YouTube",
+            "music.youtube.com": "YouTube Music",
+            "soundcloud.com": "SoundCloud",
+            "radiojavan.com": "Radio Javan",
+            "rj.app": "Radio Javan",
+            "deezer.com": "Deezer",
+            "tidal.com": "Tidal",
+            "music.yandex.ru": "Yandex Music",
+            "music.yandex.com": "Yandex Music",
+            "vk.com": "VK",
+            "zvuk.com": "Zvuk",
+            "bandcamp.com": "Bandcamp",
+        }
+    )
+    #: a platform as written in a text (lower case) → its name
+    platform_names: dict[str, str] = Field(
+        default_factory=lambda: {
+            "spotify": "Spotify",
+            "اسپاتیفای": "Spotify",
+            "спотифай": "Spotify",
+            "apple music": "Apple Music",
+            "اپل موزیک": "Apple Music",
+            "youtube": "YouTube",
+            "یوتیوب": "YouTube",
+            "ютуб": "YouTube",
+            "soundcloud": "SoundCloud",
+            "ساندکلاد": "SoundCloud",
+            "radio javan": "Radio Javan",
+            "رادیو جوان": "Radio Javan",
+            "رادیوجوان": "Radio Javan",
+            "deezer": "Deezer",
+            "tidal": "Tidal",
+            "яндекс музыка": "Yandex Music",
+            "yandex music": "Yandex Music",
+            "вк": "VK",
+            "звук": "Zvuk",
+            "bandcamp": "Bandcamp",
+        }
+    )
+    releases_list_limit: int = Field(15, ge=1, le=50)
+
+
+class DissesConfig(_Strict):
+    """Phase 4 (D-41): a diss or a beef exists only where a source SAYS so (a claim of kind
+    diss / beef with its verbatim quote) — never from similar texts or a guess. It is «تأییدشده»
+    only when that claim's line is in ``confirm_lines``; otherwise «تأییدنشده» (Unconfirmed)."""
+
+    enabled: bool = True
+    confirm_lines: list[Verification] = Field(
+        default_factory=lambda: [Verification.OFFICIAL, Verification.CONFIRMED]
+    )
+    list_limit: int = Field(15, ge=1, le=50)
+
+    @model_validator(mode="after")
+    def _check(self) -> DissesConfig:
+        bad = {Verification.RUMOR, Verification.UNVERIFIED, Verification.CONFLICTING}
+        if bad & set(self.confirm_lines):
+            raise ValueError("disses.confirm_lines: only official / confirmed / reported")
+        return self
+
+
+# ------------------------------------------------------------------ Phase 5 (D-43 … D-46)
+
+
+class CorrectionsConfig(_Strict):
+    """``/correct`` (D-43): edit, delete or a «⚠️ اصلاح خبر» note."""
+
+    #: Telegram deletes a message only within 48 hours of sending it (Bot API deleteMessage):
+    #: an older one gets a withdrawal note instead — never more than 48
+    delete_max_hours: float = Field(48, gt=0, le=48)
+    #: the admin's text (an edit or a note)
+    max_text_chars: int = Field(3000, ge=50, le=3500)
+    list_limit: int = Field(10, ge=1, le=50)
+
+
+class DailyConfig(_Strict):
+    """The daily brief «🎤 Wanger Persian Rap Daily» (D-44): one message a day in every
+    channel, at ``time`` in the channel's time zone (languages.yaml ``timezone``). Only news
+    the channel already published, with its status and source; no AI."""
+
+    enabled: bool = True
+    time: str = "21:00"
+    #: fewer news than this since the last brief: no brief that day
+    min_items: int = Field(3, ge=1, le=20)
+    max_items: int = Field(10, ge=1, le=20)
+    #: the brief lists what the channel published since its last brief, at most this far back
+    window_hours: float = Field(24, gt=0, le=48)
+    headline_chars: int = Field(90, ge=30, le=200)
+
+    @field_validator("time")
+    @classmethod
+    def _time(cls, value: str) -> str:
+        return time_of_day(value, "daily.time")
+
+    @model_validator(mode="after")
+    def _items(self) -> DailyConfig:
+        if self.min_items > self.max_items:
+            raise ValueError("daily.min_items must not exceed daily.max_items")
+        return self
+
+
+class WeeklyConfig(_Strict):
+    """The weekly report (D-45): to the admins only, never to a channel. Its day and time are in
+    the admins' time zone: the default language's ``timezone`` (languages.yaml)."""
+
+    enabled: bool = True
+    #: ISO weekday: 1 = Monday … 5 = Friday … 7 = Sunday
+    weekday: int = Field(5, ge=1, le=7)
+    time: str = "20:00"
+    #: how many events, artists and sources each list shows
+    top: int = Field(5, ge=1, le=20)
+
+    @field_validator("time")
+    @classmethod
+    def _time(cls, value: str) -> str:
+        return time_of_day(value, "weekly.time")
+
+
+class AnalyticsConfig(_Strict):
+    """``/analytics [days]`` (D-46)."""
+
+    default_days: int = Field(7, ge=1, le=365)
+    max_days: int = Field(90, ge=1, le=365)
+    top: int = Field(10, ge=1, le=30)
+
+
+class SourceHealthConfig(_Strict):
+    """``/sourcehealth`` (D-46): every source channel and site."""
+
+    window_days: int = Field(7, ge=1, le=90)
+    #: this many failed reads of a site in a row: «⚠️»
+    failure_streak: int = Field(3, ge=1, le=50)
+    #: nothing new for this many days: «💤»
+    silent_days: float = Field(7, gt=0, le=90)
+    list_limit: int = Field(30, ge=5, le=200)
+
+
+class RoutingConfig(_Strict):
+    """Phase 6 (D-47, D-48): copies of published news in routed channels — the ``routes``
+    scheduler step."""
+
+    enabled: bool = True
+    #: only news published in the last this many hours gets a copy (a new rule or a rule change
+    #: never floods a channel with old news); an item that becomes breaking later in this
+    #: window gets its copy then
+    window_hours: float = Field(24, gt=0, le=168)
+    #: candidates read per route and tick, copies made or sent per tick (each translation is
+    #: a few AI calls)
+    candidates_per_route: int = Field(200, ge=10, le=2000)
+    per_tick: int = Field(5, ge=1, le=100)
+    #: a copy that cannot be made (no AI, Telegram refused) is tried this many times, this
+    #: many minutes apart, then skipped / failed (the admins are told)
+    max_attempts: int = Field(5, ge=1, le=50)
+    retry_minutes: float = Field(10, gt=0, le=1440)
+    #: sent copies follow their news this long: withdrawals, edits, «📌», «🚨», notes
+    #: (deleting is possible for 48 hours only — after that a withdrawal note)
+    sync_hours: float = Field(48, gt=0, le=168)
+    sync_per_tick: int = Field(50, ge=1, le=1000)
+    list_limit: int = Field(30, ge=5, le=200)
+
+
+class DashboardConfig(_Strict):
+    """Phase 6 (D-49): the read-only web dashboard (needs WANGER_RAPNEWS_DASHBOARD_TOKEN)."""
+
+    enabled: bool = True
+    session_hours: float = Field(12, gt=0, le=168)
+    #: this many failed logins from one address in ``lockout_minutes``: 429 until it ends
+    max_failures: int = Field(5, ge=1, le=100)
+    lockout_minutes: float = Field(15, gt=0, le=1440)
+    #: the session cookie is Secure (HTTPS, or http://localhost through an SSH tunnel)
+    secure_cookie: bool = True
+    page_size: int = Field(50, ge=10, le=500)
+
+
+class MotherConfig(_Strict):
+    """Phase 6 (D-50): events for the Wanger ecosystem's mother bot (needs
+    WANGER_RAPNEWS_MOTHER_URL and WANGER_RAPNEWS_MOTHER_SECRET)."""
+
+    batch_size: int = Field(50, ge=1, le=500)
+    #: rows younger than this wait (a send may still be in flight)
+    settle_seconds: float = Field(120, ge=0, le=3600)
+    timeout_seconds: float = Field(10, gt=0, le=60)
+    #: after a failed delivery: wait this long, doubled each time up to the maximum
+    backoff_seconds: float = Field(60, gt=0, le=3600)
+    max_backoff_seconds: float = Field(3600, gt=0, le=86400)
+
+
 class PipelineConfig(_Strict):
     telegram: TelegramConfig = Field(default_factory=TelegramConfig)
     albums: AlbumConfig = Field(default_factory=AlbumConfig)
@@ -397,6 +827,23 @@ class PipelineConfig(_Strict):
     sources: SourcesConfig = Field(default_factory=SourcesConfig)
     articles: ArticlesConfig = Field(default_factory=ArticlesConfig)
     relevance: RelevanceConfig = Field(default_factory=RelevanceConfig)
+    intelligence: IntelligenceConfig = Field(default_factory=IntelligenceConfig)
+    # ---- Phase 4 (spec §11): rap-specific
+    importance: ImportanceConfig = Field(default_factory=ImportanceConfig)
+    breaking: BreakingConfig = Field(default_factory=BreakingConfig)
+    trending: TrendingConfig = Field(default_factory=TrendingConfig)
+    releases: ReleasesConfig = Field(default_factory=ReleasesConfig)
+    disses: DissesConfig = Field(default_factory=DissesConfig)
+    # ---- Phase 5 (spec §11): review, corrections, reports
+    corrections: CorrectionsConfig = Field(default_factory=CorrectionsConfig)
+    daily: DailyConfig = Field(default_factory=DailyConfig)
+    weekly: WeeklyConfig = Field(default_factory=WeeklyConfig)
+    analytics: AnalyticsConfig = Field(default_factory=AnalyticsConfig)
+    source_health: SourceHealthConfig = Field(default_factory=SourceHealthConfig)
+    # ---- Phase 6 (spec §11): routed channels, the dashboard, the mother bot
+    routing: RoutingConfig = Field(default_factory=RoutingConfig)
+    dashboard: DashboardConfig = Field(default_factory=DashboardConfig)
+    mother: MotherConfig = Field(default_factory=MotherConfig)
 
 
 class SensitiveTopic(_Strict):
@@ -453,6 +900,29 @@ class LanguagePack(_Strict):
     #: stage names in any script; a match counts as topic AND context. Empty until the owner
     #: fills it: a common word as a name would let unrelated news through
     artists: list[str] = Field(default_factory=list)
+    # ---- Phase 5 (D-43, D-44)
+    #: the daily brief's title
+    daily_title: str = Field("🎤 Wanger Rap Daily", min_length=3, max_length=80)
+    #: the channel's time zone: the daily brief goes out at daily.time there
+    timezone: str = "UTC"
+    #: the brief's date: "jalali" (the Persian calendar, Persian digits) or "gregorian"
+    calendar: Literal["jalali", "gregorian"] = "gregorian"
+    #: the twelve month names of a gregorian date (none: 2026-12-23)
+    months: list[str] = Field(default_factory=list)
+    #: /correct <id> delete, when Telegram no longer deletes the message: the note's text
+    withdrawn: str | None = Field(None, min_length=3, max_length=300)
+
+    @field_validator("timezone")
+    @classmethod
+    def _zone(cls, value: str) -> str:
+        return time_zone(value, "languages: timezone")
+
+    @field_validator("months")
+    @classmethod
+    def _twelve(cls, value: list[str]) -> list[str]:
+        if value and (len(value) != 12 or any(not m.strip() or len(m) > 30 for m in value)):
+            raise ValueError("languages: months needs all twelve names (1–30 characters)")
+        return value
 
     @field_validator("status")
     @classmethod
@@ -479,6 +949,10 @@ def persian_pack() -> LanguagePack:
         test_message="🧪 پیام آزمایشی ربات اخبار رپ فارسی — این یک خبر واقعی نیست.",
         test_source="کانال منبع (آزمایشی)",
         context=list(PERSIAN_CONTEXT),
+        daily_title="🎤 Wanger Persian Rap Daily",
+        timezone="Asia/Tehran",
+        calendar="jalali",
+        withdrawn="این خبر از سوی کانال پس گرفته شد.",
     )
 
 

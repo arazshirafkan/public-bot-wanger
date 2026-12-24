@@ -7,6 +7,7 @@ from dataclasses import dataclass
 
 from wanger_gaming.config.models import NEVER_AUTO_BELOW, EditorialFile
 from wanger_gaming.domain.enums import ALWAYS_SENSITIVE, ArticleStatus, EventType
+from wanger_gaming.domain.rules import Verdict
 
 
 @dataclass(frozen=True, slots=True)
@@ -47,6 +48,7 @@ def route(
     confidence: int,
     importance: int,
     story_notes: Sequence[str] = (),
+    rule: Verdict | None = None,
 ) -> Route:
     review = ArticleStatus.PENDING_REVIEW
     if not guard_passed:
@@ -59,6 +61,10 @@ def route(
         return Route(review, story_notes[0])
     if confidence < NEVER_AUTO_BELOW:
         return Route(review, "low_confidence")
+    if rule is not None and rule.action == "review":
+        return Route(review, f"rule:{rule.rule}")
+    if rule is not None and rule.action == "hold":
+        return Route(ArticleStatus.HELD, f"rule:{rule.rule}")
     mode = editorial.mode_for(event)
     if mode == "manual":
         return Route(ArticleStatus.HELD, "manual_mode")
@@ -83,6 +89,8 @@ REASONS_FA = {
     "known_rumor": "این ماجرا تا حالا شایعه بوده و منبع رسمی تأییدش نکرده",
     "story_rejected": "همین ماجرا قبلاً رد شده",
     "split": "جدا شده از یک ماجرای دیگر",
+    "rule": "قاعدهٔ شما",
+    "daily_limit": "سقف روزانهٔ این نوع خبر",
     "ai_failed": "AI متن مبنا را نساخت",
 }
 EVENT_FA = {
