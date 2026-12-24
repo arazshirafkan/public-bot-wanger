@@ -338,3 +338,30 @@ source_health:                   # D-46: /sourcehealth
   failure_streak: 3              # failed reads of a site in a row → ⚠️
   silent_days: 7                 # nothing new for this long → 💤
   list_limit: 30
+
+# ---- Phase 6 (spec §11): routed channels, multilingual copies, the dashboard, the mother bot
+routing:                         # D-47, D-48: copies of published news in routed channels
+  enabled: true
+  window_hours: 24               # only news of the last 24 h gets a copy (never a flood of old news)
+  candidates_per_route: 200
+  per_tick: 5                    # copies made / sent per scheduler tick (a translation = a few AI calls)
+  max_attempts: 5                # then skipped (no AI) / failed (Telegram refused); the admins are told
+  retry_minutes: 10
+  sync_hours: 48                 # copies follow their news this long (withdrawal, edits, 📌, 🚨, notes)
+  sync_per_tick: 50
+  list_limit: 30
+
+dashboard:                       # D-49: read-only pages at /dashboard (needs WANGER_RAPNEWS_DASHBOARD_TOKEN)
+  enabled: true
+  session_hours: 12
+  max_failures: 5                # failed logins from one address …
+  lockout_minutes: 15            # … in this window → 429 until it ends
+  secure_cookie: true            # HTTPS, or http://localhost through an SSH tunnel
+  page_size: 50
+
+mother:                          # D-50: events for the mother bot (needs WANGER_RAPNEWS_MOTHER_URL + _SECRET)
+  batch_size: 50
+  settle_seconds: 120            # a row this young may still be sending: wait
+  timeout_seconds: 10
+  backoff_seconds: 60            # after a failure; doubled up to the maximum
+  max_backoff_seconds: 3600

@@ -94,6 +94,8 @@ class SendKind(StrEnum):
     CORRECTION = "correction"
     ARTICLE = "article"  # Phase 2: a public-source item (headline + summary + excerpt + link)
     DAILY = "daily"  # Phase 5: the daily brief of one channel («🎤 Wanger Persian Rap Daily»)
+    #: Phase 6 (D-47): a copy of published news in a routed channel (``route:<chat>:<item>``)
+    ROUTED = "routed"
 
 
 class JobKind(StrEnum):
@@ -456,3 +458,29 @@ class CorrectionStatus(StrEnum):
     DONE = "done"  # done as asked
     FALLBACK = "fallback"  # not possible as asked: the configured fallback was used
     FAILED = "failed"  # neither worked (the admins were told)
+
+
+class CopyStatus(StrEnum):
+    """``route_copies.status`` (Phase 6, D-47, D-48): one copy of one item in one routed
+    channel."""
+
+    PENDING = "pending"  # to be made (a translation) or sent / edited by the routes step
+    REVIEW = "review"  # a translation waits for an admin's ✅ (golden rule 8)
+    SENT = "sent"  # the channel shows it
+    UNCERTAIN = "uncertain"  # Telegram's answer was lost: never sent again (golden rule 6)
+    SKIPPED = "skipped"  # never sent: no AI after every attempt, nothing to publish, …
+    REJECTED = "rejected"  # an admin said no
+    FAILED = "failed"  # Telegram refused it after every attempt
+    WITHDRAWN = "withdrawn"  # its news was withdrawn (/correct … delete): removed here too
+
+
+#: a copy that is done with (nothing more is sent for it, except a withdrawal of a sent one)
+COPY_FINAL_STATUSES = frozenset(
+    {
+        CopyStatus.UNCERTAIN.value,
+        CopyStatus.SKIPPED.value,
+        CopyStatus.REJECTED.value,
+        CopyStatus.FAILED.value,
+        CopyStatus.WITHDRAWN.value,
+    }
+)

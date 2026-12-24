@@ -30,6 +30,7 @@ from wanger_rapnews.enums import (
     ChannelRole,
     ClaimKind,
     ClaimSlot,
+    CopyStatus,
     CorrectionKind,
     CorrectionStatus,
     DissKind,
@@ -81,6 +82,7 @@ DISS_KIND_VALUES = [k.value for k in DissKind]
 DISS_STATUS_VALUES = [s.value for s in DissStatus]
 CORRECTION_KIND_VALUES = [k.value for k in CorrectionKind]
 CORRECTION_STATUS_VALUES = [s.value for s in CorrectionStatus]
+COPY_STATUS_VALUES = [s.value for s in CopyStatus]
 #: exactly one of a post and an article (event members, embeddings)
 ONE_ITEM = "(telegram_post_id IS NULL) <> (article_id IS NULL)"
 
@@ -980,3 +982,79 @@ class Correction(Base):
     error: Mapped[str | None] = mapped_column(sa.Text)
     created_at: Mapped[datetime] = mapped_column()
     updated_at: Mapped[datetime] = mapped_column()
+
+
+# ---------------------------------------------------------------- Phase 6 (D-47, D-48)
+class Route(Base):
+    """The rule of one routed channel (D-47) — or of a main channel that also takes more. The
+    channel is a ``channels`` row with role ``destination`` (the loop guard and golden rule 5
+    hold); ``channels.active`` stays off unless it is also the main channel of its language.
+    An item matches when its scene is in ``scenes`` and (no condition, or any of): one of
+    ``categories``, ``breaking`` and it was breaking news, its event's importance ≥
+    ``min_importance``. Only items published since ``since`` (set when the rule changes)."""
+
+    __tablename__ = "routes"
+    __table_args__ = (
+        sa.CheckConstraint(
+            "min_importance IS NULL OR min_importance BETWEEN 0 AND 100", name="min_importance"
+        ),
+    )
+    id: Mapped[int] = mapped_column(BigId, primary_key=True, autoincrement=True)
+    channel_id: Mapped[int] = mapped_column(BigId, sa.ForeignKey("channels.id"), unique=True)
+    #: the scenes (languages) whose news it takes
+    scenes: Mapped[list[str]] = mapped_column(JSONType)
+    #: None: no category condition
+    categories: Mapped[list[str] | None] = mapped_column(JSONType)
+    breaking: Mapped[bool] = mapped_column(sa.Boolean, server_default=sa.false())
+    min_importance: Mapped[int | None] = mapped_column(sa.Integer)
+    active: Mapped[bool] = mapped_column(sa.Boolean, server_default=sa.true())
+    since: Mapped[datetime] = mapped_column()
+    created_by: Mapped[int | None] = mapped_column(sa.BigInteger)
+    updated_by: Mapped[int | None] = mapped_column(sa.BigInteger)
+    created_at: Mapped[datetime] = mapped_column()
+    updated_at: Mapped[datetime] = mapped_column()
+
+
+class RouteCopy(Base):
+    """One copy of one published item in one routed channel (D-47): made once (unique), sent
+    under ``route:<chat>:<item>:<index>``. A translated copy (D-48) keeps the AI text the
+    channel shows (``text``) and a new one waiting to be sent or approved (``draft``)."""
+
+    __tablename__ = "route_copies"
+    __table_args__ = (
+        sa.CheckConstraint(_in("status", COPY_STATUS_VALUES), name="status"),
+        sa.CheckConstraint(ONE_ITEM, name="one_item"),
+        sa.UniqueConstraint("channel_id", "telegram_post_id"),
+        sa.UniqueConstraint("channel_id", "article_id"),
+        sa.Index("ix_route_copies_due", "status", "next_attempt_at"),
+    )
+    id: Mapped[int] = mapped_column(BigId, primary_key=True, autoincrement=True)
+    route_id: Mapped[int] = mapped_column(BigId, sa.ForeignKey("routes.id"), index=True)
+    channel_id: Mapped[int] = mapped_column(BigId, sa.ForeignKey("channels.id"))
+    telegram_post_id: Mapped[uuid.UUID | None] = mapped_column(
+        sa.Uuid, sa.ForeignKey("telegram_posts.id"), index=True
+    )
+    article_id: Mapped[uuid.UUID | None] = mapped_column(
+        sa.Uuid, sa.ForeignKey("articles.id"), index=True
+    )
+    #: the channel's language; ``translated``: it differs from the news' own (an AI text)
+    language: Mapped[str] = mapped_column(sa.String(8))
+    translated: Mapped[bool] = mapped_column(sa.Boolean)
+    status: Mapped[str] = mapped_column(sa.String(16))
+    #: why it matched (the route's condition) or why it was not sent
+    reason: Mapped[str | None] = mapped_column(sa.Text)
+    #: a translated copy: {headline, text, translated_quotes, postcheck, content_key} shown now
+    text: Mapped[dict[str, Any] | None] = mapped_column(JSONType)
+    #: a translated copy: the next text (to send, to approve, or one that failed)
+    draft: Mapped[dict[str, Any] | None] = mapped_column(JSONType)
+    #: what the news' main messages showed when this copy was last made or synced
+    main_key: Mapped[str | None] = mapped_column(sa.String(64))
+    attempts: Mapped[int] = mapped_column(sa.Integer, server_default="0")
+    next_attempt_at: Mapped[datetime | None] = mapped_column()
+    decided_by: Mapped[int | None] = mapped_column(sa.BigInteger)
+    message_ids: Mapped[list[int] | None] = mapped_column(JSONType)
+    error: Mapped[str | None] = mapped_column(sa.Text)
+    created_at: Mapped[datetime] = mapped_column()
+    updated_at: Mapped[datetime] = mapped_column()
+    sent_at: Mapped[datetime | None] = mapped_column()
+    withdrawn_at: Mapped[datetime | None] = mapped_column()

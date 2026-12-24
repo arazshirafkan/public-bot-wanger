@@ -43,6 +43,7 @@ from wanger_rapnews.storage.models import (
     TerminologyTerm,
     Translation,
 )
+from wanger_rapnews.storage.repositories_dashboard import DashboardRepo
 from wanger_rapnews.storage.repositories_intel import (
     ArtistRepo,
     EmbeddingRepo,
@@ -52,6 +53,7 @@ from wanger_rapnews.storage.repositories_intel import (
     WorkRepo,
 )
 from wanger_rapnews.storage.repositories_review import CorrectionRepo, ReportRepo
+from wanger_rapnews.storage.repositories_routing import CopyRepo, FeedRepo, RouteRepo
 
 #: posts a newer copy is compared with (a failed post never reached the destination)
 SEEN_STATUSES = (
@@ -1532,6 +1534,12 @@ class Repos:
         # Phase 5 (repositories_review.py)
         self.corrections = CorrectionRepo(session)
         self.reports = ReportRepo(session)
+        # Phase 6 (repositories_routing.py)
+        self.routes = RouteRepo(session)
+        self.copies = CopyRepo(session)
+        self.feed = FeedRepo(session)
+        # Phase 6: the web dashboard's read-only queries (repositories_dashboard.py, D-49)
+        self.dashboard = DashboardRepo(session)
 
     async def flush(self) -> None:
         await self.session.flush()

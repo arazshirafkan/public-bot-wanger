@@ -41,6 +41,8 @@ TABLES = {
     "published_posts", "processing_jobs", "ai_runs", "settings", "system_logs",
     "telegram_updates", "bot_messages", "locks",
     "corrections",  # Phase 5 (D-43)
+    "routes",  # Phase 6 (D-47)
+    "route_copies",  # Phase 6 (D-47, D-48)
 }  # fmt: skip
 
 

@@ -16,6 +16,10 @@ _BOT_PREFIX = re.compile(r"^bot\d+:", re.IGNORECASE)
 TOKEN_SHAPE = re.compile(r"\d{5,}:[A-Za-z0-9_-]{30,}")
 #: Telegram's rule for setWebhook's secret_token
 WEBHOOK_SECRET_SHAPE = re.compile(r"[A-Za-z0-9_-]{16,256}")
+#: Phase 6 (D-49): the dashboard's login token — long and random (secrets.token_urlsafe(32))
+DASHBOARD_TOKEN_SHAPE = re.compile(r"[A-Za-z0-9_-]{32,256}")
+#: Phase 6 (D-50): the mother bot's signing key
+MOTHER_SECRET_MIN = 32
 ROLES = ("app", "worker", "scheduler")
 
 
@@ -78,6 +82,26 @@ class Settings(BaseSettings):
     telegram_api_base: str = "https://api.telegram.org"
     #: Phase 2 (D-21): this bot's own Google AI Studio key — never another bot's
     gemini_api_key: SecretStr | None = None
+    #: Phase 6 (D-49): the read-only web dashboard's login token (at least 32 characters);
+    #: unset = no dashboard (/dashboard answers 404)
+    dashboard_token: SecretStr | None = None
+    #: Phase 6 (D-50): the mother bot's https endpoint and the key its events are signed with;
+    #: unset = nothing leaves the bot
+    mother_url: str = ""
+    mother_secret: SecretStr | None = None
+
+    @field_validator("dashboard_token", "mother_secret", mode="before")
+    @classmethod
+    def _phase6_empty_is_none(cls, value: object) -> object:
+        if isinstance(value, str):
+            value = value.strip().strip("\"'")
+            return value or None
+        return value
+
+    @field_validator("mother_url", mode="before")
+    @classmethod
+    def _phase6_url(cls, value: object) -> object:
+        return value.strip().strip("\"'") if isinstance(value, str) else value
 
     @field_validator(
         "bot_token", "database_url", "redis_url", "webhook_secret", "gemini_api_key", mode="before"
@@ -144,6 +168,40 @@ class Settings(BaseSettings):
             )
         return problems
 
+    @property
+    def dashboard_enabled(self) -> bool:
+        return self.dashboard_token is not None and not self.dashboard_problems()
+
+    def dashboard_problems(self) -> list[str]:
+        """Phase 6 (D-49): an unset token is no problem (no dashboard); a short one is."""
+        if self.dashboard_token is None:
+            return []
+        token = self.dashboard_token.get_secret_value()
+        if not DASHBOARD_TOKEN_SHAPE.fullmatch(token):
+            return [
+                "WANGER_RAPNEWS_DASHBOARD_TOKEN must be 32–256 characters of A-Z a-z 0-9 _ - "
+                '(for example: python -c "import secrets; print(secrets.token_urlsafe(32))")'
+            ]
+        return []
+
+    @property
+    def mother_enabled(self) -> bool:
+        return bool(self.mother_url) and not self.mother_problems()
+
+    def mother_problems(self) -> list[str]:
+        """Phase 6 (D-50): both or neither; an https URL; a long key."""
+        if not self.mother_url and self.mother_secret is None:
+            return []
+        problems = []
+        if not self.mother_url.startswith("https://") or len(self.mother_url) > 2000:
+            problems.append("WANGER_RAPNEWS_MOTHER_URL must be an https:// URL")
+        secret = self.mother_secret.get_secret_value() if self.mother_secret else ""
+        if len(secret) < MOTHER_SECRET_MIN:
+            problems.append(
+                f"WANGER_RAPNEWS_MOTHER_SECRET must be at least {MOTHER_SECRET_MIN} characters"
+            )
+        return problems
+
     def secrets(self) -> list[str]:
         """Secret values, for log redaction."""
         out = []
@@ -156,4 +214,10 @@ class Settings(BaseSettings):
         ):
             if secret is not None and secret.get_secret_value():
                 out.append(secret.get_secret_value())
+        # Phase 6: the dashboard token, the mother bot's key and its URL (a path may hold a key)
+        for extra in (self.dashboard_token, self.mother_secret):
+            if extra is not None and extra.get_secret_value():
+                out.append(extra.get_secret_value())
+        if self.mother_url:
+            out.append(self.mother_url)
         return out

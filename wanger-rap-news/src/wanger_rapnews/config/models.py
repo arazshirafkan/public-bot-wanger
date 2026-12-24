@@ -761,6 +761,56 @@ class SourceHealthConfig(_Strict):
     list_limit: int = Field(30, ge=5, le=200)
 
 
+class RoutingConfig(_Strict):
+    """Phase 6 (D-47, D-48): copies of published news in routed channels — the ``routes``
+    scheduler step."""
+
+    enabled: bool = True
+    #: only news published in the last this many hours gets a copy (a new rule or a rule change
+    #: never floods a channel with old news); an item that becomes breaking later in this
+    #: window gets its copy then
+    window_hours: float = Field(24, gt=0, le=168)
+    #: candidates read per route and tick, copies made or sent per tick (each translation is
+    #: a few AI calls)
+    candidates_per_route: int = Field(200, ge=10, le=2000)
+    per_tick: int = Field(5, ge=1, le=100)
+    #: a copy that cannot be made (no AI, Telegram refused) is tried this many times, this
+    #: many minutes apart, then skipped / failed (the admins are told)
+    max_attempts: int = Field(5, ge=1, le=50)
+    retry_minutes: float = Field(10, gt=0, le=1440)
+    #: sent copies follow their news this long: withdrawals, edits, «📌», «🚨», notes
+    #: (deleting is possible for 48 hours only — after that a withdrawal note)
+    sync_hours: float = Field(48, gt=0, le=168)
+    sync_per_tick: int = Field(50, ge=1, le=1000)
+    list_limit: int = Field(30, ge=5, le=200)
+
+
+class DashboardConfig(_Strict):
+    """Phase 6 (D-49): the read-only web dashboard (needs WANGER_RAPNEWS_DASHBOARD_TOKEN)."""
+
+    enabled: bool = True
+    session_hours: float = Field(12, gt=0, le=168)
+    #: this many failed logins from one address in ``lockout_minutes``: 429 until it ends
+    max_failures: int = Field(5, ge=1, le=100)
+    lockout_minutes: float = Field(15, gt=0, le=1440)
+    #: the session cookie is Secure (HTTPS, or http://localhost through an SSH tunnel)
+    secure_cookie: bool = True
+    page_size: int = Field(50, ge=10, le=500)
+
+
+class MotherConfig(_Strict):
+    """Phase 6 (D-50): events for the Wanger ecosystem's mother bot (needs
+    WANGER_RAPNEWS_MOTHER_URL and WANGER_RAPNEWS_MOTHER_SECRET)."""
+
+    batch_size: int = Field(50, ge=1, le=500)
+    #: rows younger than this wait (a send may still be in flight)
+    settle_seconds: float = Field(120, ge=0, le=3600)
+    timeout_seconds: float = Field(10, gt=0, le=60)
+    #: after a failed delivery: wait this long, doubled each time up to the maximum
+    backoff_seconds: float = Field(60, gt=0, le=3600)
+    max_backoff_seconds: float = Field(3600, gt=0, le=86400)
+
+
 class PipelineConfig(_Strict):
     telegram: TelegramConfig = Field(default_factory=TelegramConfig)
     albums: AlbumConfig = Field(default_factory=AlbumConfig)
@@ -790,6 +840,10 @@ class PipelineConfig(_Strict):
     weekly: WeeklyConfig = Field(default_factory=WeeklyConfig)
     analytics: AnalyticsConfig = Field(default_factory=AnalyticsConfig)
     source_health: SourceHealthConfig = Field(default_factory=SourceHealthConfig)
+    # ---- Phase 6 (spec §11): routed channels, the dashboard, the mother bot
+    routing: RoutingConfig = Field(default_factory=RoutingConfig)
+    dashboard: DashboardConfig = Field(default_factory=DashboardConfig)
+    mother: MotherConfig = Field(default_factory=MotherConfig)
 
 
 class SensitiveTopic(_Strict):
