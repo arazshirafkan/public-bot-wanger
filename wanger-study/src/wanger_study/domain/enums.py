@@ -54,7 +54,7 @@ PUBLISHED_LIKE: frozenset[ArticleStatus] = frozenset(
 class DedupLevel(StrEnum):
     EXACT = "exact"  # level 1: same URL / canonical URL / content hash
     NEAR = "near"  # level 2: similar title and text (SimHash + Jaccard, title ratio)
-    EVENT = "event"  # level 3: same event (Phase 3, clustering) — not built yet
+    EVENT = "event"  # level 3: the same opportunity, in other words (rules, no AI)
 
 
 class PostStatus(StrEnum):
@@ -105,6 +105,14 @@ class ReviewAction(StrEnum):
     PUBLISH = "publish"
     EDIT = "edit"
     REJECT = "reject"
+
+
+class ReplyKind(StrEnum):
+    """Why a post answers an earlier one."""
+
+    DEADLINE = "deadline"  # a short correction: the date readers saw is no longer right
+    CONFIRMED = "confirmed"  # the institution itself confirms our early report
+    UPDATE = "update"  # more about the same opportunity
 
 
 class RunStatus(StrEnum):

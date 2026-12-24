@@ -10,17 +10,27 @@ from wanger_study.core.text import truncate
 from wanger_study.core.urls import clean_link
 from wanger_study.db.repositories import Repositories
 from wanger_study.db.tables import Article, Summary
-from wanger_study.domain.deadlines import DeadlineSet
+from wanger_study.domain.deadlines import DeadlineReader, DeadlineSet
 from wanger_study.domain.draft import Draft
+from wanger_study.domain.enums import ReplyKind
 from wanger_study.domain.facts import FactReader, Facts
 from wanger_study.domain.normalize import url_policy
+from wanger_study.domain.opportunities import Relation
 from wanger_study.formatting.post import (
+    NOTE_CONFIRMED,
+    NOTE_UPDATE,
+    STATUS_CONFIRMED,
     STATUS_EARLY,
     STATUS_OFFICIAL,
+    CorrectionContent,
     PostContent,
+    render_correction,
     render_post,
     short_summary,
 )
+from wanger_study.services.opportunities import OpportunityService, is_correction
+
+NOTES = {ReplyKind.CONFIRMED.value: NOTE_CONFIRMED, ReplyKind.UPDATE.value: NOTE_UPDATE}
 
 
 def source_text(article: Article, limit: int) -> str:
@@ -32,24 +42,78 @@ def source_text(article: Article, limit: int) -> str:
 
 
 def version_of(article: Article) -> str:
-    """Another text or another deadline is another version: the owner's tap counts only for the
-    version on the card."""
-    digest = hashlib.sha256(f"{article.hash}|{article.deadline_key}".encode()).hexdigest()[:8]
+    """Another text, deadline or reason to wait is another version: the owner's tap counts only for
+    the version on the card."""
+    shown = f"{article.hash}|{article.deadline_key}|{article.status_reason}|{article.revision}"
+    digest = hashlib.sha256(shown.encode()).hexdigest()[:8]
     return f"{article.summary_id or 0}-{digest}"
 
 
 class PostBuilder:
-    def __init__(self, config: AppConfig) -> None:
+    def __init__(self, config: AppConfig, opportunities: OpportunityService) -> None:
         self._cfg = config
         self._facts = FactReader(config.facts)
+        self._reader = DeadlineReader(config.deadlines)
+        self._opportunities = opportunities
 
     async def of(self, repos: Repositories, article: Article, now: datetime) -> str:
+        """The message exactly as it would be sent now."""
         deadlines = await repos.deadlines.current(article.id)
         summary = await repos.summaries.get(article.summary_id)
-        return self.render(article, deadlines, summary, now)
+        status = await self._status(repos, article)
+        if is_correction(article):
+            return await self._correction(repos, article, deadlines, summary, status, now)
+        return self._render(article, deadlines, summary, status, now)
 
-    def render(
-        self, article: Article, deadlines: DeadlineSet, summary: Summary | None, now: datetime
+    async def _status(self, repos: Repositories, article: Article) -> str:
+        source = self._cfg.source(article.source_id)
+        if source is not None and source.is_official:
+            return STATUS_OFFICIAL
+        others = await self._opportunities.evidence(repos, article)
+        if any(e.relation is Relation.DIFFERENT and e.source.is_official for e in others):
+            return STATUS_EARLY
+        return STATUS_CONFIRMED if any(e.confirms for e in others) else STATUS_EARLY
+
+    async def _correction(
+        self,
+        repos: Repositories,
+        article: Article,
+        deadlines: DeadlineSet,
+        summary: Summary | None,
+        status: str,
+        now: datetime,
+    ) -> str:
+        assert article.reply_to_id is not None
+        earlier = await repos.articles.get(article.reply_to_id)
+        post = await repos.posts.last_shown(article.reply_to_id)
+        if post is not None and post.claimed_at is not None:
+            before = await repos.deadlines.at(article.reply_to_id, post.claimed_at)
+        else:
+            before = await repos.deadlines.current(article.reply_to_id)
+        summary = summary or await repos.summaries.get(earlier.summary_id if earlier else None)
+        title = (
+            Draft.model_validate(summary.draft).title.text if summary else article.title_original
+        )
+        if self._reader.mentions(title):  # the headline may still carry the old date
+            category = self._cfg.categories.get(article.category)
+            title = category.name_fa if category else ""
+        correction = CorrectionContent(
+            title=title,
+            before=before,
+            now=deadlines,
+            status=status,
+            source_name=self.source_name(article),
+            url=self.link(article),
+        )
+        return render_correction(correction, now, self._cfg.pipeline.publish.message_limit)
+
+    def _render(
+        self,
+        article: Article,
+        deadlines: DeadlineSet,
+        summary: Summary | None,
+        status: str,
+        now: datetime,
     ) -> str:
         source = self._cfg.source(article.source_id)
         category = self._cfg.categories.get(article.category)
@@ -73,11 +137,12 @@ class PostBuilder:
             opportunity=category is not None and category.opportunity,
             facts=facts,
             deadlines=deadlines,
-            status=STATUS_OFFICIAL if source is not None and source.is_official else STATUS_EARLY,
+            status=status,
             source_name=self.source_name(article),
             url=self.link(article),
             hashtags=list((article.classification or {}).get("hashtags") or []),
             quoted=summary is None,
+            note=NOTES.get(article.reply_kind or "", ""),
         )
         return render_post(post, now, self._cfg.pipeline.publish.message_limit)
 

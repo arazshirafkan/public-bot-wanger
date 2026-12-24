@@ -41,10 +41,9 @@ from wanger_study.db.tables import AIRun, Article, ProcessingJob, Summary
 from wanger_study.domain.draft import Draft
 from wanger_study.domain.editorial import AI_FAILED, join_reasons, reasons_to_hold
 from wanger_study.domain.enums import ArticleStatus, JobStatus, Stage, SummaryOrigin
-from wanger_study.domain.freshness import too_old
 from wanger_study.domain.guard import GuardReport, StudyGuard, problems
 from wanger_study.services.context import RunContext
-from wanger_study.services.ingest import deadline_passed
+from wanger_study.services.opportunities import over
 from wanger_study.services.posts import source_text
 
 log = logging.getLogger("wanger_study.ai")
@@ -186,9 +185,8 @@ class AIStage:
                 pipeline.review.max_wait_hours if held else pipeline.publish.max_article_age_hours
             )
             deadlines = await repos.deadlines.current(article.id)
-            passed = deadline_passed(article.category, deadlines, now)
-            if passed or too_old(article.effective_at, now, limit):  # no call for old news
-                reason = "the deadline has passed" if passed else "too old before its text"
+            reason = over(article, deadlines, now, limit)
+            if reason is not None:  # no call for old news
                 await repos.articles.set_status(article, ArticleStatus.EXPIRED, now, reason)
                 await repos.jobs.finish(job, JobStatus.SKIPPED, now, error=reason)
                 report.expired += 1

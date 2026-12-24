@@ -187,15 +187,23 @@ async def test_a_changed_deadline_of_a_waiting_item_goes_to_the_owner(harness: H
     assert harness.telegram.sent() == []
 
 
-async def test_a_deadline_changed_after_posting_is_recorded_once(harness: Harness) -> None:
+async def test_a_deadline_changed_after_posting_is_corrected_once(harness: Harness) -> None:
     await first_run(harness)
     await _serve_deadline(harness, "Application deadline: 31 January 2027.")
     assert len(harness.telegram.sent()) == 1
     for _ in range(2):
         await _serve_deadline(harness, "Application deadline: 15 February 2027.")
     row = (await articles(harness))[FULL]
-    assert row.status == "published" and "correction due" in (row.status_reason or "")
-    assert len(harness.telegram.sent()) == 1  # the correction reply is Phase 3
+    assert (row.status, row.revision) == ("published", 1)
+    post, correction = harness.telegram.sent()
+    assert "reply_parameters" not in post
+    assert correction["reply_parameters"] == {
+        "message_id": 1001,
+        "allow_sending_without_reply": True,
+    }
+    assert "اصلاح ددلاین" in correction["text"]
+    assert "❌ پیش‌تر: ۳۱ ژانویه ۲۰۲۷" in correction["text"]
+    assert "✅ اکنون: ۱۵ فوریه ۲۰۲۷" in correction["text"]
     async with harness.repos() as repos:
         logs = (await repos.session.scalars(sa.select(SystemLog.event))).all()
     assert logs.count("deadline_changed") == 1

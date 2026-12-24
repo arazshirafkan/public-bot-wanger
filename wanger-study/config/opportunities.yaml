@@ -1,0 +1,36 @@
+# When are two items about the same opportunity? (domain/opportunities.py; rules only, no AI.)
+# The name of an opportunity is what is left of a headline without these words, numbers, months, and the
+# words for countries and study levels: "Chevening Scholarships 2027 now open" → {chevening}.
+# Equal names = the same opportunity (when category, country, level, kind and year agree too).
+# A word missing here only means two cards instead of one; a real name listed here would mix opportunities.
+version: 1
+
+# Two different kinds are two different opportunities: "X Scholarship" is not "X Fellowship".
+kinds:
+  scholarship: [scholarship, scholarships, scholar, scholars, stipendium, stipendien, borsa, borse, beurs, beurzen, burs, bursu, bursları, بورسیه, بورس]
+  fellowship: [fellowship, fellowships]
+  studentship: [studentship, studentships]
+  grant: [grant, grants, bursary, bursaries, waiver, waivers]
+  internship: [internship, internships, کارآموزی]
+  prize: [prize, prizes, award, awards, جایزه]
+
+generic:
+  en: [a, an, the, and, or, of, in, "on", at, to, for, from, by, with, as, is, are, be, its, it, our, your, you, now, new, all, full, fully,
+       partially, funded, funding, fund, funds, financial, support, aid, program, programs, programme, programmes, scheme, schemes, call, calls,
+       application, applications, applicant, applicants, apply, applying, applied, open, opens, opened, opening, reopen, reopens, close, closes, closed,
+       closing, extend, extends, extended, extension, deadline, deadlines, date, dates, last, final, days, day, week, weeks, left, reminder, update,
+       updated, announce, announces, announced, announcing, announcement, launch, launches, launched, invite, invites, invited, invitation, accept,
+       accepting, available, opportunity, opportunities, student, students, graduate, graduates, postgraduate, postgraduates, study, studies,
+       studying, abroad, overseas, international, foreign, global, worldwide, degree, degrees, course, courses, academic, year, years, round,
+       intake, admission, admissions, entry, semester, autumn, fall, winter, spring, summer, until, till, s, how, still, time, next, this, uk, us, usa, eu]
+  de: [der, die, das, und, für, im, am, an, von, zum, zur, jetzt, bewerben, bewerbung, bewerbungen, bewerbungsfrist, ausschreibung, frist, verlängert,
+       offen, internationale, studierende, studium]
+  it: [il, la, le, lo, gli, i, di, del, della, per, e, bando, scadenza, candidature, aperte, prorogata, studenti, internazionali, studio, nuovo, nuova]
+  nl: [de, het, een, en, voor, van, open, aanmelden, studenten, internationale, verlengd]
+  tr: [ve, için, başvuru, başvurular, başvuruları, başladı, uzatıldı, açıldı, öğrenci, öğrenciler, öğrencileri, son, tarih, yeni]
+  fa: [و, در, به, از, با, برای, را, این, که, شد, است, تا, سال, فراخوان, مهلت, ددلاین, تمدید, آغاز, شروع, پایان, "باز", ثبت, نام, ثبت‌نام, دانشجویان,
+       دانشجو, دانشجویی, بین, المللی, بین‌المللی, خارجی, تحصیل, تحصیلی, کامل, جدید, تازه, منتشر, اعلام, دوره, مقطع, فاند, کمک, هزینه, رایگان]
+
+window_days: 200          # how long an item is remembered for matching
+max_candidates: 5000
+max_round_gap_days: 150   # deadlines further apart belong to two rounds of a yearly call

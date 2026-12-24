@@ -31,6 +31,7 @@ TABLES = {
     "summaries",
     "review_requests",
     "telegram_updates",
+    "opportunities",
 }
 
 

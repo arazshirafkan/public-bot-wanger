@@ -6,6 +6,7 @@ What the screening held stays held whatever the AI answers. The AI can only add 
 from __future__ import annotations
 
 from wanger_study.config.models import AppConfig
+from wanger_study.core.text import to_persian_digits
 from wanger_study.domain.draft import Draft
 
 GUARD_FAILED = "guard_failed"
@@ -48,6 +49,10 @@ _REASONS_FA = {
     "deadline_unreadable": "ددلاین خوانده نشد: {}",
     "date_without_role": "معلوم نیست این تاریخ ددلاین است یا نه: {}",
     "deadline_changed": "ددلاین عوض شده {}",
+    "deadline_changed_after_post": "ددلاینِ خبری که منتشر شده عوض شده؛ پست اصلاحی آماده است",
+    "deadline_conflict": "ددلاینِ منبع دیگر فرق دارد {}",
+    "same_opportunity": "همین فرصت قبلاً ثبت شده {}",
+    "maybe_same": "شاید همان فرصتِ ثبت‌شده باشد {}",
     GUARD_FAILED: "متن فارسی از بررسی خودکار رد شد",
     INSUFFICIENT: "اطلاعات منبع کافی نیست",
     AI_SENSITIVE: "به نظر AI به ویزا یا مهاجرت مربوط است",
@@ -67,8 +72,8 @@ def reasons_fa(reason: str | None, config: AppConfig) -> list[str]:
             continue
         if kind == "category" and (category := config.categories.get(detail)):
             detail = category.name_fa
-        if kind == "deadline_changed" and detail:
-            detail = f"(خبر {detail} با ددلاین دیگری ثبت شده)"
+        if detail.startswith("#"):
+            detail = f"(خبر {to_persian_digits(detail)})"
         text = _REASONS_FA.get(kind)
         out.append(text.format(detail).strip() if text else part.strip())
     return list(dict.fromkeys(out))

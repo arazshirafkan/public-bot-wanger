@@ -11,7 +11,8 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta
 
-from wanger_study.domain.enums import ArticleStatus
+from wanger_study.domain.deadlines import DeadlineSet
+from wanger_study.domain.enums import VISA_CATEGORY, ArticleStatus
 
 
 def on_ingest(
@@ -26,3 +27,8 @@ def on_ingest(
 
 def too_old(effective_at: datetime, now: datetime, max_age_hours: float) -> bool:
     return effective_at < now - timedelta(hours=max_age_hours)
+
+
+def deadline_passed(category: str | None, deadlines: DeadlineSet, now: datetime) -> bool:
+    """An opportunity whose every deadline is over. A visa rule is news after its date as well."""
+    return category != VISA_CATEGORY and deadlines.expired(now)

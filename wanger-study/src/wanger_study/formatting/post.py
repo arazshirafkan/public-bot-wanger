@@ -29,9 +29,13 @@ CLOSING = "ℹ️ پیش از اقدام، شرایط را در سایت رسم�
 NOT_STATED = "در منبع ذکر نشده"
 SEE_SOURCE = "در منبع آمده است؛ لینک را ببینید"
 STATUS_OFFICIAL = "رسمی"
-STATUS_CONFIRMED = "تأییدشده"  # an unofficial report confirmed by an official source: Phase 3
+STATUS_CONFIRMED = "تأییدشده"  # an unofficial report confirmed by an official source
 STATUS_EARLY = "گزارش اولیه"
 DEFAULT_ICON = "📰"
+#: first line of a post that answers an earlier one
+NOTE_CONFIRMED = "☑️ تأیید رسمی گزارش اولیهٔ بالا"
+NOTE_UPDATE = "🔁 خبر تازه دربارهٔ همین فرصت"
+OVER = "مهلت گذشته است"
 
 
 @dataclass(frozen=True, slots=True)
@@ -49,6 +53,17 @@ class PostContent:
     url: str
     hashtags: Sequence[str] = field(default_factory=list)
     quoted: bool = True  # the source's own words; False: a Persian text
+    note: str = ""
+
+
+@dataclass(frozen=True, slots=True)
+class CorrectionContent:
+    title: str
+    before: DeadlineSet  # what the earlier post said
+    now: DeadlineSet
+    status: str
+    source_name: str
+    url: str
 
 
 def hashtag(tag: str) -> str:
@@ -67,7 +82,7 @@ def short_summary(text: str) -> str:
     return " ".join(out)
 
 
-def deadline_line(item: Deadline, now: datetime) -> str:
+def deadline_line(item: Deadline, now: datetime, *, days_left: bool = True) -> str:
     """``۱۷ ژانویهٔ ۲۰۲۷ (۲۷ دی ۱۴۰۵) — ۲۴ روز مانده``: only what the source states."""
     if item.status is DeadlineStatus.ROLLING:
         return "پذیرش مستمر (بدون ددلاین ثابت)"
@@ -79,7 +94,7 @@ def deadline_line(item: Deadline, now: datetime) -> str:
         f"{day.day} {GREGORIAN_MONTHS_FA[day.month - 1]} {day.year} "
         f"({dom} {MONTHS_FA[month - 1]} {year})"
     )
-    left = item.days_left(now)
+    left = item.days_left(now) if days_left else None
     if left is not None and left >= 0:
         text += f" — {left} روز مانده" if left else " — امروز آخرین روز است"
     text = to_persian_digits(text)
@@ -124,7 +139,8 @@ def _facts(values: Sequence[str], long: bool, quoted: bool) -> str:
 def _build(post: PostContent, now: datetime) -> str:
     where = "، ".join(post.countries) or NOT_STATED
     level = "، ".join(post.levels) or NOT_STATED
-    head = [
+    head = [post.note, ""] if post.note else []
+    head += [
         f"{post.icon or DEFAULT_ICON} <b>{esc(post.title)}</b>",
         "",
         f"🌍 کشور: {esc(where)} | مقطع: {esc(level)}",
@@ -164,4 +180,33 @@ def render_post(post: PostContent, now: datetime, limit: int = 4096) -> str:
         over = utf16_len(text) - limit
         title = title[: max(1, len(title) - max(1, over // 5) - 1)].rstrip()
         text = _build(replace(post, title=title + "…"), now)
+    return text
+
+
+def _said(deadlines: DeadlineSet, now: datetime, *, current: bool) -> str:
+    lines = []
+    for item in deadlines.items[:MAX_DEADLINES]:
+        line = deadline_line(item, now, days_left=current)
+        if current and item.surely_over(now):
+            line += f" — {OVER}"
+        lines.append(line)
+    return "\n   ".join(lines) or NOT_STATED
+
+
+def render_correction(post: CorrectionContent, now: datetime, limit: int = 4096) -> str:
+    """Written by the bot alone: the date readers saw, and the one the source states now."""
+
+    def build(title: str) -> str:
+        return (
+            f"🔄 <b>اصلاح ددلاین</b>\n{esc(title)}\n\n"
+            f"❌ پیش‌تر: {_said(post.before, now, current=False)}\n"
+            f"✅ اکنون: {_said(post.now, now, current=True)}\n"
+            f"📌 وضعیت: {post.status}\n🔗 منبع: {link(post.url, post.source_name)}\n\n{CLOSING}"
+        )
+
+    title = post.title
+    text = build(title)
+    while utf16_len(text) > limit and len(title) > 1:
+        title = title[: len(title) // 2].rstrip()
+        text = build(title + "…")
     return text

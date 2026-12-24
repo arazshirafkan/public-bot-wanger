@@ -31,11 +31,16 @@ from wanger_study.domain.enums import (
     Stage,
     SummaryOrigin,
 )
-from wanger_study.domain.freshness import too_old
 from wanger_study.domain.guard import GuardReport, StudyGuard, describe
+from wanger_study.domain.opportunities import Relation
 from wanger_study.formatting.review_card import ReviewCard, render_review_card
 from wanger_study.services.context import RunContext
-from wanger_study.services.ingest import deadline_passed
+from wanger_study.services.opportunities import (
+    OpportunityService,
+    closed_as,
+    is_correction,
+    over,
+)
 from wanger_study.services.posts import PostBuilder, source_text, version_of
 
 log = logging.getLogger("wanger_study.review")
@@ -61,6 +66,12 @@ OUTCOME_FA: dict[str, str] = {
     "expired": "⌛ منقضی شد",
     "changed": "🔄 خبر عوض شد؛ کارت تازه می‌آید",
     "closed": "بسته شد",
+}
+RELATIONS_FA = {
+    Relation.SAME: "همین ددلاین",
+    Relation.MORE: "همهٔ ددلاین‌های این خبر را ندارد",
+    Relation.DIFFERENT: "ددلاین دیگر",
+    Relation.UNKNOWN: "ددلاین روشنی ندارد",
 }
 CHANGED_FA = "این خبر بعد از آن کارت عوض شده؛ کارت تازه را ببینید."
 
@@ -90,11 +101,18 @@ def keyboard(article_id: int, version: str) -> dict[str, Any]:
 
 class ReviewService:
     def __init__(
-        self, config: AppConfig, posts: PostBuilder, guard: StudyGuard, *, ai_active: bool
+        self,
+        config: AppConfig,
+        posts: PostBuilder,
+        opportunities: OpportunityService,
+        guard: StudyGuard,
+        *,
+        ai_active: bool,
     ) -> None:
         self._cfg = config
         self._review = config.pipeline.review
         self._posts = posts
+        self._opportunities = opportunities
         self._guard = guard
         self._ai_active = ai_active
 
@@ -119,6 +137,12 @@ class ReviewService:
                 category_fa=category.name_fa if category else "—",
                 original_title=article.title_original,
                 original_url=self._posts.link(article),
+                others=[
+                    f"{e.source.name} ({'رسمی' if e.source.is_official else 'غیررسمی'}): "
+                    f"{RELATIONS_FA[e.relation]}"
+                    + "".join(f" «{d.raw}»" for d in e.deadlines.items[:2])
+                    for e in await self._opportunities.evidence(repos, article)
+                ],
                 deadlines=list(dict.fromkeys(d.context or d.raw for d in deadlines.items)),
             )
         )
@@ -249,12 +273,8 @@ class ReviewService:
 
     async def _over(self, repos: Repositories, ctx: RunContext, article: Article) -> str | None:
         """Why a waiting item can no longer be published."""
-        if too_old(article.effective_at, ctx.now(), self._review.max_wait_hours):
-            return "too old while waiting"
         deadlines = await repos.deadlines.current(article.id)
-        if deadline_passed(article.category, deadlines, ctx.now()):
-            return "the deadline has passed"
-        return None
+        return over(article, deadlines, ctx.now(), self._review.max_wait_hours)
 
     async def expire(self, repos: Repositories, ctx: RunContext) -> int:
         expired = 0
@@ -269,7 +289,8 @@ class ReviewService:
     async def _expire(
         self, repos: Repositories, ctx: RunContext, article: Article, reason: str, by: int | None
     ) -> None:
-        await repos.articles.set_status(article, ArticleStatus.EXPIRED, ctx.now(), reason)
+        status = closed_as(article, ArticleStatus.EXPIRED)
+        await repos.articles.set_status(article, status, ctx.now(), reason)
         await self._close(repos, ctx, article.id, "expired", by)
 
     # ---------------------------------------------------------------- decisions
@@ -293,12 +314,15 @@ class ReviewService:
             return "این خبر منتظر تصمیم نیست."
         if action is ReviewAction.REJECT:
             reason = f"rejected by {admin_id}"
-            await repos.articles.set_status(article, ArticleStatus.REJECTED, ctx.now(), reason)
+            status = closed_as(article, ArticleStatus.REJECTED)
+            await repos.articles.set_status(article, status, ctx.now(), reason)
             await self._decided(repos, ctx, article, action, admin_id)
             return OUTCOME_FA[action]
         current = version_of(article)
         if version is not None and version != current:
             return CHANGED_FA
+        if action is ReviewAction.EDIT and is_correction(article):
+            return "متن اصلاحیه را خود ربات از منبع می‌سازد؛ فقط تأیید یا رد می‌شود."
         if action is ReviewAction.EDIT:
             asked = await self._ask_for_edit(repos, ctx, article, admin_id)
             return "متن تازه را در پاسخ به پیامم بنویسید." if asked else "پیام ویرایش فرستاده نشد."

@@ -34,6 +34,7 @@ from wanger_study.services.context import RunContext
 from wanger_study.services.dedup import DedupService
 from wanger_study.services.inbox import InboxService
 from wanger_study.services.ingest import HealthSnapshot, IngestService
+from wanger_study.services.opportunities import OpportunityService
 from wanger_study.services.posts import PostBuilder
 from wanger_study.services.publish import PublishService, PublishSetupError, Target
 from wanger_study.services.queue import QueueService
@@ -107,16 +108,22 @@ class Pipeline:
         self.deps = deps
         self._sessions = session_factory(deps.engine)
         self.dedup = DedupService(deps.config.pipeline.dedup)
-        self.ingest = IngestService(deps.config, deps.fetcher, deps.robots, self.dedup)
+        self.opportunities = OpportunityService(deps.config)
+        self.ingest = IngestService(
+            deps.config, deps.fetcher, deps.robots, self.dedup, self.opportunities
+        )
         guard = StudyGuard(deps.config)
         self.ai = AIStage(deps.config, deps.ai, guard, deps.sleep)
         active = self.ai.active
         self.queue = QueueService(deps.config, ai_active=active)
-        self.review = ReviewService(deps.config, PostBuilder(deps.config), guard, ai_active=active)
+        posts = PostBuilder(deps.config, self.opportunities)
+        self.review = ReviewService(deps.config, posts, self.opportunities, guard, ai_active=active)
         self.inbox = InboxService(
             CommandService(deps.config, self.review, deps.target, ai_active=active), self.review
         )
-        self.publisher = PublishService(deps.config, deps.bot, deps.limiter)
+        self.publisher = PublishService(
+            deps.config, deps.bot, deps.limiter, posts, self.opportunities
+        )
 
     async def run_once(self, opts: RunOptions | None = None) -> RunSummary:
         opts = opts or RunOptions()
@@ -222,6 +229,7 @@ class Pipeline:
             due, skipped = self.ingest.due_sources(ctx, health)
             snapshots = {sid: HealthSnapshot.of(row) for sid, row in health.items()}
             await self.dedup.prepare(repos, ctx.now())
+            await self.opportunities.prepare(repos, ctx.now())
             await repos.commit()
         for source_id, reason in skipped.items():
             summary.sources[source_id] = {"skipped": reason}

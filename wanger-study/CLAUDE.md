@@ -24,7 +24,7 @@ Read `PLAN.md` (phases, status, TODOs) and `ARCHITECTURE.md` (design + ADRs) fir
 - Deadlines are stored with the source's year, time and zone. The Gregorian date is the original,
   the Jalali one stands next to it. Ambiguous dates (03/04/2027) go to the owner.
 - An expired opportunity is never published (checked again right before sending). A changed deadline
-  gets a correction as a reply (Phase 3; until then it is recorded and held).
+  gets a correction as a reply (`services/opportunities.py`).
 - Whether Iranians or Afghans may apply is said only when the source says it explicitly.
 - Never published: immigration advice, promises of admission or visa, agency advertising, referral
   links, scholarships that want money first.
@@ -65,6 +65,9 @@ python -m wanger_study serve | health       # the always-on server (deploy/), he
 - The AI may only add doubts (`domain/editorial.py`), never release a held item. Every published
   statement carries its evidence and passes `domain/guard.py`; its words are in `config/guard.yaml`.
   A new guard rule needs a sentence that must pass AND one that must not.
+- One opportunity (`domain/opportunities.py`): only EQUAL names join two items, by rules, never by AI. A
+  contradiction always goes to the owner; only the same entry of the same official source with a clear
+  new deadline is corrected by itself. New generic words go in `config/opportunities.yaml` with a test pair.
 - An approval counts only for the version on the card (`services/posts.py: version_of`).
 - A changed prompt is a new file version (`prompts/<name>.<lang>.vN.md`).
 - Telegram: every dynamic value is escaped in `formatting/`; the closing sentence, source and link

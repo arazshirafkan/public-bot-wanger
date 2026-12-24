@@ -17,9 +17,11 @@ from wanger_study.core.http.fetcher import FetchError, SafeFetcher
 from wanger_study.core.http.robots import RobotsChecker
 from wanger_study.core.text import html_to_text
 from wanger_study.domain.article import Rejected
+from wanger_study.domain.freshness import deadline_passed
 from wanger_study.domain.normalize import entry_to_draft, url_policy
 from wanger_study.services.dedup import DedupService
-from wanger_study.services.ingest import IngestService, deadline_passed
+from wanger_study.services.ingest import IngestService
+from wanger_study.services.opportunities import OpportunityService
 
 
 @dataclass(slots=True)
@@ -115,7 +117,13 @@ async def check_sources(
     *,
     details: bool = False,
 ) -> list[SourceCheck]:
-    ingest = IngestService(config, fetcher, robots, DedupService(config.pipeline.dedup))
+    ingest = IngestService(
+        config,
+        fetcher,
+        robots,
+        DedupService(config.pipeline.dedup),
+        OpportunityService(config),
+    )
     semaphore = asyncio.Semaphore(config.pipeline.http.concurrency)
 
     async def one(source: SourceConfig) -> SourceCheck:

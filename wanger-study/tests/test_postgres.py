@@ -20,6 +20,7 @@ from wanger_study.db.tables import Article, PublishedPost, TelegramUpdate
 from wanger_study.domain.enums import ChannelRole, RunStatus, Stage
 
 from .conftest import (
+    FULL,
     FUND_URL,
     NOW,
     PUBLISHABLE,
@@ -180,3 +181,18 @@ async def test_texts_cards_and_approval_on_postgres(pg_harness: Harness) -> None
     async with h.repos() as repos:
         payloads = (await repos.session.scalars(sa.select(TelegramUpdate.payload))).all()
     assert payloads.count(None) == 1  # the stranger's message is not kept
+
+
+async def test_a_correction_on_postgres_is_sent_once(pg_harness: Harness) -> None:
+    h = pg_harness
+    await h.run()
+    for day in ("31 January 2027", "15 February 2027", "15 February 2027"):
+        item = {"title": FULL, "link": "https://fund.example/x", "desc": f"Deadline: {day}."}
+        h.server.add(FUND_URL, rss([item]))
+        h.clock.advance(minutes=30)
+        assert (await h.run()).errors == []
+    assert len(h.telegram.sent()) == 2
+    assert h.telegram.sent()[1]["reply_parameters"]["message_id"] == 1001
+    async with h.repos() as repos:
+        posts = await repos.posts.all()
+    assert [(p.revision, p.status) for p in posts] == [(0, "sent"), (1, "sent")]
