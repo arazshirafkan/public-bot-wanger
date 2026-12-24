@@ -32,6 +32,7 @@ from wanger_gaming.domain.translation import reason_fa as rejection_fa
 from wanger_gaming.formatting.post import difference_line
 from wanger_gaming.formatting.telegram_html import esc, link
 from wanger_gaming.services.budget import daily_quota, quota_day_start
+from wanger_gaming.services.calendar import line as calendar_line
 from wanger_gaming.services.context import RunContext
 from wanger_gaming.services.languages import Rules
 from wanger_gaming.services.releases import by_game
@@ -48,6 +49,7 @@ HELP = """🎮 <b>Wanger Gaming News — دستورهای ادمین</b>
 /lang on کد · /lang off کد — روشن یا خاموش کردن یک زبان
 /game نام — خبرها و تاریخچهٔ یک بازی
 /releases — تاریخ‌های انتشار پیش رو و تعداد تأخیرها
+/free — بازی‌های رایگان فعلی و مهلت دریافت
 /stories — ماجراهای چندمنبعی · /story N — منابع، اختلاف‌ها و شواهد یک ماجرا
 /split N — جدا کردن خبری که اشتباهی در یک ماجرا ادغام شده
 /names — نام‌های محلی تأییدنشده · /name ID [نام درست] — تأیید
@@ -132,6 +134,7 @@ class CommandService:
             "lang": self._lang,
             "game": self._game,
             "releases": self._releases,
+            "free": self._free,
             "stories": self._stories,
             "story": self._story,
             "split": self._split,
@@ -310,7 +313,8 @@ class CommandService:
         found = await repos.articles.about(words, series, 15)
         aliases = self._cfg.pipeline.stories.game_aliases
         games = await repos.releases.like(game_key(words, aliases), 5)
-        if not found and not games:
+        planned = await repos.calendar.like(game_key(words, aliases))
+        if not found and not games and not planned:
             return f"خبری دربارهٔ «{esc(words)}» ذخیره نشده."
         lines = [f"🎮 <b>{esc(words)}</b>"]
         for name, _, changes in await by_game(repos, games):
@@ -318,6 +322,9 @@ class CommandService:
             note = f" ({fa(late)} بار تأخیر)" if late else ""
             lines.append(f"\n📅 <b>تاریخچهٔ انتشار {esc(name)}</b>{note}")
             lines += [f"• {self._change(c)}" for c in changes[-12:]]
+        if planned:
+            lines.append("\n🗓 <b>در تقویم IGDB</b>")
+            lines += [esc(calendar_line(self._rules["fa"], r, year=True)) for r in planned]
         if found:
             lines.append("\n📰 <b>تازه‌ترین خبرها</b>")
         for article in found:
@@ -370,10 +377,32 @@ class CommandService:
             when = self._rules["fa"].format_date(date)
             line = f"• {when} — <b>{esc(name)}</b>{esc(platforms)}{note} (#{s.article_id})"
             upcoming.append((order, line))
-        if not upcoming:
+        last = (ctx.now() + timedelta(days=30)).date()
+        planned = await repos.calendar.between(today.isoformat(), last.isoformat())
+        planned = sorted(planned, key=lambda r: -r.hypes)[:20]
+        if not upcoming and not planned:
             return "هنوز تاریخ انتشاری از خبرهای تأییدشده ذخیره نشده."
-        lines = ["📅 <b>انتشارهای پیش رو</b> (از خبرهای همین ربات، بدون شایعه‌ها)"]
-        return "\n".join(lines + [line for _, line in sorted(upcoming)[:30]])
+        lines = []
+        if upcoming:
+            lines.append("📅 <b>انتشارهای پیش رو</b> (از خبرهای همین ربات، بدون شایعه‌ها)")
+            lines += [line for _, line in sorted(upcoming)[:30]]
+        if planned:
+            lines.append("\n🗓 <b>۳۰ روز آینده در تقویم IGDB</b>")
+            planned.sort(key=lambda r: str(r.day))
+            lines += [esc(calendar_line(self._rules["fa"], r)) for r in planned]
+        return "\n".join(lines).strip()
+
+    async def _free(self, repos: Repositories, ctx: RunContext, sender: int, args: str) -> str:
+        offers = await repos.offers.current(ctx.now(), ctx.now() - timedelta(hours=24))
+        if not offers:
+            return "الان بازی رایگانی از فروشگاه‌های بزرگ در فهرست نیست."
+        lines = ["🎁 <b>بازی‌های رایگان فعلی</b>"]
+        for o in offers[:25]:
+            worth = f" · قیمت عادی {esc(o.worth)}" if o.worth else ""
+            name = link(o.url, truncate(o.game, 100))
+            lines.append(f"• {name} — {esc(o.store)}{worth} · تا {self._when(o.ends_at)}")
+        lines.append("\nمنبع: " + link("https://www.gamerpower.com/", "GamerPower"))
+        return "\n".join(lines)
 
     # ---------------------------------------------------------------- stories
     async def _stories(self, repos: Repositories, ctx: RunContext, sender: int, args: str) -> str:

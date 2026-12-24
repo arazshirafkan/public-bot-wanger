@@ -11,6 +11,7 @@ import logging
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 
+from wanger_gaming.adapters.feeds.gamerpower import parse_giveaways
 from wanger_gaming.adapters.feeds.parser import FeedParseError, parse_feed
 from wanger_gaming.adapters.http.fetcher import FetchError, FetchResult
 from wanger_gaming.adapters.http.robots import RobotsChecker, RobotsDecision
@@ -18,7 +19,7 @@ from wanger_gaming.config.models import AppConfig, SourceConfig
 from wanger_gaming.db.repositories import Repositories
 from wanger_gaming.db.tables import SourceHealth
 from wanger_gaming.domain.article import ArticleDraft, Rejected, check_draft
-from wanger_gaming.domain.enums import ArticleStatus, Decision, JobStatus, Stage, Transport
+from wanger_gaming.domain.enums import ArticleStatus, Decision, JobStatus, Stage
 from wanger_gaming.domain.feed import ParsedFeed
 from wanger_gaming.domain.freshness import on_ingest
 from wanger_gaming.domain.gaming import GamingClassification, GamingClassifier
@@ -96,7 +97,7 @@ class IngestService:
         skipped: dict[str, str] = {}
         now = ctx.now()
         for source in ctx.config.active_sources:
-            if source.transport is not Transport.RSS:
+            if source.fetch_url is None:
                 continue
             if ctx.only_sources is not None and source.id not in ctx.only_sources:
                 continue
@@ -126,22 +127,30 @@ class IngestService:
         self, ctx: RunContext, source: SourceConfig, snap: HealthSnapshot | None
     ) -> SourceFetch:
         outcome = SourceFetch(source=source, started_at=ctx.now())
-        assert source.rss_url is not None  # guaranteed by SourceConfig validation
+        url = source.fetch_url
+        assert url is not None  # due_sources takes no other
         try:
-            if self._robots is not None:
+            # a documented API is used by its own written permission (ADR-028)
+            if self._robots is not None and source.api_config is None:
                 if not self._robots_fresh(ctx, snap):
-                    outcome.robots = await self._robots.check(source.rss_url)
+                    outcome.robots = await self._robots.check(url)
                     if not outcome.robots.allowed:
                         return outcome
                 elif snap is not None and snap.robots_allowed is False:
                     outcome.blocked = "disallowed by robots.txt (cached)"
                     return outcome
             outcome.result = await self._fetcher.fetch(
-                source.rss_url,
+                url,
                 etag=snap.etag if snap else None,
                 last_modified=snap.last_modified if snap else None,
             )
-            if not outcome.result.not_modified:
+            if outcome.result.not_modified:
+                pass
+            elif source.api_config is not None:
+                outcome.feed = parse_giveaways(
+                    outcome.result.body, self._cfg.pipeline.giveaways, ctx.now()
+                )
+            else:
                 outcome.feed = parse_feed(
                     outcome.result.body,
                     outcome.result.url,
@@ -211,6 +220,7 @@ class IngestService:
             record_success(health, now, items=0, new=0)
             return SourceReport(source.id, ok=True)
 
+        await repos.offers.store(fetch.feed.offers, now)
         first_fetch = health.total_successes == 0
         report = await self._store_entries(repos, ctx, source, fetch.feed, first_fetch)
         record_success(health, now, items=len(fetch.feed.entries), new=report.new)

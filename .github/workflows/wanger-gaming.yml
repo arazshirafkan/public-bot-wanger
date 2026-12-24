@@ -1,6 +1,6 @@
 name: Wanger Gaming News
 
-# Wanger Gaming News (wanger-gaming/), Phase 3, free:
+# Wanger Gaming News (wanger-gaming/), Phase 4, free:
 # - test: on every push/PR touching wanger-gaming/ — lint, types, offline tests (+ a PostgreSQL
 #   service for migrations and concurrency), a live dry run of the real feeds on an in-memory
 #   database, and a migrate + run-once smoke on the service database (dry run: nothing is sent).
@@ -24,7 +24,7 @@ on:
       command:
         description: What to run
         type: choice
-        options: [run-once, run-once --dry-run, migrate, db-check, ai-check, sources test]
+        options: [run-once, run-once --dry-run, migrate, db-check, ai-check, calendar-check, sources test]
         default: run-once
       trigger:
         description: Who started it (an external timer sends "cron")
@@ -106,6 +106,8 @@ jobs:
       WANGER_GAMING_BOT_TOKEN: ${{ secrets.WANGER_GAMING_BOT_TOKEN }}
       WANGER_GAMING_DATABASE_URL: ${{ secrets.WANGER_GAMING_DATABASE_URL }}
       WANGER_GAMING_GEMINI_API_KEY: ${{ secrets.WANGER_GAMING_GEMINI_API_KEY }}
+      WANGER_GAMING_IGDB_CLIENT_ID: ${{ secrets.WANGER_GAMING_IGDB_CLIENT_ID }}
+      WANGER_GAMING_IGDB_CLIENT_SECRET: ${{ secrets.WANGER_GAMING_IGDB_CLIENT_SECRET }}
       # Public settings (not secrets): repository variables.
       WANGER_GAMING_OWNER_ID: ${{ vars.WANGER_GAMING_OWNER_ID }}
       WANGER_GAMING_ADMIN_IDS: ${{ vars.WANGER_GAMING_ADMIN_IDS }}
@@ -168,6 +170,7 @@ jobs:
             "migrate")            python -m wanger_gaming migrate ;;
             "db-check")           python -m wanger_gaming db-check ;;
             "ai-check")           python -m wanger_gaming ai-check ;;
+            "calendar-check")     python -m wanger_gaming calendar-check ;;
             "sources test")       python -m wanger_gaming sources test ;;
             *) echo "unknown command: $COMMAND"; exit 1 ;;
           esac

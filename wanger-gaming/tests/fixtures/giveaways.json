@@ -1,0 +1,10 @@
+[
+ {"id": 1, "title": "Example Seller (Epic Games) Giveaway", "worth": "$6.99", "description": "You run an antique shop &amp; pay rent.", "published_date": "2026-12-18 06:30:00", "type": "Game", "platforms": "PC, Epic Games Store", "end_date": "2026-12-24 23:59:00", "status": "Active", "gamerpower_url": "https://www.gamerpower.com/example-seller-epic-games-giveaway"},
+ {"id": 2, "title": "Dark Example (Mobile) Giveaway", "worth": "N/A", "description": "", "published_date": "2026-12-18 06:31:00", "type": "Game", "platforms": "Epic Games Store, Android, iOS", "end_date": "2026-12-24 23:59:00", "status": "Active", "gamerpower_url": "https://www.gamerpower.com/dark-example"},
+ {"id": 3, "title": "Indie Thing (itch.io) Giveaway", "worth": "$4.99", "description": "x", "published_date": "2026-12-18 06:30:00", "type": "Game", "platforms": "PC, Itch.io, DRM-Free", "end_date": "2026-12-24 23:59:00", "status": "Active", "gamerpower_url": "https://www.gamerpower.com/c"},
+ {"id": 4, "title": "Keyed Game (Steam) Key Giveaway", "worth": "$4.99", "description": "x", "published_date": "2026-12-18 06:30:00", "type": "Game", "platforms": "PC, Steam", "end_date": "2026-12-24 23:59:00", "status": "Active", "gamerpower_url": "https://www.gamerpower.com/d"},
+ {"id": 5, "title": "Skin Pack (Steam) Giveaway", "worth": "$4.99", "description": "x", "published_date": "2026-12-18 06:30:00", "type": "DLC", "platforms": "PC, Steam", "end_date": "2026-12-24 23:59:00", "status": "Active", "gamerpower_url": "https://www.gamerpower.com/e"},
+ {"id": 6, "title": "Endless (Steam) Giveaway", "worth": "$4.99", "description": "x", "published_date": "2026-12-18 06:30:00", "type": "Game", "platforms": "PC, Steam", "end_date": "N/A", "status": "Active", "gamerpower_url": "https://www.gamerpower.com/f"},
+ {"id": 7, "title": "Nearly Over (Steam) Giveaway", "worth": "$4.99", "description": "x", "published_date": "2026-12-18 06:30:00", "type": "Game", "platforms": "PC, Steam", "end_date": "2026-12-18 12:00:00", "status": "Active", "gamerpower_url": "https://www.gamerpower.com/g"},
+ "not an object"
+]

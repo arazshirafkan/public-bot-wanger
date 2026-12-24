@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 
 from wanger_gaming.domain.article import ImageRef
+from wanger_gaming.domain.offers import Offer
 
 
 @dataclass(frozen=True, slots=True)
@@ -27,3 +28,4 @@ class ParsedFeed:
     language: str | None
     entries: list[RawEntry]
     warning: str | None  # feedparser "bozo" reason when the feed was malformed but usable
+    offers: list[Offer] = field(default_factory=list)  # free games (an API source)

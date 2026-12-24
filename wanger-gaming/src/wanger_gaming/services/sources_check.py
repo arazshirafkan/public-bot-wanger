@@ -9,8 +9,9 @@ from __future__ import annotations
 import asyncio
 from collections import Counter
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import UTC, datetime
 
+from wanger_gaming.adapters.feeds.gamerpower import parse_giveaways
 from wanger_gaming.adapters.feeds.parser import FeedParseError, parse_feed
 from wanger_gaming.adapters.http.fetcher import FetchError, SafeFetcher
 from wanger_gaming.adapters.http.robots import RobotsChecker
@@ -42,24 +43,31 @@ async def check_source(
     classifier: GamingClassifier,
 ) -> SourceCheck:
     result = SourceCheck(source=source, ok=False)
-    if not source.rss_url:
-        result.error = "no rss_url"
+    url = source.fetch_url
+    if not url:
+        api = source.api_config is not None
+        result.error = "checked with `calendar-check` (needs a key)" if api else "no rss_url"
         return result
     try:
-        if robots is not None:
-            decision = await robots.check(source.rss_url)
+        if source.api_config is not None:
+            result.robots = "documented API"
+        elif robots is not None:
+            decision = await robots.check(url)
             result.robots = decision.reason
             if not decision.allowed:
                 result.error = f"robots.txt: {decision.reason}"
                 return result
-        fetched = await fetcher.fetch(source.rss_url)
+        fetched = await fetcher.fetch(url)
         result.status = fetched.status
-        feed = parse_feed(
-            fetched.body,
-            fetched.url,
-            config.pipeline.ingest.max_entries_per_feed,
-            fetched.content_type,
-        )
+        if source.api_config is not None:
+            feed = parse_giveaways(fetched.body, config.pipeline.giveaways, datetime.now(UTC))
+        else:
+            feed = parse_feed(
+                fetched.body,
+                fetched.url,
+                config.pipeline.ingest.max_entries_per_feed,
+                fetched.content_type,
+            )
     except (FetchError, FeedParseError) as exc:
         result.error = f"{type(exc).__name__}: {exc}"
         return result

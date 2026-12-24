@@ -7,6 +7,7 @@ sources list           the sources of config/sources.yaml (+ health from the dat
 sources test [ids]     live-test feeds: robots.txt, fetch, parse, rule sample (no database)
 languages              the languages, their channel variables and the daily AI budget
 ai-check               one small real request: does the Gemini key work?
+calendar-check         one real IGDB request: do the Twitch id and secret work?
 seed                   write config/sources.yaml and glossary.yaml into the database
 validate-config        load and validate config/*.yaml
 migrate [upgrade|downgrade] [revision]   alembic (same as `alembic upgrade head`)
@@ -246,7 +247,11 @@ async def _sources_test(settings: Settings, args: argparse.Namespace) -> int:
             return EXIT_SETUP
         sources = [s for s in config.sources.sources if s.id in set(args.ids)]
     else:
-        sources = config.sources.sources if args.all else config.active_sources
+        sources = (
+            config.sources.sources
+            if args.all
+            else [s for s in config.active_sources if s.fetch_url]
+        )
     async with feed_client(config) as client:
         fetcher = safe_fetcher(config, client)
         robots = RobotsChecker(fetcher, config.pipeline.http.robots_user_agent)
@@ -324,6 +329,31 @@ def _languages(settings: Settings, _args: argparse.Namespace) -> int:
             f"one by one (~{ai.max_calls_per_day / alone:.0f})"
         )
     return EXIT_OK
+
+
+async def _calendar_check(settings: Settings, _args: argparse.Namespace) -> int:
+    """The calendar as IGDB answers it now. Nothing is stored or sent."""
+    import httpx
+
+    from wanger_gaming.adapters.igdb import CalendarError
+    from wanger_gaming.ports import SystemClock
+    from wanger_gaming.runtime import calendar_source
+
+    config = _load(settings)
+    async with httpx.AsyncClient(timeout=30, follow_redirects=False) as client:
+        source = calendar_source(settings, config, client)
+        if source is None:
+            _out("✖ WANGER_GAMING_IGDB_CLIENT_ID and WANGER_GAMING_IGDB_CLIENT_SECRET are not set")
+            return EXIT_SETUP
+        try:
+            entries = await source.upcoming(SystemClock().now())
+        except CalendarError as exc:
+            _out(f"✖ {exc}")
+            return EXIT_RUN_FAILED
+    for e in entries[:20]:
+        _out(f"  {e.date} {e.game} ({', '.join(e.platforms)}), {e.hypes} followers")
+    _out(f"✔ {len(entries)} dates of upcoming games")
+    return EXIT_OK if entries else EXIT_RUN_FAILED
 
 
 async def _ai_check(settings: Settings, _args: argparse.Namespace) -> int:
@@ -432,6 +462,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     sub.add_parser("languages", help="languages, channel variables and the daily AI budget")
     sub.add_parser("ai-check", help="one small real Gemini request (nothing is sent)")
+    sub.add_parser("calendar-check", help="one real IGDB request (nothing is stored)")
     sub.add_parser("seed", help="write the sources and names into the database")
     sub.add_parser("validate-config", help="load and validate config/*.yaml")
     sub.add_parser("db-check", help="is the database at the latest migration?")
@@ -464,6 +495,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             return _languages(settings, args)
         if args.command == "ai-check":
             return _run(_ai_check(settings, args))
+        if args.command == "calendar-check":
+            return _run(_calendar_check(settings, args))
         if args.command == "seed":
             return _run(_seed(settings, args))
         if args.command == "validate-config":

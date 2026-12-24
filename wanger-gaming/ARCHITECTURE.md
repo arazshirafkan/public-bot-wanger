@@ -166,3 +166,25 @@ Rows are kept for ever. No backfill of items older than Phase 3.
 
 **ADR-027 — Figures are optional data.** Layoffs, sales and deal value are kept only with verbatim evidence
 and a readable number; one that fails is dropped without rejecting the text.
+
+**ADR-028 — A documented API may be read although robots.txt closes its path.** Only for a source with
+`transport: api` whose config names the page where the site itself permits it (`api_config.permission`).
+GamerPower: robots.txt disallows `/api/*` for crawlers, its API page offers the API to programs, free, also
+commercially, with a link back. The RSS feed has neither the end of an offer nor its price. Feeds are
+always bound by robots.txt.
+
+**ADR-029 — Free games are ordinary articles.** The API's answer becomes a short English text made by rules, then
+everything of Phases 1 to 3 applies. `offers` serves only `/free`. `min_hours_left` is larger than the age
+limit of an article, so an offer is never posted after its end.
+
+**ADR-030 — Big sales come from the news, not from a price API.** CheapShark closes its API in robots.txt and
+asks for its own redirect links, which are affiliate links; the bot leaves those out.
+
+**ADR-031 — The calendar comes from IGDB with the owner's own Twitch client.** Official, dates per platform and
+region, free for non-commercial use. Only worldwide, North American and European dates. Without the client
+the bot works as before. Not used: RAWG (no redistribution), Wikidata (robots.txt), the undocumented
+endpoints of Steam and Epic.
+
+**ADR-032 — The weekly post is made by rules in every language.** Names, platforms and dates from the language
+pack need no AI and no quota; the texts are stored as checked translations (`calendar_v1`) and use the same
+queues. Our own news wins: a game with another date there is left out.

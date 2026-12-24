@@ -32,6 +32,17 @@ class RateLimitConfig(StrictModel):
     max_new_items_per_hour: int = Field(default=30, ge=1, le=1000)
 
 
+class ApiConfig(StrictModel):
+    """A source read through its own documented API."""
+
+    adapter: Literal["gamerpower", "igdb"]
+    url: str = Field(pattern=r"^https://")
+    #: Where the site itself permits programs to use this API. robots.txt speaks to crawlers of
+    #: its pages; only an API with such a written permission is read although robots.txt closes
+    #: its path (ADR-028). Feeds never get this.
+    permission: str = Field(min_length=20)
+
+
 class SourceConfig(StrictModel):
     id: str = Field(pattern=r"^[a-z0-9][a-z0-9_-]{1,63}$")
     name: str = Field(min_length=1, max_length=120)
@@ -48,7 +59,7 @@ class SourceConfig(StrictModel):
     active: bool = True
     inactive_reason: str | None = None
     rss_url: str | None = None
-    api_config: dict[str, Any] | None = None  # interface only (later phase)
+    api_config: ApiConfig | None = None
     rate_limit: RateLimitConfig = RateLimitConfig()
     priority: int = Field(default=50, ge=0, le=100)
     notes: str | None = None
@@ -64,9 +75,16 @@ class SourceConfig(StrictModel):
                 raise ValueError(f"source {self.id}: an active rss source needs rss_url")
             if self.rss_url and not self.rss_url.startswith(("https://", "http://")):
                 raise ValueError(f"source {self.id}: rss_url must be http(s)")
-        elif self.active:
-            raise ValueError(f"source {self.id}: transport {self.transport} is not implemented yet")
+        elif self.api_config is None or self.rss_url:
+            raise ValueError(f"source {self.id}: an api source needs api_config and no rss_url")
         return self
+
+    @property
+    def fetch_url(self) -> str | None:
+        """What the ingest stage reads. None: the source has its own client (the calendar)."""
+        if self.api_config is None:
+            return self.rss_url
+        return self.api_config.url if self.api_config.adapter == "gamerpower" else None
 
 
 class SourcesFile(StrictModel):
@@ -206,6 +224,7 @@ class GamingFile(StrictModel):
 # --------------------------------------------------------------------------------------------
 
 LABELS = frozenset({"platform", "release", "source", "status", "official", "report", "rumor"}) | {
+    "calendar",
     "differs",
     "denies",
 }
@@ -430,6 +449,33 @@ class ScoringConfig(StrictModel):
     guard_failed_cap: int = Field(default=49, ge=0, le=NEVER_AUTO_BELOW - 1)
 
 
+class GiveawayConfig(StrictModel):
+    """Which free games of the giveaways API are news (adapters/feeds/gamerpower.py)."""
+
+    min_hours_left: float = Field(default=8, ge=1)
+    #: the API's name of a store → how the text calls it. Any other shop is left out.
+    stores: dict[str, str] = {}
+    devices: dict[str, str] = {}
+
+
+class CalendarConfig(StrictModel):
+    """Upcoming releases (IGDB) and the weekly post (services/calendar.py)."""
+
+    enabled: bool = True
+    refresh_hours: float = Field(default=20, ge=1)
+    horizon_days: int = Field(default=180, ge=7, le=730)
+    min_hypes: int = Field(default=5, ge=0)  # people who follow the game on IGDB
+    max_games: int = Field(default=200, ge=1, le=500)
+    platforms: dict[str, str] = {}  # IGDB's name → ours. Any other platform is left out.
+    weekly_post: bool = True
+    weekly_weekday: int = Field(default=0, ge=0, le=6)  # 0 = Monday
+    weekly_hour_utc: int = Field(default=8, ge=0, le=23)
+    weekly_days: int = Field(default=7, ge=1, le=14)
+    weekly_max_games: int = Field(default=12, ge=1, le=30)
+    weekly_min_games: int = Field(default=3, ge=1)
+    weekly_priority: int = Field(default=60, ge=0, le=100)
+
+
 class StoriesConfig(StrictModel):
     """When reports of several outlets are one story (domain/stories.py)."""
 
@@ -563,6 +609,8 @@ class PipelineConfig(StrictModel):
     guard: GuardConfig = GuardConfig()
     scoring: ScoringConfig = ScoringConfig()
     stories: StoriesConfig = StoriesConfig()
+    giveaways: GiveawayConfig = GiveawayConfig()
+    calendar: CalendarConfig = CalendarConfig()
     publish: PublishConfig = PublishConfig()
     locks: LockConfig = LockConfig()
     telegram: TelegramConfig = TelegramConfig()
