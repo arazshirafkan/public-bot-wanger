@@ -1099,15 +1099,16 @@ class UpdateRepo:
             .values(processed_at=now, outcome=outcome[:64])
         )
 
-    async def count_pending(self) -> int:
-        return int(
-            await self.s.scalar(
-                sa.select(sa.func.count())
-                .select_from(TelegramUpdate)
-                .where(TelegramUpdate.processed_at.is_(None))
-            )
-            or 0
+    async def count_pending(self, *, exclude: int | None = None) -> int:
+        """Updates not processed yet; ``exclude``: the one being answered now (``/status``)."""
+        stmt = (
+            sa.select(sa.func.count())
+            .select_from(TelegramUpdate)
+            .where(TelegramUpdate.processed_at.is_(None))
         )
+        if exclude is not None:
+            stmt = stmt.where(TelegramUpdate.update_id != exclude)
+        return int(await self.s.scalar(stmt) or 0)
 
 
 class MaintenanceRepo:

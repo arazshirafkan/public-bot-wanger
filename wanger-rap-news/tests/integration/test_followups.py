@@ -548,3 +548,21 @@ async def test_a_russian_edit_the_ai_calls_sensitive_waits_for_a_human(
     await h.run()
     assert RU_EDIT in h.tg.sent(RU_DEST)[0]["text"]  # a human looked: the edit goes out
     assert looks(fake) == [RU_NEWS, RU_EDIT]  # the approved edit is not asked again
+
+
+# ------------------------------------------------- small follow-ups: /analytics, /status
+async def test_analytics_names_a_routed_channel(hn: Harness) -> None:
+    h = hn
+    await published(h, 10, ALBUM)
+    await tick(h)
+    assert len(h.tg.sent(ROUTE_RU)) == 1
+    (reply,) = await h.command(OWNER, "/analytics")
+    line = next(line for line in reply.splitlines() if "نسخهٔ کانال مسیر" in line)
+    assert "@rus_route" in line and "روسی (ru)" in line and "کانال مسیر)" in line, line
+    assert str(ROUTE_RU) not in reply  # never a bare chat id for a channel the bot knows
+
+
+async def test_status_does_not_count_its_own_request(hf: Harness) -> None:
+    h = hf
+    replies = await h.command(OWNER, "/status")
+    assert replies and all("به‌روزرسانی پردازش‌نشده" not in r for r in replies), replies

@@ -331,7 +331,7 @@ class BotRouter:
         return Reply(texts.HELP)
 
     async def _status(self, cmd: Command) -> Reply:
-        return Reply(await self._stats.status_text())
+        return Reply(await self._stats.status_text(own_update=cmd.update_id))
 
     async def _stats_cmd(self, cmd: Command) -> Reply:
         return Reply(await self._stats.stats_text())
