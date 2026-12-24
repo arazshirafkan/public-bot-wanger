@@ -138,8 +138,9 @@ docker compose up -d --build && curl http://127.0.0.1:8080/health
 - Trends count independent origins across events (one channel = one origin); never streams.
 - Release fields: verbatim inside the work's own quote; a column only when official / confirmed;
   only full dates are parsed (D-40). A quote with an `upcoming` word (classification.yaml, D-57)
-  never makes a work «released» nor keeps a release claim «happened» — dropped, never turned. A diss only from a diss / beef claim; «تأییدنشده» unless that
-  claim is official / confirmed; sides never guessed (D-41).
+  never makes a work «released» nor keeps a release claim «happened» — dropped, never turned.
+  A diss only from a diss / beef claim; «تأییدنشده» unless that claim is official / confirmed;
+  sides never guessed (D-41).
 
 ## Phase 5 rules (review levels, corrections, the daily brief, reports)
 
