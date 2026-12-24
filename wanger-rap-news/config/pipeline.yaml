@@ -10,6 +10,8 @@ telegram:
   webhook_path: /telegram/webhook
   webhook_max_connections: 10
   webhook_check_minutes: 5       # webhook mode: re-register if getWebhookInfo shows it missing
+  no_destination_retry_minutes: 10  # D-51: a post whose language has no channel yet waits (no AI)
+  max_wait_hours: 48             # D-51: a post that waited longer than this is never published
 
 albums:
   window_seconds: 2.5            # an album is complete after 2.5 s without a new item (spec: 2–3 s)

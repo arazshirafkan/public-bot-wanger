@@ -878,6 +878,20 @@ class JobRepo:
             .values(run_after=now, updated_at=now)
         )
 
+    async def wake_waiting(self, kind: str, reason: str, now: datetime) -> None:
+        """D-51: the jobs of this kind that wait for this (a ``Deferred``'s reason) may run at
+        once — unlike ``wake``, the other waits (a pause, a rate limit, the AI) are kept."""
+        await self.s.execute(
+            sa.update(ProcessingJob)
+            .where(
+                ProcessingJob.kind == kind,
+                ProcessingJob.status == JobStatus.FAILED.value,
+                ProcessingJob.last_error == reason,
+                ProcessingJob.run_after > now,
+            )
+            .values(run_after=now, updated_at=now)
+        )
+
     async def stuck(self, older_than: datetime) -> list[ProcessingJob]:
         stmt = sa.select(ProcessingJob).where(
             ProcessingJob.status == JobStatus.RUNNING.value, ProcessingJob.locked_at < older_than

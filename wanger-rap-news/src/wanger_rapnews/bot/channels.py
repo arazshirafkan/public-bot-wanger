@@ -30,13 +30,14 @@ from wanger_rapnews.config.models import AppConfig, LanguagesConfig
 from wanger_rapnews.core.chatref import ChatRef
 from wanger_rapnews.core.telegram_client import TelegramError
 from wanger_rapnews.core.telegram_html import esc
+from wanger_rapnews.core.text import to_persian_digits
 from wanger_rapnews.destinations import (
     Destination,
     active_destinations,
     destination_for,
     every_active,
 )
-from wanger_rapnews.enums import ChannelRole
+from wanger_rapnews.enums import ChannelRole, JobKind
 from wanger_rapnews.ports import WORK_TOPIC, BotApi, Clock, WakeBus
 from wanger_rapnews.processing.language import detect_language
 from wanger_rapnews.storage.db import Database
@@ -160,9 +161,12 @@ class ChannelService:
     async def _no_channel_warning(self, repos: Repos, scene: str) -> str | None:
         if await destination_for(repos, self._cfg, scene) is not None:
             return None
+        hours = to_persian_digits(f"{self._cfg.pipeline.telegram.max_wait_hours:g}")
         return (
             f"⚠️ هنوز کانال مقصدی برای زبان {esc(self._describe(scene))} تعیین نشده؛ تا آن موقع "
-            f"چیزی از این منبع منتشر نمی‌شود. <code>/setdestination @channel {scene}</code>"
+            f"چیزی از این منبع منتشر نمی‌شود. پست‌ها بدون AI منتظر کانال می‌مانند؛ پستی که بیش "
+            f"از {hours} ساعت منتظر بماند، منتشر نمی‌شود. "
+            f"<code>/setdestination @channel {scene}</code>"
         )
 
     # ---------------------------------------------------------------- sources
@@ -390,6 +394,9 @@ class ChannelService:
             ]
             await repos.channels.deactivate([d.channel.id for d in replaced], now)
             await repos.jobs.wake("publish", now)
+            # D-51: the posts and articles that waited for a channel of this language go now
+            for kind in (JobKind.PROCESS.value, JobKind.ARTICLE.value):
+                await repos.jobs.wake_waiting(kind, "no_destination", now)
             await repos.logs.add(
                 "destination_set", now, chat_id=info.chat_id, by=admin_id, language=code
             )

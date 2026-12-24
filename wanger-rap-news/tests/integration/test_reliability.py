@@ -65,7 +65,9 @@ async def test_no_destination_waits_without_losing_the_post(h: Harness) -> None:
     await h.command(OWNER, "/addsourcechannel @rap_source")
     await h.deliver(h.u.post(h.source(), 12, text="خبر زودهنگام"))
     await h.run()
-    assert (await h.post(SOURCE_ID, 12)).processing_status == "approved"
+    # D-51: it waits unprocessed for its channel (no AI is asked for a channel that does not
+    # exist); it used to wait processed ("approved")
+    assert (await h.post(SOURCE_ID, 12)).processing_status == "received"
     h.tg.add_channel(DEST_ID, "rap_dest", "Rap Dest")
     await h.command(OWNER, "/setdestination @rap_dest")
     await h.run()

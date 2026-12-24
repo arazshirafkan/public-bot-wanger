@@ -11,7 +11,7 @@ from __future__ import annotations
 import logging
 import uuid
 from collections.abc import Sequence
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
 
 from wanger_rapnews.ai.terminology import TerminologyService
@@ -35,6 +35,7 @@ from wanger_rapnews.processing.verification import STREAM_NUMBERS, cap_for, has_
 from wanger_rapnews.publishing.edits import post_text
 from wanger_rapnews.storage.db import Database
 from wanger_rapnews.storage.repositories import Repos
+from wanger_rapnews.workers.errors import Deferred
 
 log = logging.getLogger("wanger_rapnews.pipeline")
 
@@ -129,6 +130,18 @@ class Pipeline:
             scene = self._cfg.languages.code(source_settings.scene)
             post.scene = scene
             target = await destination_for(repos, self._cfg, scene)
+            if target is None:  # D-51: like an article, nothing is written or asked of the AI
+                raise Deferred(cfg.telegram.no_destination_retry_minutes * 60, "no_destination")
+            waited = now - post.created_at
+            if post.processed_at is None and waited > timedelta(hours=cfg.telegram.max_wait_hours):
+                # D-51: it waited too long for its channel — a new channel gets no old news
+                post.processing_status = PostStatus.REJECTED.value
+                post.status_reason = "too old when first processed"
+                post.processed_at = now
+                await repos.logs.add(
+                    "too_old", now, post_id=post.id, hours=round(waited.total_seconds() / 3600, 1)
+                )
+                return "too_old"
             destination_settings = (
                 target.settings
                 if target is not None

@@ -66,6 +66,14 @@ class TelegramConfig(_Strict):
     webhook_max_connections: int = Field(10, ge=1, le=100)
     #: webhook mode: how often the app checks getWebhookInfo and registers the webhook again
     webhook_check_minutes: float = Field(5, gt=0)
+    #: D-51: a channel post whose language has no destination channel yet waits this long
+    #: before it is looked at again — like an article (D-26), nothing is written and no AI is
+    #: asked for a channel that does not exist; /setdestination wakes it at once
+    no_destination_retry_minutes: float = Field(10, gt=0)
+    #: D-51: a channel post never processed this long after the bot received it (it waited for
+    #: its language's channel, or the worker was down) is rejected as too old, never published:
+    #: a new channel does not start with a flood of old news
+    max_wait_hours: float = Field(48, gt=0)
 
     @model_validator(mode="after")
     def _timeout_covers_long_poll(self) -> TelegramConfig:
