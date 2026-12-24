@@ -332,7 +332,7 @@ def build(
         wake=wake,
         article_review=article_review,
         sources=source_admin,
-        intel=IntelAdmin(db, cfg, clock, status),
+        intel=IntelAdmin(db, cfg, clock, status, events=events),
         rap=RapAdmin(db, cfg, clock, trends),
         editorial=EditorialAdmin(db, cfg, clock, corrections, daily, reports),
         routes=RouteAdmin(db, cfg, clock, channels),

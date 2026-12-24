@@ -115,6 +115,11 @@ class SettingsRepo:
         rows = await self.s.scalars(sa.select(Setting).where(Setting.key.startswith(prefix)))
         return {row.key: row.value for row in rows}
 
+    async def get_for_update(self, key: str, default: Any = None) -> Any:
+        """``get`` under a row lock (PostgreSQL), for a value two admins' buttons may change."""
+        row = await self.s.scalar(sa.select(Setting).where(Setting.key == key).with_for_update())
+        return default if row is None else row.value
+
 
 class LockRepo:
     """Lease locks (core): a crashed holder's lock simply expires."""
@@ -878,6 +883,20 @@ class JobRepo:
             .values(run_after=now, updated_at=now)
         )
 
+    async def wake_waiting(self, kind: str, reason: str, now: datetime) -> None:
+        """D-51: the jobs of this kind that wait for this (a ``Deferred``'s reason) may run at
+        once — unlike ``wake``, the other waits (a pause, a rate limit, the AI) are kept."""
+        await self.s.execute(
+            sa.update(ProcessingJob)
+            .where(
+                ProcessingJob.kind == kind,
+                ProcessingJob.status == JobStatus.FAILED.value,
+                ProcessingJob.last_error == reason,
+                ProcessingJob.run_after > now,
+            )
+            .values(run_after=now, updated_at=now)
+        )
+
     async def stuck(self, older_than: datetime) -> list[ProcessingJob]:
         stmt = sa.select(ProcessingJob).where(
             ProcessingJob.status == JobStatus.RUNNING.value, ProcessingJob.locked_at < older_than
@@ -1080,15 +1099,16 @@ class UpdateRepo:
             .values(processed_at=now, outcome=outcome[:64])
         )
 
-    async def count_pending(self) -> int:
-        return int(
-            await self.s.scalar(
-                sa.select(sa.func.count())
-                .select_from(TelegramUpdate)
-                .where(TelegramUpdate.processed_at.is_(None))
-            )
-            or 0
+    async def count_pending(self, *, exclude: int | None = None) -> int:
+        """Updates not processed yet; ``exclude``: the one being answered now (``/status``)."""
+        stmt = (
+            sa.select(sa.func.count())
+            .select_from(TelegramUpdate)
+            .where(TelegramUpdate.processed_at.is_(None))
         )
+        if exclude is not None:
+            stmt = stmt.where(TelegramUpdate.update_id != exclude)
+        return int(await self.s.scalar(stmt) or 0)
 
 
 class MaintenanceRepo:

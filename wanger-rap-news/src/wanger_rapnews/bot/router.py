@@ -14,7 +14,8 @@ Phase 5: ``/review``, ``/correct``, ``/corrections``, ``/daily``, ``/weekly``, `
 ``/sourcehealth`` — ``bot/editorial.py``.
 
 Phase 6: routed channels (``/route``, ``/routes`` — ``bot/routes.py``) and a translated copy's
-review card (``rc:a:<id>`` / ``rc:r:<id>`` — ``publishing/routing.py``)."""
+review card (``rc:a:<id>`` / ``rc:r:<id>`` — ``publishing/routing.py``); D-53: a translated note's
+card (``rn:a:<copy>.<note>`` / ``rn:r:<copy>.<note>``)."""
 
 from __future__ import annotations
 
@@ -266,6 +267,15 @@ class BotRouter:
                 reply = Reply(text)
                 answer = visible_text(text)[:190]
                 edit_markup = True
+            elif len(parts) == 3 and parts[0] == "rn" and parts[1] in ("a", "r"):
+                # D-53: an admin's note translated for a routed channel
+                if self._routing is None:
+                    text = NOT_AVAILABLE
+                else:
+                    text = await self._routing.decide_note(parts[1], parts[2], event.user_id)
+                reply = Reply(text)
+                answer = visible_text(text)[:190]
+                edit_markup = True
             elif len(parts) == 3 and parts[0] == "ss" and parts[1].isdigit():
                 reply = await self._channels.source_button(int(parts[1]), parts[2], event.user_id)
                 answer = "ذخیره شد"
@@ -321,7 +331,7 @@ class BotRouter:
         return Reply(texts.HELP)
 
     async def _status(self, cmd: Command) -> Reply:
-        return Reply(await self._stats.status_text())
+        return Reply(await self._stats.status_text(own_update=cmd.update_id))
 
     async def _stats_cmd(self, cmd: Command) -> Reply:
         return Reply(await self._stats.stats_text())

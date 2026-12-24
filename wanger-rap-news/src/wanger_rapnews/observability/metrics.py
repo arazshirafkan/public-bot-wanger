@@ -87,7 +87,8 @@ class StatsService:
         self._ai_calls_today = ai_calls_today
         self._ai_note = ai_note
 
-    async def status_text(self) -> str:
+    async def status_text(self, *, own_update: int | None = None) -> str:
+        """``own_update``: the ``/status`` request itself, never counted as waiting."""
         now = self._clock.now()
         async with self._db.tx() as repos:
             paused = bool(await repos.settings.get(PAUSED_KEY, False))
@@ -95,7 +96,7 @@ class StatsService:
             sources = await repos.channels.sources(active_only=True)
             counts = await repos.posts.status_counts()
             jobs = await repos.jobs.counts()
-            pending_updates = await repos.updates.count_pending()
+            pending_updates = await repos.updates.count_pending(exclude=own_update)
             beats = await heartbeats(repos)
             last = await repos.posts.last_published()
             # Phase 2: public sources and their articles

@@ -13,6 +13,9 @@ from the source language — never a rewrite of the whole article, D-18), ``arti
 ``language`` (D-26): the destination channel's — the AI writes in it (SMART translates a
 source in another language into it first), the relevance question is about its rap scene, and
 the post-check uses its translated-quote mark and its way of writing numbers.
+
+``sensitive_check`` (D-25 for articles, D-54 for channel posts and their edits): the AI's look
+for sensitive topics (golden rule 8) in a text the keyword lists may not cover.
 """
 
 from __future__ import annotations
@@ -65,6 +68,9 @@ AI_BUDGET = "ai_budget"
 AI_FAILED = "ai_failed"
 AI_UNAVAILABLE = "ai_unavailable"
 AI_BLOCKED = "ai_blocked"
+#: D-25 / D-54 (review reasons): the AI called the text sensitive / could not answer
+SENSITIVE_AI = "sensitive_ai"
+SENSITIVE_UNCHECKED = "sensitive_unchecked"
 
 
 class _SkipAnalysis(Exception):
@@ -204,4 +210,105 @@ class Transformer:
             calls=calls,
             postcheck=list(check.problems),
             categories=ai_categories,
+        )
+
+    def needs_sensitive_check(self, language: str | None, text: str) -> bool:
+        """D-54: a channel post (or an edit of one) the keyword lists may not cover —
+        ``ai.sensitive_check``: not in Persian (the default), always, or never. A bot without
+        an AI provider keeps the keyword lists alone (D-07), as before."""
+        if not text.strip() or not self._ai.available:
+            return False
+        match self._cfg.sensitive_check:
+            case "always":
+                return True
+            case "non_persian":
+                return language != "fa"
+            case _:
+                return False
+
+    async def sensitive_check(
+        self, *, post_id: uuid.UUID | None, text: str
+    ) -> tuple[list[str], dict[str, Any]]:
+        """D-54 (as D-25): the review reasons and what was found. «Sensitive» → a human looks;
+        «not sensitive» turns no rule off; not answered (AI off, out of budget, failed,
+        blocked) → a human looks — never published unlooked-at (golden rule 8)."""
+        why = await self._ai.usable()
+        if why is not None:
+            return [SENSITIVE_UNCHECKED], {"unchecked": why}
+        provider = self._ai.provider
+        source_text = text[: self._cfg.max_input_chars]
+        try:
+            found = await self._ai.run(
+                "detect_sensitive_content",
+                post_id,
+                lambda: provider.detect_sensitive_content(source_text),
+            )
+        except AIBudgetExhausted:
+            return [SENSITIVE_UNCHECKED], {"unchecked": "budget"}
+        except AIUnavailable:
+            return [SENSITIVE_UNCHECKED], {"unchecked": "unavailable"}
+        except AIBlocked:
+            return [SENSITIVE_UNCHECKED], {"unchecked": "blocked"}
+        except AIFailed:
+            return [SENSITIVE_UNCHECKED], {"unchecked": "failed"}
+        info: dict[str, Any] = {
+            "sensitive": found.sensitive,
+            "topics": [str(t)[:40] for t in found.topics][:5],
+            "reason": found.reason[:200],
+        }
+        return ([SENSITIVE_AI] if found.sensitive else []), info
+
+    async def translate_text(
+        self,
+        *,
+        post_id: uuid.UUID | None,
+        text: str,
+        source_language: str | None,
+        language: str,
+        article_id: uuid.UUID | None = None,
+        glossary: str = "",
+    ) -> Transformed:
+        """D-53: a translation only (an admin's note under a translated copy) — no rewrite, no
+        headline, no verdict; the same post-check and translated-quote mark as a news text."""
+        if not text.strip():
+            return Transformed(mode_used=Mode.COPY)
+        if not self._ai.available:
+            return Transformed(mode_used=Mode.SMART, review_reasons=[AI_UNAVAILABLE])
+        source_text = text[: self._cfg.max_input_chars]
+        provider = self._ai.provider
+        calls: list[CallMeta] = []
+        try:
+            translated = await self._ai.run(
+                "translate",
+                post_id,
+                lambda: provider.translate(source_text, language, glossary=glossary),
+                article_id=article_id,
+                meta=calls,
+            )
+        except AIBudgetExhausted:
+            return Transformed(mode_used=Mode.SMART, review_reasons=[AI_BUDGET], calls=calls)
+        except AIUnavailable:
+            return Transformed(mode_used=Mode.SMART, review_reasons=[AI_UNAVAILABLE], calls=calls)
+        except AIBlocked:
+            return Transformed(mode_used=Mode.SMART, review_reasons=[AI_BLOCKED], calls=calls)
+        except AIFailed:
+            return Transformed(mode_used=Mode.SMART, review_reasons=[AI_FAILED], calls=calls)
+        check = postcheck(
+            source_text,
+            translated.text,
+            language=language,
+            source_language=source_language,
+            quote_marks=(self._languages.pack(language).quote_mark,),
+        )
+        return Transformed(
+            mode_used=Mode.SMART,
+            text=translated.text.strip(),
+            review_reasons=[f"postcheck:{p}" for p in check.problems],
+            ai_output={
+                "steps": ["translate"],
+                "text": translated.text,
+                "translated_quotes": check.translated_quotes,
+            },
+            calls=calls,
+            postcheck=list(check.problems),
         )

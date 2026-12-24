@@ -32,6 +32,8 @@ from wanger_rapnews.ai.service import EMBED, AIService
 from wanger_rapnews.config.models import AppConfig
 from wanger_rapnews.enums import (
     ArticleStatus,
+    EntityKind,
+    EntityRole,
     EventState,
     ItemKind,
     JobKind,
@@ -76,6 +78,17 @@ class Clustered:
     @property
     def duplicate(self) -> bool:
         return self.role is MemberRole.DUPLICATE
+
+
+@dataclass(frozen=True, slots=True)
+class Split:
+    """An admin's ``/event <id> split <item>`` (D-52): the item's new event, or why nothing
+    changed (``refused``: missing, merged, not_member, lead, copy)."""
+
+    new_event: int | None = None
+    refused: str | None = None
+    #: the item's status: a semantic duplicate stays one (an admin's /approve publishes it)
+    status: str | None = None
 
 
 def lead_of(event: Event) -> ItemRef | None:
@@ -376,6 +389,111 @@ class EventService:
         article.processed_at = now
         article.updated_at = now
         await repos.logs.add("duplicate", now, article_id=article.id, match=info)
+
+    # ---------------------------------------------------------------- admin: split (D-52)
+    async def split(self, event_id: int, ref: ItemRef, admin_id: int) -> Split:
+        """An item that joined this event by mistake gets an event of its own, as its lead,
+        with its evidence; the event is counted again without it. Bookkeeping only: the item's
+        status stays (a semantic duplicate is still not published — /approve publishes it),
+        nothing published is touched, and the caller computes both events' status again. The
+        lead never leaves its event, and an exact or near copy is the same text: never split."""
+        now = self._clock.now()
+        async with self._db.tx() as repos:
+            found = await repos.events.get(event_id)
+            if found is None:
+                return Split(refused="missing")
+            await repos.events.lock_scene(found.scene)  # no clustering in this scene meanwhile
+            event = await repos.events.get_for_update(event_id)
+            if event is None:
+                return Split(refused="missing")
+            if event.state == EventState.MERGED.value:
+                return Split(refused="merged")
+            member = await repos.events.member_for(**ref.ids())
+            if member is None or member.event_id != event.id:
+                return Split(refused="not_member")
+            if lead_of(event) == ref:
+                return Split(refused="lead")
+            if member.linked_by in (LinkedBy.EXACT.value, LinkedBy.NEAR.value):
+                return Split(refused="copy")
+            item = await describe(repos, self._cfg, ref)
+            row = await (repos.posts.get(ref.id) if ref.is_post else repos.articles.get(ref.id))
+            if item is None or row is None:
+                return Split(refused="missing")
+            model = self._cfg.pipeline.ai.embedding_model
+            stored = await repos.embeddings.get(model, **ref.ids())
+            vector = normalize(stored.vector) if stored is not None else None
+            names = await self.names_in(repos, item)
+            new = await repos.events.add(
+                Event(
+                    scene=event.scene,
+                    state=EventState.OPEN.value,
+                    title=item.title,
+                    categories=list(item.categories),
+                    names=names[:MAX_EVENT_NAMES],
+                    lead_post_id=ref.id if ref.is_post else None,
+                    lead_article_id=None if ref.is_post else ref.id,
+                    centroid=vector,
+                    embedded_members=1 if vector is not None else 0,
+                    member_count=1,
+                    origin_count=1,
+                    published_at=row.published_at,
+                    first_seen_at=item.when,
+                    last_seen_at=item.when,
+                    created_at=now,
+                    updated_at=now,
+                )
+            )
+            score = member.similarity  # kept in the log: a wrong match calibrates thresholds
+            member.event_id = new.id
+            member.role = MemberRole.LEAD.value
+            member.linked_by = LinkedBy.ADMIN.value
+            member.similarity = None
+            moved = await repos.events.move_member_evidence(member.id, new.id, now)
+            # the artists its own text names (registry spellings) are linked to its event too;
+            # the old event keeps its links (they are not told apart by source)
+            for entity in await repos.events.entities(event.id):
+                if entity.kind != EntityKind.ARTIST.value:
+                    continue
+                artist = await repos.artists.get(entity.entity_id)
+                if artist is not None and artist.name_key in names:
+                    await repos.events.add_entity(
+                        new.id, entity.kind, entity.entity_id, EntityRole.MENTIONED.value, now
+                    )
+            await self._recount(repos, event, now)
+            await repos.logs.add(
+                "event_split", now, event_id=event.id, new_event=new.id, **self._log_ids(ref),
+                claims=moved, match=score, by=admin_id,
+            )  # fmt: skip
+            return Split(new_event=new.id, status=item.status)
+
+    async def _recount(self, repos: Repos, event: Event, now: datetime) -> None:
+        """An event's members, origins, centroid and time span from the members it has now
+        (after a split). Its names and categories stay: they also hold what the AI found."""
+        cfg = self._cfg.pipeline.intelligence
+        model = self._cfg.pipeline.ai.embedding_model
+        members = [m for m in await repos.events.members(event.id) if m.event_id == event.id]
+        centroid: list[float] | None = None
+        embedded = 0
+        times: list[datetime] = []
+        for member in members:
+            ref = ref_of(member)
+            item = await describe(repos, self._cfg, ref)
+            if item is not None:
+                times.append(item.when)
+            if member.linked_by in (LinkedBy.EXACT.value, LinkedBy.NEAR.value):
+                continue  # a copy never added its vector (attach_copy)
+            stored = await repos.embeddings.get(model, **ref.ids())
+            if stored is not None:
+                centroid = add_to_centroid(centroid, embedded, stored.vector)
+                embedded += 1
+        event.member_count = len(members)
+        event.origin_count = len(origins(reports_of(members), cfg.syndication_max_distance))
+        event.centroid = centroid
+        event.embedded_members = embedded
+        if times:
+            event.first_seen_at = min(times)
+            event.last_seen_at = max(times)
+        event.updated_at = now
 
     # ---------------------------------------------------------------- helpers
     async def _alive(self, repos: Repos, ref: ItemRef) -> bool:

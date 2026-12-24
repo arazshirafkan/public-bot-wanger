@@ -60,6 +60,8 @@ from wanger_rapnews.processing.review_levels import (
 from wanger_rapnews.processing.transform import (
     AI_BUDGET,
     AI_FAILED,
+    SENSITIVE_AI,
+    SENSITIVE_UNCHECKED,
     Transformed,
     Transformer,
 )
@@ -81,8 +83,6 @@ log = logging.getLogger("wanger_rapnews.articles")
 #: is in processing/verification.py). FOREIGN_LANGUAGE: without an AI text the source's own
 #: headline would be published, and it is not in the channel's language
 FOREIGN_LANGUAGE = "foreign_language"
-SENSITIVE_AI = "sensitive_ai"
-SENSITIVE_UNCHECKED = "sensitive_unchecked"
 RELEVANCE_UNSURE = "relevance_unsure"
 
 

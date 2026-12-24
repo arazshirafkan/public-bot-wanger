@@ -11,7 +11,7 @@ from __future__ import annotations
 import logging
 import uuid
 from collections.abc import Sequence
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
 
 from wanger_rapnews.ai.terminology import TerminologyService
@@ -35,6 +35,7 @@ from wanger_rapnews.processing.verification import STREAM_NUMBERS, cap_for, has_
 from wanger_rapnews.publishing.edits import post_text
 from wanger_rapnews.storage.db import Database
 from wanger_rapnews.storage.repositories import Repos
+from wanger_rapnews.workers.errors import Deferred
 
 log = logging.getLogger("wanger_rapnews.pipeline")
 
@@ -129,6 +130,18 @@ class Pipeline:
             scene = self._cfg.languages.code(source_settings.scene)
             post.scene = scene
             target = await destination_for(repos, self._cfg, scene)
+            if target is None:  # D-51: like an article, nothing is written or asked of the AI
+                raise Deferred(cfg.telegram.no_destination_retry_minutes * 60, "no_destination")
+            waited = now - post.created_at
+            if post.processed_at is None and waited > timedelta(hours=cfg.telegram.max_wait_hours):
+                # D-51: it waited too long for its channel — a new channel gets no old news
+                post.processing_status = PostStatus.REJECTED.value
+                post.status_reason = "too old when first processed"
+                post.processed_at = now
+                await repos.logs.add(
+                    "too_old", now, post_id=post.id, hours=round(waited.total_seconds() / 3600, 1)
+                )
+                return "too_old"
             destination_settings = (
                 target.settings
                 if target is not None
@@ -199,6 +212,13 @@ class Pipeline:
             classification=classification,
             transformed=transformed,
         )
+        ai_sensitive: dict[str, Any] | None = None
+        if not reasons and self._transformer.needs_sensitive_check(classification.language, text):
+            # D-54: a post the keyword lists may not cover (not in Persian): the AI looks too
+            found, ai_sensitive = await self._transformer.sensitive_check(
+                post_id=post_id, text=text
+            )
+            reasons.extend(found)
         now = self._clock.now()
         async with self._db.tx() as repos:
             post = await repos.posts.get_for_update(post_id)
@@ -212,6 +232,15 @@ class Pipeline:
             post.mode_used = (transformed.mode_used if transformed.text else Mode.COPY).value
             post.verification = transformed.verification.value if transformed.verification else None
             post.ai_output = transformed.ai_output
+            if ai_sensitive is not None:  # D-54: what the AI's look found, for the record
+                post.ai_output = {**(transformed.ai_output or {}), "sensitive_check": ai_sensitive}
+                await repos.logs.add(
+                    "sensitive_checked",
+                    now,
+                    post_id=post.id,
+                    sensitive=ai_sensitive.get("sensitive"),
+                    unchecked=ai_sensitive.get("unchecked"),
+                )
             post.scores = transformed.scores
             post.processed_at = now
             post.updated_at = now

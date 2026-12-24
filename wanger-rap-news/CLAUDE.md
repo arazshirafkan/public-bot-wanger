@@ -62,7 +62,9 @@ docker compose up -d --build && curl http://127.0.0.1:8080/health
 - Telegram HTML only through `core/telegram_html.py` / `publishing/`; limits counted in UTF-16
   after entity parsing; attribution and CTA always whole (`publishing/fit.py`).
 - Sensitive topics: a minimum list is built into `processing/classify.py` (YAML can add, never
-  remove). A sensitive post or edit always waits for a human.
+  remove). A sensitive post or edit always waits for a human. A post or edit not in Persian also
+  gets the AI's look (D-54, `Transformer.sensitive_check`, `ai.sensitive_check`): «sensitive» or no
+  answer → a human; without an AI provider the keyword lists alone, as before.
 - AI: only through `AIProvider`; Pydantic-validated output; versioned prompt files; every call an
   `ai_runs` row; the deterministic post-check sends invented facts to review. No AI text in COPY (D-31:
   embeddings and facts are analysis and read COPY posts too; what is published is the source's text).
@@ -110,6 +112,10 @@ docker compose up -d --build && curl http://127.0.0.1:8080/health
   place under its own send key (`status:<item>:<line>:<n>`), never as a correction message.
 - Facts and status-edit jobs (`intel`, `article_intel`) run in the collector (scheduler role,
   D-36), never in the worker. Tests: `FakeAIProvider.vectors` decides which texts are one news.
+- An admin's `/event <id> split <item>` (D-52) is bookkeeping only: the item and its evidence get
+  an event of their own, its status stays (only `/approve` publishes a semantic duplicate), and
+  the lead or an exact / near copy never splits. SQLite does not enforce foreign keys: anything
+  that deletes rows (claims, events) needs a PostgreSQL test.
 
 ## Phase 4 rules (importance, breaking news, trends, releases, disses)
 
@@ -156,7 +162,9 @@ docker compose up -d --build && curl http://127.0.0.1:8080/health
 - **A copy in another language is an AI text** (D-48): `Transformer.run(mode=SMART, analyse=False)`
   from what was published, with the post-check and the channel's quote mark; sensitive, reviewed or
   post-checked items wait for an admin (`rc:a:<id>`). Never the source's text in another language:
-  without AI the copy waits, then is skipped. Every AI text is audited (D-24).
+  without AI the copy waits, then is skipped. Every AI text is audited (D-24). An admin's note
+  under it is the admin's own words translated alone (D-53, `Transformer.translate_text`), under the
+  same review rule (`rn:a:<copy>.<note>`; its state in settings `route.note.<copy>.<note>`).
 - **The dashboard is read only** (D-49, `api/dashboard.py`): off without
   `WANGER_RAPNEWS_DASHBOARD_TOKEN`; no action buttons, no script (CSP), autoescape on, the security
   headers on every response, links only http(s). Page data comes from `observability/dashboard.py`.

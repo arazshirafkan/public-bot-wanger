@@ -66,6 +66,14 @@ class TelegramConfig(_Strict):
     webhook_max_connections: int = Field(10, ge=1, le=100)
     #: webhook mode: how often the app checks getWebhookInfo and registers the webhook again
     webhook_check_minutes: float = Field(5, gt=0)
+    #: D-51: a channel post whose language has no destination channel yet waits this long
+    #: before it is looked at again — like an article (D-26), nothing is written and no AI is
+    #: asked for a channel that does not exist; /setdestination wakes it at once
+    no_destination_retry_minutes: float = Field(10, gt=0)
+    #: D-51: a channel post never processed this long after the bot received it (it waited for
+    #: its language's channel, or the worker was down) is rejected as too old, never published:
+    #: a new channel does not start with a flood of old news
+    max_wait_hours: float = Field(48, gt=0)
 
     @model_validator(mode="after")
     def _timeout_covers_long_poll(self) -> TelegramConfig:
@@ -227,7 +235,8 @@ class AIConfig(_Strict):
     #: an article that met an exhausted budget is looked at again after this long
     budget_retry_minutes: float = Field(30, gt=0)
     #: AI check for sensitive topics (golden rule 8) besides the keyword rules: for sources that
-    #: are not in Persian (the keyword lists are mostly Persian), always, or never
+    #: are not in Persian (the keyword lists are mostly Persian), always, or never — site
+    #: articles (D-25), channel posts and their edits (D-54)
     sensitive_check: Literal["non_persian", "always", "off"] = "non_persian"
     #: planning only (the free tier costs nothing): USD per million tokens
     price_input_per_million: float = Field(0.30, ge=0)

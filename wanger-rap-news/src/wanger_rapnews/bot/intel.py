@@ -4,8 +4,9 @@
 The registry is the admins': a name the AI found is only a candidate («پیشنهادی») until an
 admin verifies it, and real names, countries and cities are written by admins only (golden
 rule 9). An event's members, claims, versions and statuses are shown as they are; an admin can
-merge two events that are one piece of news (a duplicate the machine missed). Every input is
-validated (spec §8); replies are in Persian.
+merge two events that are one piece of news (a duplicate the machine missed), and split out an
+item that joined an event by mistake (D-52). Every input is validated (spec §8); replies are in
+Persian.
 """
 
 from __future__ import annotations
@@ -19,13 +20,22 @@ from wanger_rapnews.channel_settings import SettingError, parse_language
 from wanger_rapnews.config.models import AppConfig
 from wanger_rapnews.core.telegram_html import esc, safe_href
 from wanger_rapnews.core.text import clean_text, to_persian_digits, truncate
-from wanger_rapnews.enums import ArtistCategory, EventState, LinkedBy, MemberRole, Verification
-from wanger_rapnews.intelligence.events import merge_names
+from wanger_rapnews.enums import (
+    ArtistCategory,
+    EventState,
+    LinkedBy,
+    MemberRole,
+    PostStatus,
+    Verification,
+)
+from wanger_rapnews.intelligence.events import EventService, merge_names
+from wanger_rapnews.intelligence.items import ItemRef
 from wanger_rapnews.intelligence.status import StatusService
 from wanger_rapnews.ports import Clock
+from wanger_rapnews.processing.article_review import resolve
 from wanger_rapnews.processing.similarity import merge_centroids, name_key
 from wanger_rapnews.storage.db import Database
-from wanger_rapnews.storage.models import Album, Artist, Event, Track
+from wanger_rapnews.storage.models import Album, Artist, Event, TelegramPost, Track
 from wanger_rapnews.storage.repositories import Repos, short_id
 
 MAX_NAME = 100
@@ -55,8 +65,26 @@ ARTIST_KEYS = ("category", "realname", "country", "city", "link", "name", "prior
 EVENTS_USAGE = (
     "/events [زبان] — رویدادهای اخیر (هر رویداد = یک خبر از چند منبع)\n"
     "/event &lt;id&gt; — منابع، ادعاها و وضعیت یک رویداد\n"
-    "/event &lt;id&gt; merge &lt;id دیگر&gt; — یکی‌کردن دو رویدادِ یک خبر"
+    "/event &lt;id&gt; merge &lt;id دیگر&gt; — یکی‌کردن دو رویدادِ یک خبر\n"
+    "/event &lt;id&gt; split &lt;شناسهٔ پست یا خبر&gt; — جدا کردن خبری که اشتباهی به رویداد پیوسته"
 )
+SPLIT_USAGE = "مثل <code>/event 12 split 1a2b3c4d</code> (آن پست یا خبر از رویداد ۱۲ جدا می‌شود)"
+#: D-52: why ``/event <id> split <item>`` changed nothing ({n}: the event in Persian digits)
+SPLIT_REFUSED = {
+    "missing": "رویداد {n} یا این {label} پیدا نشد.",
+    "merged": (
+        "رویداد {n} در رویداد دیگری ادغام شده؛ منبع‌هایش آنجاست (<code>/event {event}</code>)."
+    ),
+    "not_member": "این {label} عضو رویداد {n} نیست (منبع‌ها: <code>/event {event}</code>).",
+    "lead": (
+        "{label} اصلیِ رویداد جدا نمی‌شود. منبع‌های دیگر را جدا کنید؛ اگر چندتایشان یک خبرند، "
+        "بعد با <code>/event … merge …</code> یکی‌شان کنید."
+    ),
+    "copy": (
+        "این {label} کپی متنیِ همان خبر است (تکراری دقیق یا نزدیک) و جدا نمی‌شود. "
+        "اگر خبر دیگری است و باید منتشر شود: <code>/approve {sid}</code>"
+    ),
+}
 
 
 def fa(number: int) -> str:
@@ -151,12 +179,19 @@ def importance_lines(event: Event) -> list[str]:
 
 class IntelAdmin:
     def __init__(
-        self, db: Database, cfg: AppConfig, clock: Clock, status: StatusService | None = None
+        self,
+        db: Database,
+        cfg: AppConfig,
+        clock: Clock,
+        status: StatusService | None = None,
+        events: EventService | None = None,
     ) -> None:
         self._db = db
         self._cfg = cfg
         self._clock = clock
         self._status = status
+        #: D-52: ``/event <id> split <item>``
+        self._events = events
 
     # ---------------------------------------------------------------- /artists
     async def artists(self, args: str, admin_id: int) -> Reply:
@@ -525,9 +560,16 @@ class IntelAdmin:
         event_id = _id(parts[0])
         if event_id is None:
             return Reply("شناسهٔ رویداد عدد است، مثل <code>/event 12</code>")
+        if len(parts) >= 2 and parts[1].lower() == "split":  # D-52
+            if len(parts) != 3:
+                return Reply(SPLIT_USAGE)
+            return await self._split(event_id, parts[2], admin_id)
         if len(parts) >= 2:
             if parts[1].lower() != "merge" or len(parts) != 3 or _id(parts[2]) is None:
-                return Reply("مثل <code>/event 12 merge 15</code> (۱۵ در ۱۲ ادغام می‌شود)")
+                return Reply(
+                    "مثل <code>/event 12 merge 15</code> (۱۵ در ۱۲ ادغام می‌شود) یا "
+                    "<code>/event 12 split 1a2b3c4d</code> (آن خبر از ۱۲ جدا می‌شود)"
+                )
             return await self._merge_events(event_id, int(parts[2]), admin_id)
         async with self._db.tx() as repos:
             event = await repos.events.get(event_id)
@@ -610,6 +652,7 @@ class IntelAdmin:
             lines.append("\n<b>هنرمندها</b> (؟ = پیشنهادی)")
             lines.append("، ".join(names))
         lines.append(f"\nادغام با رویداد دیگر: <code>/event {event.id} merge &lt;id&gt;</code>")
+        lines.append(f"جدا کردن یک منبع: <code>/event {event.id} split &lt;شناسه&gt;</code>")
         return "\n".join(lines)
 
     async def _merge_events(self, keep_id: int, other_id: int, admin_id: int) -> Reply:
@@ -661,3 +704,33 @@ class IntelAdmin:
             "اگر لازم است /reject کنید.\nجزئیات: "
             f"<code>/event {keep_id}</code>"
         )
+
+    async def _split(self, event_id: int, raw: str, admin_id: int) -> Reply:
+        """D-52: an item that joined the event by mistake gets an event of its own; its
+        status stays (a semantic duplicate is published only by an admin's /approve)."""
+        if self._events is None:
+            return Reply("جدا کردن خبر از رویداد در این اجرا در دسترس نیست.")
+        async with self._db.tx() as repos:
+            item = await resolve(repos, raw)
+        if isinstance(item, str):
+            return Reply(item)
+        ref = ItemRef.post(item.id) if isinstance(item, TelegramPost) else ItemRef.article(item.id)
+        sid = short_id(item.id)
+        done = await self._events.split(event_id, ref, admin_id)
+        if done.refused is not None or done.new_event is None:
+            why = SPLIT_REFUSED.get(done.refused or "missing", SPLIT_REFUSED["missing"])
+            return Reply(why.format(n=fa(event_id), event=event_id, label=ref.label_fa, sid=sid))
+        if self._status is not None:
+            await self._status.refresh(event_id)
+            await self._status.refresh(done.new_event)
+        lines = [
+            f"✅ {ref.label_fa} <code>{sid}</code> از رویداد {fa(event_id)} جدا شد و رویداد "
+            f"خودش را دارد: <code>/event {done.new_event}</code>",
+            "وضعیت هر دو رویداد دوباره حساب شد؛ خط «📌»ِ منتشرشده پایین نمی‌آید.",
+        ]
+        if done.status == PostStatus.IGNORED_DUPLICATE.value:  # the same value for articles
+            lines.append(
+                f"این {ref.label_fa} هنوز «تکراری» مانده و منتشر نمی‌شود؛ برای انتشارش: "
+                f"<code>/approve {sid}</code>"
+            )
+        return Reply("\n".join(lines))

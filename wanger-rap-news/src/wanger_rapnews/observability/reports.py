@@ -17,6 +17,7 @@ from zoneinfo import ZoneInfo
 
 from wanger_rapnews.bot import texts
 from wanger_rapnews.bot.notify import Notifier, split_reply
+from wanger_rapnews.channel_settings import DestinationConfig
 from wanger_rapnews.config.models import AppConfig
 from wanger_rapnews.core.telegram_html import esc
 from wanger_rapnews.core.text import to_persian_digits, truncate
@@ -99,6 +100,21 @@ class ReportService:
             body = await self._analytics_lines(repos, now - timedelta(days=days), now)
         return "\n".join([f"<b>📈 آمار {fa(days)} روز گذشته</b>", *body])
 
+    async def _other_channel(self, repos: Repos, chat_id: int) -> tuple[str, str]:
+        """A chat that is not an active main channel, by its name and language — never a bare
+        number when the bot knows the channel."""
+        channel = await repos.channels.by_chat_id(chat_id)
+        if channel is None:
+            return str(chat_id), ""
+        name = f"@{channel.username}" if channel.username else (channel.title or str(chat_id))
+        settings = DestinationConfig.of(
+            await repos.channels.destination_settings(channel.id),
+            self._cfg.pipeline.defaults.destination,
+        )
+        language = self._cfg.languages.describe(settings.default_language)
+        routed = await repos.routes.for_channel(channel.id) is not None
+        return name, f" ({language}، {'کانال مسیر' if routed else 'مقصد قبلی'})"
+
     async def _analytics_lines(self, repos: Repos, start: datetime, now: datetime) -> list[str]:
         top = self._cfg.pipeline.analytics.top
         posts = await repos.reports.published_posts(start)
@@ -128,6 +144,8 @@ class ReportService:
                     else str(chat_id)
                 )
                 language = f" ({self._cfg.languages.describe(target.language)})" if target else ""
+                if target is None:  # a routed channel (D-47) or a former main channel
+                    name, language = await self._other_channel(repos, chat_id)
                 news = kinds.get(SendKind.POST.value, 0) + kinds.get(SendKind.ARTICLE.value, 0)
                 extra = [
                     f"{label} {fa(kinds[k])}"

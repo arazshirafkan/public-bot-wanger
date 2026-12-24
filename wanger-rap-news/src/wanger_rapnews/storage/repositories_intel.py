@@ -15,7 +15,7 @@ from typing import Any
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from wanger_rapnews.enums import EntityKind, EntityRole, EventState
+from wanger_rapnews.enums import EntityKind, EntityRole, EventState, Verification
 from wanger_rapnews.storage.insert import dialect_insert
 from wanger_rapnews.storage.models import (
     Album,
@@ -486,6 +486,10 @@ class EventRepo:
                     "versions": [], "created_at": now, "updated_at": now,
                 },
             )  # fmt: skip
+            # a diss standing on this claim stands on the kept one (the claims are deleted below)
+            await self.s.execute(
+                sa.update(Diss).where(Diss.claim_id == claim.id).values(claim_id=target)
+            )
             rows = (
                 await self.s.scalars(sa.select(Evidence).where(Evidence.claim_id == claim.id))
             ).all()
@@ -499,6 +503,60 @@ class EventRepo:
                     }
                 )  # fmt: skip
         await self.s.execute(sa.delete(Claim).where(Claim.event_id == from_id))
+
+    async def move_member_evidence(self, member_id: int, to_id: int, now: datetime) -> int:
+        """D-52: an admin's split — one member's evidence moves to the same keys of its new
+        event (its first claim is the new event's main one, as for a lead whose facts marked
+        none). A claim it leaves without evidence goes, unless a diss stands on it (the next
+        refresh recomputes the diss). The number of pieces moved."""
+        rows = (
+            await self.s.execute(
+                sa.select(Evidence, Claim)
+                .join(Claim, Claim.id == Evidence.claim_id)
+                .where(Evidence.member_id == member_id, Claim.event_id != to_id)
+                .order_by(Evidence.id)
+            )
+        ).all()
+        left: set[int] = set()
+        for index, (row, claim) in enumerate(rows):
+            target = await self.claim_id(
+                to_id,
+                claim.claim_key,
+                {
+                    "kind": claim.kind, "slot": claim.slot, "main": index == 0,
+                    "status": Verification.UNVERIFIED.value, "confidence": 0, "origins": 0,
+                    "versions": [], "created_at": now, "updated_at": now,
+                },
+            )  # fmt: skip
+            await self.put_evidence(
+                {
+                    "claim_id": target, "member_id": row.member_id, "stance": row.stance,
+                    "value": row.value, "value_key": row.value_key, "quote": row.quote,
+                    "hedged": row.hedged, "attributed_to": row.attributed_to,
+                    "created_at": row.created_at,
+                }
+            )  # fmt: skip
+            await self.s.execute(sa.delete(Evidence).where(Evidence.id == row.id))
+            left.add(claim.id)
+        if left:
+            kept: set[int | None] = set(
+                (
+                    await self.s.scalars(
+                        sa.select(Evidence.claim_id).where(Evidence.claim_id.in_(sorted(left)))
+                    )
+                ).all()
+            )
+            kept |= set(
+                (
+                    await self.s.scalars(
+                        sa.select(Diss.claim_id).where(Diss.claim_id.in_(sorted(left)))
+                    )
+                ).all()
+            )
+            gone = sorted(left - {k for k in kept if k is not None})
+            if gone:
+                await self.s.execute(sa.delete(Claim).where(Claim.id.in_(gone)))
+        return len(rows)
 
 
 class EmbeddingRepo:
