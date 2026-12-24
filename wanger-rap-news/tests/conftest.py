@@ -224,7 +224,9 @@ def make_harness(
     ai: AIProvider | None = None,
     redis_client: Any = None,
     with_api: bool = True,
+    mother_http: Any = None,
 ) -> Harness:
+    """``mother_http`` (Phase 6): the mother bot's HTTP client (a mock transport)."""
     tg = FakeTelegram()
     clock = FakeClock()
     web = FakeWeb()
@@ -242,6 +244,7 @@ def make_harness(
         sleep=no_sleep,
         source_http=web.client(),
         resolver=web.resolver(),
+        mother_http=mother_http,
     )
     return Harness(rt, tg, clock, web)
 
