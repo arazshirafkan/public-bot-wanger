@@ -67,6 +67,10 @@ AI_UNAVAILABLE = "ai_unavailable"
 AI_BLOCKED = "ai_blocked"
 
 
+class _SkipAnalysis(Exception):
+    """``analyse=False``: leave out the verify / classify calls."""
+
+
 class Transformer:
     def __init__(
         self, ai: AIService, cfg: AIConfig, languages: LanguagesConfig | None = None
@@ -89,7 +93,10 @@ class Transformer:
         precomputed: ClassifyOutput | None = None,
         summary_only: int | None = None,
         language: str = "fa",
+        analyse: bool = True,
     ) -> Transformed:
+        """``analyse=False`` (Phase 6, D-48): only the text — no verify / classify calls (a
+        routed copy shows its news' own «📌» line, so their answers would not be used)."""
         if mode is Mode.COPY or not text.strip():
             return Transformed(mode_used=Mode.COPY)
         if not self._ai.available:
@@ -147,6 +154,8 @@ class Transformer:
             scores: dict[str, int] | None = None
             ai_categories: list[str] | None = None
             try:
+                if not analyse:
+                    raise _SkipAnalysis
                 verdict = (
                     await ask("verify", lambda: provider.verify(source_text, source=source))
                 ).verification
@@ -155,6 +164,8 @@ class Transformer:
                 )
                 scores = {"importance": scored.importance, "confidence": scored.confidence}
                 ai_categories = [c.value for c in scored.categories]
+            except _SkipAnalysis:
+                verdict, scores = None, None
             except AIBudgetExhausted:
                 raise
             except AIFailed:

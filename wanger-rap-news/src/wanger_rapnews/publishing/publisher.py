@@ -564,6 +564,34 @@ class PublishService:
             article_id=article_id,
         )
 
+    # ---------------------------------------------------------------- Phase 6 (D-47)
+    async def send_plan(
+        self,
+        plan: Plan,
+        *,
+        key: str,
+        kind: SendKind,
+        chat_id: int,
+        post_id: uuid.UUID | None,
+        mode_used: str | None,
+        version: int | None,
+        article_id: uuid.UUID | None = None,
+    ) -> Executed:
+        """A plan for another chat (a routed channel's copy): the same claim → send → record
+        of every message, under ``key:<index>``."""
+        if self._api is None:
+            return Executed("failed", [], error="no_bot_token")
+        return await self._execute(
+            plan,
+            key=key,
+            kind=kind,
+            chat_id=chat_id,
+            post_id=post_id,
+            mode_used=mode_used,
+            version=version,
+            article_id=article_id,
+        )
+
     # ---------------------------------------------------------------- execution
     async def _execute(
         self,
