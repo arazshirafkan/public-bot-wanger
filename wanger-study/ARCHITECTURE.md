@@ -35,7 +35,8 @@ stays with `superseded_at`: Phase 3's correction reply needs what the old post s
   minutes is enough: deadlines do not change by the minute. Port 8085 is only reserved.
 - **ADR-S04 — RSS/Atom only in Phase 1.** `api` and `page` exist as names and are refused by the
   configuration until built. Consequence: no official source yet for the Netherlands, Türkiye,
-  Australia and the tests, because none of them offers a usable feed (`docs/SOURCES_CHECK.md`).
+  Australia and most tests, because none of them offers a usable feed (`docs/SOURCES_CHECK.md`).
+  Duolingo and LSAC are on by the owner's decision; `title_names` keeps their other blog posts out.
 - **ADR-S05 — Deadlines are read by rules, conservatively.** The nearest cue before a date gives it its
   role. No year, no day, two readings, a two-digit year, an impossible or a Jalali date: unclear, so
   the owner decides. `03.04.2027` counts as ambiguous too, even from a German source.

@@ -153,7 +153,7 @@ def test_real_config_is_valid() -> None:
         assert source.terms and source.owner_group
         assert source.active or source.inactive_reason  # a failed feed always says why
         assert source.excerpt is False or source.is_official  # quoting needs an open licence
-    assert len({s.rss_url for s in config.active_sources}) == len(config.active_sources) == 9
+    assert len({s.rss_url for s in config.active_sources}) == len(config.active_sources) == 11
 
 
 def broken_config(tmp_path: Path, name: str, old: str, new: str) -> Path:
