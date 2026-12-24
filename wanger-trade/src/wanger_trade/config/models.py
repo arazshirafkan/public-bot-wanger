@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
-from typing import Any, Literal
+import re
+from datetime import date, datetime
+from typing import Any, Literal, Self
+from zoneinfo import ZoneInfo
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -524,6 +527,17 @@ class StoriesConfig(StrictModel):
     default_tolerance: float = Field(default=1, ge=0)
 
 
+class EditionsConfig(StrictModel):
+    """Extra channels and languages (channels.yaml, services/editions.py)."""
+
+    enabled: bool = True
+    lookback_hours: float = Field(default=3, gt=0, le=24)
+    max_posts_per_run: int = Field(default=20, ge=0, le=200)
+    texts_per_call: int = Field(default=8, ge=1, le=20)
+    max_calls_per_run: int = Field(default=6, ge=0, le=50)
+    max_growth: float = Field(default=1.8, ge=1, le=4)
+
+
 class PipelineConfig(StrictModel):
     timezone: str = "Asia/Tehran"
     http: HttpConfig = HttpConfig()
@@ -539,6 +553,199 @@ class PipelineConfig(StrictModel):
     guard: GuardConfig = GuardConfig()
     scoring: ScoringConfig = ScoringConfig()
     stories: StoriesConfig = StoriesConfig()
+    editions: EditionsConfig = EditionsConfig()
+
+
+# --------------------------------------------------------------------------------------------
+# calendar.yaml, market_data.yaml, channels.yaml, languages.yaml (Phase 4)
+# --------------------------------------------------------------------------------------------
+
+_CLOCK = r"^([01]\d|2[0-3]):[0-5]\d$"
+
+
+def _known_zone(value: str) -> str:
+    ZoneInfo(value)  # raises for an unknown zone
+    return value
+
+
+class CalendarSource(StrictModel):
+    id: str = Field(pattern=r"^[a-z0-9][a-z0-9_-]{1,31}$")
+    name: str
+    kind: Literal["ics", "bea_json", "fed_json", "ons_json"]
+    url: str = Field(pattern=r"^https://")
+    page: str = Field(pattern=r"^https://")
+    timezone: str
+    active: bool = True
+    terms: str = Field(min_length=1)
+
+    _zone = field_validator("timezone")(_known_zone)
+
+
+class CalendarRule(StrictModel):
+    source: str
+    match: str
+    country: str = Field(pattern=r"^[A-Z]{2}$")
+    fa: str = Field(min_length=1)
+    important: bool = False
+
+    @field_validator("match")
+    @classmethod
+    def _regex(cls, value: str) -> str:
+        re.compile(value)
+        return value
+
+
+class FixedSchedule(StrictModel):
+    """Dates copied by hand from an institution's page (no machine-readable schedule)."""
+
+    id: str = Field(pattern=r"^[a-z0-9][a-z0-9_-]{1,31}$")
+    name: str
+    page: str = Field(pattern=r"^https://")
+    checked: date
+    until: date
+    country: str = Field(pattern=r"^[A-Z]{2}$")
+    timezone: str
+    time: str = Field(pattern=_CLOCK)
+    fa: str
+    important: bool = False
+    dates: list[date] = []
+    weekday: int | None = Field(default=None, ge=0, le=6)  # Monday = 0: every week
+    moved: dict[date, datetime] = {}  # the usual day → the announced local time
+
+    _zone = field_validator("timezone")(_known_zone)
+
+    @model_validator(mode="after")
+    def _some_dates(self) -> Self:
+        if bool(self.dates) == (self.weekday is not None):
+            raise ValueError(f"{self.id}: needs either dates or a weekday")
+        if self.weekday is not None and any(d.weekday() != self.weekday for d in self.moved):
+            raise ValueError(f"{self.id}: a moved day is not on the usual weekday")
+        return self
+
+
+class CalendarFile(StrictModel):
+    version: Literal[1] = 1
+    enabled: bool = True
+    post_at: str = Field(default="07:30", pattern=_CLOCK)
+    post_until: str = Field(default="11:00", pattern=_CLOCK)
+    post_when_empty: bool = False
+    refresh_hours: float = Field(default=12, gt=0)
+    retry_minutes: float = Field(default=60, gt=0)
+    stale_after_days: float = Field(default=7, gt=0)
+    keep_days: int = Field(default=60, ge=1, le=400)
+    sources: list[CalendarSource] = []
+    events: list[CalendarRule] = []
+    fixed: list[FixedSchedule] = []
+
+    @model_validator(mode="after")
+    def _references(self) -> Self:
+        ids = [s.id for s in self.sources] + [f.id for f in self.fixed]
+        if len(ids) != len(set(ids)):
+            raise ValueError("calendar: duplicate source id")
+        if unknown := {r.source for r in self.events} - {s.id for s in self.sources}:
+            raise ValueError(f"calendar: unknown source {sorted(unknown)}")
+        if self.post_until <= self.post_at:
+            raise ValueError("calendar: post_until must be after post_at")
+        return self
+
+
+class CoinGeckoConfig(StrictModel):
+    enabled: bool = False
+    api_base: str = Field(default="https://api.coingecko.com/api/v3", pattern=r"^https://")
+    max_age_minutes: float = Field(default=10, gt=0, le=60)
+    max_calls_per_day: int = Field(default=300, ge=0, le=320)  # the free plan: 10,000 a month
+    max_assets_per_post: int = Field(default=2, ge=1, le=5)
+    attribution: str = Field(default="Price data by CoinGecko", min_length=1)
+    link: str = Field(default="https://www.coingecko.com", pattern=r"^https://")
+    ids: dict[str, str] = {}
+
+
+class EcbReferenceConfig(StrictModel):
+    enabled: bool = True
+    url: str = Field(pattern=r"^https://")
+    link: str = Field(pattern=r"^https://")
+    max_age_days: int = Field(default=5, ge=1, le=10)
+
+
+class MarketDataFile(StrictModel):
+    version: Literal[1] = 1
+    coingecko: CoinGeckoConfig = CoinGeckoConfig()
+    ecb_reference: EcbReferenceConfig
+
+
+class ChannelConfig(StrictModel):
+    id: str = Field(pattern=r"^[a-z0-9][a-z0-9_-]{1,31}$")
+    name: str
+    enabled: bool = False
+    language: str = Field(pattern=r"^[a-z]{2}$")
+    markets: list[str] = []  # empty = all
+    min_importance: int = Field(default=0, ge=0, le=100)
+    min_confidence: int = Field(default=0, ge=0, le=100)
+    chat_env: str = Field(pattern=r"^WANGER_TRADE_CHANNEL_[A-Z_]+$")
+
+
+class ChannelsFile(StrictModel):
+    version: Literal[1] = 1
+    channels: list[ChannelConfig] = []
+
+    @model_validator(mode="after")
+    def _unique(self) -> Self:
+        for key in ("id", "chat_env"):
+            values = [getattr(c, key) for c in self.channels]
+            if len(values) != len(set(values)):
+                raise ValueError(f"channels: duplicate {key}")
+        return self
+
+
+class PostLabels(StrictModel):
+    asset: str
+    actual: str
+    forecast: str
+    previous: str
+    time: str
+    status: str
+    source: str
+    official: str
+    confirmed: str  # with {n}
+    confirmed_one: str
+    early: str
+    update: str
+    update_official: str
+
+    @field_validator("confirmed")
+    @classmethod
+    def _count(cls, value: str) -> str:
+        if "{n}" not in value:
+            raise ValueError("labels.confirmed needs {n}")
+        return value
+
+
+class LanguagePack(StrictModel):
+    name: str
+    script: Literal["latin", "cyrillic", "arabic", "han"]
+    words: bool = True  # False: no spaces between words
+    common: list[str] = []
+    letters: str = ""  # at least one of these must appear
+    not_letters: str = ""  # none of these may appear
+    up: list[str] = Field(min_length=1)
+    down: list[str] = Field(min_length=1)
+    hedges: list[str] = Field(min_length=1)
+    forbidden: list[str] = Field(min_length=1)
+    labels: PostLabels
+    disclaimer: str = Field(min_length=1)
+    notes: str = ""
+
+    @model_validator(mode="after")
+    def _recognizable(self) -> Self:
+        if self.script == "latin" and not self.common:
+            raise ValueError(f"{self.name}: a Latin language needs its common words")
+        return self
+
+
+class LanguagesFile(StrictModel):
+    version: Literal[1] = 1
+    doubt_fa: list[str] = Field(min_length=1)
+    languages: dict[str, LanguagePack]
 
 
 class AppConfig(StrictModel):
@@ -550,9 +757,22 @@ class AppConfig(StrictModel):
     glossary: GlossaryFile
     stories: StoriesFile
     pipeline: PipelineConfig
+    calendar: CalendarFile
+    market_data: MarketDataFile
+    channels: ChannelsFile
+    languages: LanguagesFile
 
     @model_validator(mode="after")
     def _references(self) -> AppConfig:
+        for channel in self.channels.channels:
+            if channel.language != "fa" and channel.language not in self.languages.languages:
+                raise ValueError(f"channel {channel.id}: no language pack {channel.language!r}")
+            for market in channel.markets:
+                if self.markets.get(market) is None:
+                    raise ValueError(f"channel {channel.id}: unknown market {market!r}")
+        symbols = {a.symbol for a in self.markets.assets}
+        if unknown := set(self.market_data.coingecko.ids) - symbols:
+            raise ValueError(f"market_data: unknown assets {sorted(unknown)}")
         for source in self.sources.sources:
             if source.market is not None and self.markets.get(source.market) is None:
                 raise ValueError(f"source {source.id}: unknown market {source.market!r}")

@@ -4,9 +4,9 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from urllib.parse import urlsplit, urlunsplit
-from urllib.robotparser import RobotFileParser
 
 from wanger_trade.adapters.http.fetcher import FetchError, SafeFetcher
+from wanger_trade.domain.robots import Robots
 
 
 @dataclass(frozen=True, slots=True)
@@ -21,7 +21,7 @@ class RobotsChecker:
     def __init__(self, fetcher: SafeFetcher, user_agent_token: str) -> None:
         self._fetcher = fetcher
         self._token = user_agent_token
-        self._parsers: dict[str, RobotFileParser | RobotsDecision] = {}
+        self._parsers: dict[str, Robots | RobotsDecision] = {}
 
     @staticmethod
     def robots_url(url: str) -> str:
@@ -36,11 +36,11 @@ class RobotsChecker:
             self._parsers[robots_url] = cached
         if isinstance(cached, RobotsDecision):
             return cached
-        if cached.can_fetch(self._token, url):
+        if cached.allows(self._token, url):
             return RobotsDecision(True, "allowed")
         return RobotsDecision(False, "disallowed by robots.txt")
 
-    async def _load(self, robots_url: str) -> RobotFileParser | RobotsDecision:
+    async def _load(self, robots_url: str) -> Robots | RobotsDecision:
         try:
             result = await self._fetcher.fetch(robots_url, accept="text/plain, */*", retries=0)
         except FetchError as exc:
@@ -49,6 +49,4 @@ class RobotsChecker:
                 return RobotsDecision(True, f"no robots.txt ({exc.status})")
             # §2.3.1.4: "unreachable" (5xx, network) → assume complete disallow for now.
             return RobotsDecision(False, f"robots.txt unreachable ({exc.kind})")
-        parser = RobotFileParser()
-        parser.parse(result.body.decode("utf-8", errors="replace").splitlines())
-        return parser
+        return Robots.parse(result.body.decode("utf-8", errors="replace"))

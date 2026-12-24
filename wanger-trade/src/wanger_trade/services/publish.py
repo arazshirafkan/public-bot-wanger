@@ -16,6 +16,7 @@ Last look before the send: an item held by the screening goes out only with a hu
 
 from __future__ import annotations
 
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import timedelta
 from typing import Any
@@ -48,6 +49,8 @@ from wanger_trade.services.context import RunContext
 from wanger_trade.services.posts import PostBuilder
 
 PREVIEW_CHAT = "preview"
+#: the price lines of a post, asked just before it is sent (services/market_data.py)
+PriceLines = Callable[[Repositories, RunContext, Article], Awaitable[list[str]]]
 #: Telegram error descriptions that concern the channel, not the post: stop, don't burn attempts.
 CHAT_LEVEL_ERRORS = (
     "chat not found",
@@ -78,6 +81,9 @@ class Target:
     mode: PublishMode
     chat: ChatRef | None  # None: the virtual preview channel (dry run without a channel)
 
+    #: an extra channel of config/channels.yaml with its own chat
+    edition: bool = False
+
     @property
     def key(self) -> str:
         return PREVIEW_CHAT if self.chat is None else str(self.chat.api_value).lower()
@@ -86,6 +92,8 @@ class Target:
     def role(self) -> ChannelRole:
         if self.chat is None:
             return ChannelRole.PREVIEW
+        if self.edition:
+            return ChannelRole.EDITION
         return ChannelRole.MAIN if self.mode is PublishMode.MAIN else ChannelRole.TEST
 
 
@@ -118,6 +126,14 @@ def resolve_target(
     if main is not None and test == main:
         raise PublishSetupError("the test channel must not be the main channel")
     return Target(PublishMode.TEST, test)
+
+
+@dataclass(frozen=True, slots=True)
+class Outcome:
+    """What became of one text. ``status`` None: that key was already used, nothing was sent."""
+
+    status: PostStatus | None
+    stop: bool = False  # no more posts to this channel in this run
 
 
 @dataclass(slots=True)
@@ -180,14 +196,28 @@ class PublishService:
         if member.get("can_post_messages") is False:
             raise PublishSetupError(f"the bot is an admin of {target.chat} but cannot post")
 
-    async def channel_row(self, repos: Repositories, ctx: RunContext, target: Target) -> Channel:
-        name = "dry-run preview"
-        if target.chat is not None:
-            name = f"{target.role.value} channel {target.chat}"
-        return await repos.channels.ensure(target.key, target.role, name, ctx.now())
+    async def channel_row(
+        self,
+        repos: Repositories,
+        ctx: RunContext,
+        target: Target,
+        name: str = "",
+        language: str = "fa",
+    ) -> Channel:
+        if not name:
+            name = "dry-run preview"
+            if target.chat is not None:
+                name = f"{target.role.value} channel {target.chat}"
+        return await repos.channels.ensure(target.key, target.role, name, ctx.now(), language)
 
     # ---------------------------------------------------------------- the stage
-    async def run(self, repos: Repositories, ctx: RunContext, target: Target) -> PublishReport:
+    async def run(
+        self,
+        repos: Repositories,
+        ctx: RunContext,
+        target: Target,
+        prices: PriceLines | None = None,
+    ) -> PublishReport:
         report = PublishReport()
         cfg = self._cfg.pipeline.publish
         await self.reconcile_stale_claims(repos, ctx)
@@ -222,7 +252,8 @@ class PublishService:
                 await repos.jobs.finish(job, JobStatus.SKIPPED, ctx.now(), error="market off")
                 await repos.commit()
                 continue
-            text = await self.build(repos, article, target)
+            lines = await prices(repos, ctx, article) if prices is not None else []
+            text = await self.build(repos, article, target, lines)
             stop_reason = "no_persian_text" if text is None else self._unapproved(article)
             if text is None or stop_reason is not None:  # a human first
                 article.review_reason = stop_reason
@@ -241,9 +272,66 @@ class PublishService:
                 break
         return report
 
-    async def build(self, repos: Repositories, article: Article, target: Target) -> str | None:
+    async def post_text(
+        self,
+        repos: Repositories,
+        ctx: RunContext,
+        target: Target,
+        channel: Channel,
+        key: str,
+        text: str,
+        reply_to: int | None = None,
+    ) -> Outcome:
+        """A text without a publish job (the calendar, an extra channel), at most once per
+        ``key``: the same claim → send → record."""
+        cfg = self._cfg.pipeline.publish
+        post = await repos.posts.claim(
+            key=key,
+            channel_id=channel.id,
+            run_id=ctx.run_id,
+            now=ctx.now(),
+            max_attempts=cfg.max_attempts,
+        )
+        if post is None:
+            await repos.commit()
+            return Outcome(None)
+        if target.mode is PublishMode.DRY_RUN:
+            await repos.posts.finish(post, PostStatus.DRY_RUN, ctx.now(), text=text)
+            await repos.commit()
+            ctx.out(f"=== [dry-run] {key}\n{text}\n")
+            return Outcome(PostStatus.DRY_RUN)
+        await repos.commit()  # the claim is durable BEFORE anything is sent
+        try:
+            await self._limiter.wait(f"chat:{target.key}")
+            message_ids = await self._send(target, text, reply_to)
+        except TelegramUncertain as exc:
+            await repos.posts.finish(post, PostStatus.UNCERTAIN, ctx.now(), error=str(exc))
+            await ctx.event(repos, "error", "post_uncertain", post=key, error=str(exc)[:200])
+            await repos.commit()
+            return Outcome(PostStatus.UNCERTAIN)
+        except TelegramNotSent as exc:
+            stop = isinstance(exc, TelegramRateLimited) or is_chat_level(exc)
+            if stop:
+                post.attempts = max(0, post.attempts - 1)
+            await repos.posts.finish(post, PostStatus.FAILED, ctx.now(), error=str(exc))
+            await ctx.event(repos, "warning", "post_failed", post=key, error=str(exc)[:200])
+            await repos.commit()
+            return Outcome(PostStatus.FAILED, stop)
+        await repos.posts.finish(
+            post, PostStatus.SENT, ctx.now(), message_ids=message_ids, text=text
+        )
+        await repos.commit()
+        return Outcome(PostStatus.SENT)
+
+    async def build(
+        self,
+        repos: Repositories,
+        article: Article,
+        target: Target,
+        prices: Sequence[str] = (),
+    ) -> str | None:
         """The Persian post; without one the original headline, except in the main channel."""
-        persian = await self._posts.persian(repos, article)
+        persian = await self._posts.persian(repos, article, prices)
         if persian is not None or target.role is ChannelRole.MAIN:
             return persian
         return self._posts.original(article)

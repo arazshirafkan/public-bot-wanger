@@ -310,6 +310,8 @@ def _validate_config(settings: Settings, _args: argparse.Namespace) -> int:
         prompts = PromptLibrary.load(settings.prompts_dir)
         for operation in ("summarize", "verify", "rewrite"):
             prompts.get(operation, config.pipeline.ai.output_language)
+        for operation in ("translate", "check_translation"):
+            prompts.get(operation)
     except PromptError as exc:
         _out(f"✖ prompts: {exc}")
         return EXIT_SETUP
@@ -320,6 +322,10 @@ def _validate_config(settings: Settings, _args: argparse.Namespace) -> int:
         f"{len(config.active_sources)}/{len(config.sources.sources)} sources active; "
         f"glossary {len(config.glossary.names)} names ({verified} verified); "
         f"prompts {', '.join(prompts.versions)}; "
+        f"calendar {len(config.calendar.sources)} schedules + {len(config.calendar.fixed)} fixed; "
+        f"extra channels {sum(c.enabled for c in config.channels.channels)}"
+        f"/{len(config.channels.channels)} on; "
+        f"CoinGecko {'on' if config.market_data.coingecko.enabled else 'off'}; "
         f"AI {'on' if config.pipeline.ai.enabled else 'off'} "
         f"(key {'set' if settings.gemini_api_key else 'not set'}); "
         f"publish mode {settings.publish_mode.value}"
@@ -375,6 +381,41 @@ async def _ai_check(settings: Settings, _args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+async def _calendar(settings: Settings, args: argparse.Namespace) -> int:
+    """Read the official schedules now and print the post of a day. Nothing is stored or sent."""
+    from datetime import date
+
+    from wanger_trade.adapters.http.robots import RobotsChecker
+    from wanger_trade.db.engine import MEMORY_URL, create_all, create_engine, session_factory
+    from wanger_trade.db.repositories import Repositories
+    from wanger_trade.ports import SystemClock
+    from wanger_trade.runtime import feed_client, safe_fetcher
+    from wanger_trade.services.calendar import CalendarService
+    from wanger_trade.services.context import RunContext
+
+    config = _load(settings)
+    engine = create_engine(MEMORY_URL)
+    await create_all(engine)
+    try:
+        async with feed_client(config) as http, session_factory(engine)() as session:
+            fetcher = safe_fetcher(config, http)
+            robots = RobotsChecker(fetcher, config.pipeline.http.robots_user_agent)
+            service = CalendarService(config, fetcher, robots)
+            ctx = RunContext(run_id="cli", config=config, clock=SystemClock(), dry_run=True)
+            repos = Repositories(session)
+            report = await service.refresh(repos, ctx)
+            for source_id, result in report.items():
+                _out(f"{'✔' if result['ok'] else '✖'} {source_id}: {result}")
+            day = ctx.now().astimezone(service.tz).date()
+            if args.day:
+                day = date.fromisoformat(args.day)
+            text, _ = await service.render(repos, day, ctx.now())
+            _out(f"\n{text}")
+    finally:
+        await engine.dispose()
+    return EXIT_OK if all(r["ok"] for r in report.values()) else EXIT_SETUP
+
+
 async def _db_check(settings: Settings, _args: argparse.Namespace) -> int:
     if settings.database_url is None:
         _out("✖ WANGER_TRADE_DATABASE_URL is not set")
@@ -425,6 +466,8 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser("serve", help="always-on server: a run every minute + heartbeat")
     sub.add_parser("health", help="is the always-on server's heartbeat fresh? (exit 0/1)")
     sub.add_parser("validate-config", help="load and validate config/*.yaml and prompts/*.md")
+    cal = sub.add_parser("calendar", help="read the official schedules and print a day's post")
+    cal.add_argument("day", nargs="?", help="YYYY-MM-DD (default: today in Tehran)")
     sub.add_parser("ai-check", help="one real Gemini call on a made-up item (key/quota check)")
     sub.add_parser("db-check", help="is the database at the latest migration?")
     mig = sub.add_parser("migrate", help="alembic upgrade (default) or downgrade")
@@ -458,6 +501,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             return _validate_config(settings, args)
         if args.command == "ai-check":
             return _run(_ai_check(settings, args))
+        if args.command == "calendar":
+            return _run(_calendar(settings, args))
         if args.command == "db-check":
             return _run(_db_check(settings, args))
         if args.command == "migrate":

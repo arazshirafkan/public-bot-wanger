@@ -5,12 +5,13 @@ published_posts, processing_jobs, system_logs, settings.
 Phase 2 (0002): ai_runs, summaries, review_requests, name_glossary, telegram_updates and the
 summary, score and review columns of ``articles``.
 Phase 3 (0003): story_clusters, claims, evidence and ``articles.story_id`` / ``story_role``.
+Phase 4 (0004): calendar_events; translations are rows of ``summaries``.
 Later phases add their own (PLAN.md); nothing is created before it is used.
 """
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date, datetime
 from typing import Any
 
 import sqlalchemy as sa
@@ -167,7 +168,8 @@ class Article(Base):
 
 
 class PublishedPost(Base):
-    """One row per (article, channel): the unique keys make a double post impossible."""
+    """One row per (article, channel): the unique keys make a double post impossible. The posts of
+    the extra channels and the daily calendar have no ``article_id``, only their own key."""
 
     __tablename__ = "published_posts"
     __table_args__ = (
@@ -280,7 +282,7 @@ class Summary(Base):
         sa.BigInteger, sa.ForeignKey("articles.id", ondelete="CASCADE"), index=True
     )
     language: Mapped[str] = mapped_column(sa.String(8))
-    origin: Mapped[str] = mapped_column(sa.String(16))  # ai | rewrite | human
+    origin: Mapped[str] = mapped_column(sa.String(16))  # ai | rewrite | human | translation
     prompt_version: Mapped[str] = mapped_column(sa.String(64))
     model: Mapped[str | None] = mapped_column(sa.String(64))
     source_hash: Mapped[str] = mapped_column(sa.String(80))
@@ -408,3 +410,19 @@ class Evidence(Base):
     stance: Mapped[str] = mapped_column(sa.String(16))  # supports | denies
     excerpt: Mapped[str] = mapped_column(sa.Text)
     created_at: Mapped[datetime] = mapped_column()
+
+
+class CalendarEventRow(Base):
+    """An event of an official release schedule (services/calendar.py)."""
+
+    __tablename__ = "calendar_events"
+    __table_args__ = (sa.UniqueConstraint("source_id", "name_fa", "day"),)
+    id: Mapped[int] = mapped_column(BigId, primary_key=True, autoincrement=True)
+    source_id: Mapped[str] = mapped_column(sa.String(32))
+    title: Mapped[str] = mapped_column(sa.Text)  # the official name
+    name_fa: Mapped[str] = mapped_column(sa.String(200))
+    country: Mapped[str] = mapped_column(sa.String(2))
+    day: Mapped[date] = mapped_column(sa.Date, index=True)  # in the institution's own zone
+    starts_at: Mapped[datetime | None] = mapped_column()  # None: no time announced
+    important: Mapped[bool] = mapped_column(sa.Boolean, server_default=sa.false())
+    read_at: Mapped[datetime] = mapped_column()

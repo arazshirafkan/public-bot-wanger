@@ -73,6 +73,8 @@ jobs:
         run: pytest -q -rs
       - name: Smoke — live feeds, dry run on an in-memory database (nothing is sent)
         run: python -m wanger_trade run-once --dry-run
+      - name: Smoke — official release calendars (live; a source that is down does not fail CI)
+        run: python -m wanger_trade calendar || true
       - name: Smoke — migrate and run twice on PostgreSQL (dry run, no bot token)
         env:
           PGPASSWORD: postgres
@@ -105,6 +107,8 @@ jobs:
       WANGER_TRADE_BOT_TOKEN: ${{ secrets.WANGER_TRADE_BOT_TOKEN }}
       WANGER_TRADE_DATABASE_URL: ${{ secrets.WANGER_TRADE_DATABASE_URL }}
       WANGER_TRADE_GEMINI_API_KEY: ${{ secrets.WANGER_TRADE_GEMINI_API_KEY }}
+      # optional, only when config/market_data.yaml switches CoinGecko on
+      WANGER_TRADE_COINGECKO_API_KEY: ${{ secrets.WANGER_TRADE_COINGECKO_API_KEY }}
       # Public settings (not secrets): repository variables.
       WANGER_TRADE_OWNER_ID: ${{ vars.WANGER_TRADE_OWNER_ID }}
       WANGER_TRADE_ADMIN_IDS: ${{ vars.WANGER_TRADE_ADMIN_IDS }}
@@ -113,6 +117,27 @@ jobs:
       WANGER_TRADE_PUBLISH_MODE: ${{ vars.WANGER_TRADE_PUBLISH_MODE || 'dry_run' }}
       WANGER_TRADE_MAX_POSTS_PER_RUN: ${{ vars.WANGER_TRADE_MAX_POSTS_PER_RUN }}
       WANGER_TRADE_MAX_ARTICLE_AGE_HOURS: ${{ vars.WANGER_TRADE_MAX_ARTICLE_AGE_HOURS }}
+      # Extra channels (config/channels.yaml, all off): the chat id of each one switched on.
+      WANGER_TRADE_CHANNEL_FA_CRYPTO: ${{ vars.WANGER_TRADE_CHANNEL_FA_CRYPTO }}
+      WANGER_TRADE_CHANNEL_FA_FOREX: ${{ vars.WANGER_TRADE_CHANNEL_FA_FOREX }}
+      WANGER_TRADE_CHANNEL_FA_METALS: ${{ vars.WANGER_TRADE_CHANNEL_FA_METALS }}
+      WANGER_TRADE_CHANNEL_FA_ENERGY: ${{ vars.WANGER_TRADE_CHANNEL_FA_ENERGY }}
+      WANGER_TRADE_CHANNEL_FA_STOCKS: ${{ vars.WANGER_TRADE_CHANNEL_FA_STOCKS }}
+      WANGER_TRADE_CHANNEL_FA_INDICES: ${{ vars.WANGER_TRADE_CHANNEL_FA_INDICES }}
+      WANGER_TRADE_CHANNEL_FA_BONDS: ${{ vars.WANGER_TRADE_CHANNEL_FA_BONDS }}
+      WANGER_TRADE_CHANNEL_FA_MACRO: ${{ vars.WANGER_TRADE_CHANNEL_FA_MACRO }}
+      WANGER_TRADE_CHANNEL_EN: ${{ vars.WANGER_TRADE_CHANNEL_EN }}
+      WANGER_TRADE_CHANNEL_RU: ${{ vars.WANGER_TRADE_CHANNEL_RU }}
+      WANGER_TRADE_CHANNEL_AR: ${{ vars.WANGER_TRADE_CHANNEL_AR }}
+      WANGER_TRADE_CHANNEL_ZH: ${{ vars.WANGER_TRADE_CHANNEL_ZH }}
+      WANGER_TRADE_CHANNEL_UZ: ${{ vars.WANGER_TRADE_CHANNEL_UZ }}
+      WANGER_TRADE_CHANNEL_ES: ${{ vars.WANGER_TRADE_CHANNEL_ES }}
+      WANGER_TRADE_CHANNEL_UK: ${{ vars.WANGER_TRADE_CHANNEL_UK }}
+      WANGER_TRADE_CHANNEL_FR: ${{ vars.WANGER_TRADE_CHANNEL_FR }}
+      WANGER_TRADE_CHANNEL_ID: ${{ vars.WANGER_TRADE_CHANNEL_ID }}
+      WANGER_TRADE_CHANNEL_DE: ${{ vars.WANGER_TRADE_CHANNEL_DE }}
+      WANGER_TRADE_CHANNEL_PT: ${{ vars.WANGER_TRADE_CHANNEL_PT }}
+      WANGER_TRADE_CHANNEL_TR: ${{ vars.WANGER_TRADE_CHANNEL_TR }}
       COMMAND: ${{ github.event_name == 'schedule' && 'run-once' || inputs.command }}
       TRIGGER: ${{ github.event_name == 'schedule' && 'cron' || inputs.trigger || 'manual' }}
     steps:

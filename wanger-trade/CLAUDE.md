@@ -45,6 +45,7 @@ uv venv --python 3.12 .venv && uv pip install --python .venv/bin/python -e ".[de
 python -m wanger_trade run-once --dry-run
 python -m wanger_trade sources list | sources test [ids] [--all]
 python -m wanger_trade seed | validate-config | db-check | migrate [upgrade|downgrade] [rev]
+python -m wanger_trade calendar [YYYY-MM-DD] # reads the official schedules, prints that day's post
 python -m wanger_trade ai-check              # one real Gemini call on a made-up item
 python -m wanger_trade serve | health       # the always-on server (deploy/), heartbeat check
 ```
@@ -66,6 +67,11 @@ python -m wanger_trade serve | health       # the always-on server (deploy/), he
 - Institutions reuse headlines: the same text is a copy only within `dedup.window_hours`.
 - Telegram: every dynamic value escaped in `formatting/`; the disclaimer, source and link are
   never cut.
+- The calendar uses official schedules only; an hour nobody announced is never filled in, and a gap
+  is named in the post. Prices carry unit, source and time, and are never older than the limit.
+- Extra channels (`channels.yaml`) get only what the main target sent. A new language needs a pack in
+  `languages.yaml` (fixed labels and disclaimer), its notation in `domain/quantities.py` and its
+  sentences in `tests/test_translation.py`.
 - Migrations are frozen once merged: a schema change is a new revision; `alembic check` clean.
 - Tests never touch the network or a real AI API.
 - The core (`adapters/`, `domain/{text,urls,fingerprint,chatref,feed,keywords}`, `db/{base,engine}`,

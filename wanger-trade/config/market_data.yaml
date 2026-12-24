@@ -1,0 +1,39 @@
+# Prices beside the news. A price is shown only with its unit, its source and its own time, and
+# never when it is older than max_age_minutes. A provider that fails leaves the line out: no price
+# is guessed and the news go on. Limits and terms: docs/SOURCES_CHECK.md.
+version: 1
+
+coingecko:
+  # OFF until the owner decides: the free Demo plan (10,000 calls a month) is for NON-commercial
+  # use with attribution. A channel that earns money (ads, paid posts, referral) needs a paid plan.
+  # Then: enabled: true and the secret WANGER_TRADE_COINGECKO_API_KEY (a free Demo key).
+  enabled: false
+  api_base: https://api.coingecko.com/api/v3
+  max_age_minutes: 10
+  max_calls_per_day: 300
+  max_assets_per_post: 2
+  attribution: Price data by CoinGecko
+  link: https://www.coingecko.com
+  ids:
+    BTC: bitcoin
+    ETH: ethereum
+    BNB: binancecoin
+    SOL: solana
+    XRP: ripple
+    ADA: cardano
+    DOGE: dogecoin
+    TRX: tron
+    TON: the-open-network
+    AVAX: avalanche-2
+    DOT: polkadot
+    LTC: litecoin
+    LINK: chainlink
+
+ecb_reference:
+  # Euro reference rates: published once each working day around 16:00 CET, "for information
+  # purposes only". Shown only by /asset, with their date; never in a news post, because they are
+  # not a current price. Only the pairs the ECB itself publishes (EUR/x), no computed crosses.
+  enabled: true
+  url: https://www.ecb.europa.eu/stats/eurofxref/eurofxref-daily.xml
+  link: https://www.ecb.europa.eu/stats/policy_and_exchange_rates/euro_reference_exchange_rates/html/index.en.html
+  max_age_days: 5
