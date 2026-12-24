@@ -110,6 +110,10 @@ docker compose up -d --build && curl http://127.0.0.1:8080/health
   place under its own send key (`status:<item>:<line>:<n>`), never as a correction message.
 - Facts and status-edit jobs (`intel`, `article_intel`) run in the collector (scheduler role,
   D-36), never in the worker. Tests: `FakeAIProvider.vectors` decides which texts are one news.
+- An admin's `/event <id> split <item>` (D-52) is bookkeeping only: the item and its evidence get
+  an event of their own, its status stays (only `/approve` publishes a semantic duplicate), and
+  the lead or an exact / near copy never splits. SQLite does not enforce foreign keys: anything
+  that deletes rows (claims, events) needs a PostgreSQL test.
 
 ## Phase 4 rules (importance, breaking news, trends, releases, disses)
 

@@ -165,7 +165,8 @@ added, D-16).
 
 - **Events** (D-29): one table for events and clusters; one event per piece of news per language.
   The matching is conservative (a wrong merge is worse than a duplicate); an admin merges two events
-  with `/event <id> merge <id>`.
+  with `/event <id> merge <id>`, and moves an item that joined by mistake to an event of its own
+  with `/event <id> split <item>` (D-52: bookkeeping only; the item's status stays).
 - **Semantic duplicates** (D-31): decided before any AI text; a duplicate is `ignored_duplicate`
   (level `semantic`), stays one more source of its event, and `/approve` can still publish it.
   Posts and articles share the events; exact / near copies join their original's event.
