@@ -135,6 +135,7 @@ class ReportService:
                         (SendKind.CORRECTION.value, "اصلاحیه"),
                         (SendKind.DAILY.value, "گزارش روزانه"),
                         (SendKind.EDIT.value, "ویرایش"),
+                        (SendKind.ROUTED.value, "نسخهٔ کانال مسیر"),  # Phase 6 (D-47)
                     )
                     if kinds.get(k)
                 ]

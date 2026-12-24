@@ -21,15 +21,23 @@ from wanger_rapnews.ai.prompts import PromptBook
 from wanger_rapnews.ai.provider import AIProvider, NoAIProvider
 from wanger_rapnews.ai.service import AIService
 from wanger_rapnews.ai.terminology import TerminologyService
+from wanger_rapnews.api.dashboard import Dashboard
 from wanger_rapnews.bot.channels import ChannelService
 from wanger_rapnews.bot.editorial import EditorialAdmin
 from wanger_rapnews.bot.intel import IntelAdmin
 from wanger_rapnews.bot.notify import Notifier
 from wanger_rapnews.bot.rap import RapAdmin
 from wanger_rapnews.bot.router import BotRouter
+from wanger_rapnews.bot.routes import RouteAdmin
 from wanger_rapnews.bot.sources import SourceAdmin
 from wanger_rapnews.config.models import AppConfig
 from wanger_rapnews.core.telegram_client import TelegramClient
+from wanger_rapnews.ecosystem.mother import (
+    MotherBotPort,
+    MotherFeed,
+    NullMotherBot,
+    WebhookMotherBot,
+)
 from wanger_rapnews.enums import JobKind
 from wanger_rapnews.ingestion.adapter import BotApiWebhook
 from wanger_rapnews.ingestion.inbox import Poller
@@ -40,6 +48,7 @@ from wanger_rapnews.intelligence.facts import FactsService
 from wanger_rapnews.intelligence.items import ItemRef
 from wanger_rapnews.intelligence.rap import RapIntel, TrendService
 from wanger_rapnews.intelligence.status import StatusService
+from wanger_rapnews.observability.dashboard import DashboardData
 from wanger_rapnews.observability.metrics import StatsService
 from wanger_rapnews.observability.reports import ReportService
 from wanger_rapnews.ports import (
@@ -64,6 +73,7 @@ from wanger_rapnews.publishing.daily import DailyBriefService
 from wanger_rapnews.publishing.edits import EditService
 from wanger_rapnews.publishing.publisher import PublishService
 from wanger_rapnews.publishing.render import Renderer
+from wanger_rapnews.publishing.routing import RouteService
 from wanger_rapnews.scheduler.scheduler import Scheduler
 from wanger_rapnews.settings import Settings
 from wanger_rapnews.sources.collector import Collector
@@ -162,6 +172,11 @@ class Runtime:
     corrections: CorrectionService | None = None
     daily: DailyBriefService | None = None
     reports: ReportService | None = None
+    # Phase 6
+    routing: RouteService | None = None
+    mother: MotherFeed | None = None
+    #: the read-only web dashboard (D-49): only with WANGER_RAPNEWS_DASHBOARD_TOKEN
+    dashboard: Dashboard | None = None
     _closers: list[Callable[[], Awaitable[Any]]] = field(default_factory=list)
 
     async def start(self) -> None:
@@ -197,13 +212,15 @@ def build(
     sleep: Callable[[float], Awaitable[None]] | None = None,
     source_http: httpx.AsyncClient | None = None,
     resolver: Resolver | None = None,
+    mother_http: httpx.AsyncClient | None = None,
 ) -> Runtime:
     """``api``: an injected Bot API (tests); otherwise one is made from the token, if any.
     ``separate_processes``: roles run in different processes (docker compose app/worker/
     scheduler) — without Redis the worker then polls for new updates every few seconds.
     ``throttle`` / ``sleep``: injected by tests (no real waiting). ``source_http`` /
     ``resolver`` (Phase 2): the HTTP client and DNS of public sources (tests: a mock transport
-    and a fixed table — tests never touch the network)."""
+    and a fixed table — tests never touch the network). ``mother_http`` (Phase 6, D-50): the
+    client of the mother bot's webhook (tests: a mock transport)."""
     clock = clock or SystemClock()
     worker_id = worker_id or new_worker_id()
     closers: list[Callable[[], Awaitable[Any]]] = []
@@ -285,6 +302,21 @@ def build(
     corrections = CorrectionService(db, cfg, api, publisher, edits, renderer, clock)
     daily = DailyBriefService(db, cfg, renderer, publisher, clock)
     reports = ReportService(db, cfg, clock, notifier)
+    # Phase 6 (D-47, D-48): copies of published news in routed channels
+    routing = RouteService(
+        db, cfg, renderer, publisher, api, transformer, ai, terms, notifier, clock
+    )
+    dashboard = None
+    if settings.dashboard_enabled and cfg.pipeline.dashboard.enabled:
+        assert settings.dashboard_token is not None  # dashboard_enabled says so
+        dashboard = Dashboard(
+            DashboardData(db, cfg, clock, stats, reports),
+            cfg.pipeline.dashboard,
+            settings.dashboard_token.get_secret_value(),
+            clock,
+            settings.templates_dir,
+            languages=tuple(cfg.languages.codes),
+        )
     router = BotRouter(
         db=db,
         api=api,
@@ -303,6 +335,8 @@ def build(
         intel=IntelAdmin(db, cfg, clock, status),
         rap=RapAdmin(db, cfg, clock, trends),
         editorial=EditorialAdmin(db, cfg, clock, corrections, daily, reports),
+        routes=RouteAdmin(db, cfg, clock, channels),
+        routing=routing,
     )
     processor = UpdateProcessor(db, ingest, router, notifier, clock, wake)
 
@@ -379,6 +413,23 @@ def build(
     collector.steps.append(("trending", trends.snapshot))  # Phase 4 (D-39)
     scheduler = Scheduler(db, api, settings, cfg, notifier, clock, worker_id)
     # Phase 5: the daily brief (D-44) and the weekly report (D-45), each due by its own clock
+    # Phase 6: routed channels' copies first (withdrawals, new copies, their edits)
+    scheduler.steps.append(("routes", routing.tick))
+    # Phase 6 (D-50): what was published, to the mother bot (off unless its URL and key are set)
+    port: MotherBotPort = NullMotherBot()
+    if settings.mother_enabled and settings.mother_secret is not None:
+        if mother_http is None:
+            mother_http = WebhookMotherBot.client()
+            closers.append(mother_http.aclose)
+        port = WebhookMotherBot(
+            settings.mother_url,
+            settings.mother_secret.get_secret_value(),
+            mother_http,
+            clock,
+            cfg.pipeline.mother.timeout_seconds,
+        )
+    mother = MotherFeed(db, cfg.pipeline.mother, clock, port, notifier)
+    scheduler.steps.append(("mother", mother.tick))
     scheduler.steps.append(("daily", daily.tick))
     scheduler.steps.append(("weekly", reports.weekly_tick))
     webhook = BotApiWebhook(db, clock, wake)
@@ -428,5 +479,8 @@ def build(
         corrections=corrections,
         daily=daily,
         reports=reports,
+        routing=routing,
+        mother=mother,
+        dashboard=dashboard,
         _closers=closers,
     )

@@ -11,7 +11,10 @@ Phase 3: the artist registry (``/artists``, ``/artist``) and events (``/events``
 ``bot/intel.py``.
 
 Phase 5: ``/review``, ``/correct``, ``/corrections``, ``/daily``, ``/weekly``, ``/analytics``,
-``/sourcehealth`` — ``bot/editorial.py``."""
+``/sourcehealth`` — ``bot/editorial.py``.
+
+Phase 6: routed channels (``/route``, ``/routes`` — ``bot/routes.py``) and a translated copy's
+review card (``rc:a:<id>`` / ``rc:r:<id>`` — ``publishing/routing.py``)."""
 
 from __future__ import annotations
 
@@ -35,6 +38,7 @@ from wanger_rapnews.bot.middlewares import (
 from wanger_rapnews.bot.notify import Notifier
 from wanger_rapnews.bot.parsing import chat_ref, parse_command, split_args
 from wanger_rapnews.bot.rap import RapAdmin
+from wanger_rapnews.bot.routes import RouteAdmin
 from wanger_rapnews.bot.sources import SourceAdmin
 from wanger_rapnews.channel_settings import SettingError, parse_language
 from wanger_rapnews.core.chatref import ChatRef
@@ -48,6 +52,7 @@ from wanger_rapnews.processing.deletions import DeletionService
 from wanger_rapnews.processing.review import ReviewService
 from wanger_rapnews.publishing.fit import visible_text
 from wanger_rapnews.publishing.publisher import PAUSED_KEY, PublishService
+from wanger_rapnews.publishing.routing import RouteService
 from wanger_rapnews.storage.db import Database
 from wanger_rapnews.storage.models import Article, TelegramPost
 
@@ -89,8 +94,13 @@ class BotRouter:
         intel: IntelAdmin | None = None,
         rap: RapAdmin | None = None,
         editorial: EditorialAdmin | None = None,
+        routes: RouteAdmin | None = None,
+        routing: RouteService | None = None,
     ) -> None:
         self._db = db
+        # Phase 6: routed channels and their translated copies' cards
+        self._routes = routes
+        self._routing = routing
         # Phase 5: review levels, corrections and reports
         self._editorial = editorial
         # Phase 4: trends, timelines, releases and disses
@@ -166,6 +176,9 @@ class BotRouter:
             "weekly": self._weekly,
             "analytics": self._analytics,
             "sourcehealth": self._source_health,
+            # ---- Phase 6: routed channels (D-47, D-48)
+            "route": self._route,
+            "routes": self._route_list,
         }
 
     @property
@@ -241,6 +254,15 @@ class BotRouter:
                 edit_markup = True
             elif len(parts) == 3 and parts[0] == "ar" and parts[1] in ("a", "r"):
                 text = await self._article_button(parts[1], parts[2], event.user_id)
+                reply = Reply(text)
+                answer = visible_text(text)[:190]
+                edit_markup = True
+            elif len(parts) == 3 and parts[0] == "rc" and parts[1] in ("a", "r"):
+                # Phase 6 (D-48): a translated copy for a routed channel
+                if self._routing is None:
+                    text = NOT_AVAILABLE
+                else:
+                    text = await self._routing.decide(parts[1], parts[2], event.user_id)
                 reply = Reply(text)
                 answer = visible_text(text)[:190]
                 edit_markup = True
@@ -673,6 +695,17 @@ class BotRouter:
         if self._editorial is None:
             return Reply(NOT_AVAILABLE)
         return await self._editorial.source_health()
+
+    # ---------------------------------------------------------------- Phase 6
+    async def _route(self, cmd: Command) -> Reply:
+        if self._routes is None:
+            return Reply(NOT_AVAILABLE)
+        return await self._routes.route(cmd.args, cmd.user_id)
+
+    async def _route_list(self, cmd: Command) -> Reply:
+        if self._routes is None:
+            return Reply(NOT_AVAILABLE)
+        return await self._routes.listing()
 
     async def _settings(self, cmd: Command) -> Reply:
         if self._sources is None:

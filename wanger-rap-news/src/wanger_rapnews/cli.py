@@ -65,6 +65,9 @@ def _settings_problems(settings: Settings, *, need_db: bool = True) -> list[str]
             )
     if settings.telegram_mode == "webhook":
         problems.extend(settings.webhook_problems())
+    # Phase 6: optional, but a half-set or weak value is an error, never silently ignored
+    problems.extend(settings.dashboard_problems())
+    problems.extend(settings.mother_problems())
     return problems
 
 
