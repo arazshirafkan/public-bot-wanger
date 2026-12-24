@@ -44,6 +44,19 @@ stand by while the bot's heartbeat is fresh. `.github/workflows/deploy.yml` chec
 **Shared core:** the owner approved a shared core for the news-style bots (2026-12-17); it is built in
 Wanger News' Phase 8. Until then the "no shared package" rule above still holds.
 
+## Repository hygiene rules
+
+1. **No binary blobs.** Never commit `.whl`, `.egg`, `.so`, `.dylib` or other large non-source
+   files. Install dependencies via `pip` in CI or the server instead. The `repo-hygiene.yml`
+   workflow blocks them on every push and PR.
+2. **No hardcoded owner/channel IDs in source (outside tests).** Use environment variables with
+   the bot's secret prefix (e.g. `WANGER_NEWS_OWNER_ID`). Existing defaults must be `0` — the real
+   value comes from `.env`. The `repo-hygiene.yml` workflow blocks the owner ID `5557901897` in
+   non-test Python files.
+3. **Keep the repo public.** GitHub-hosted runners are free without a monthly quota only in public
+   repos, and these bots run every few minutes. Because it is public, never commit `.env` files,
+   tokens or API keys.
+
 ## Adding a news-style bot
 
 1. Create `wanger-<topic>/` as a self-contained Python package, with `wanger-news/` as the

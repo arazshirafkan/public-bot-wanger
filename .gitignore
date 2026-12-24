@@ -4,3 +4,9 @@
 __pycache__/
 *.py[cod]
 *.log
+
+# Never commit binary blobs — install via pip in CI instead.
+*.whl
+*.egg
+*.so
+*.dylib

@@ -1,0 +1,53 @@
+name: Repo hygiene
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  hygiene:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Block binary blobs (>100 KB)
+        run: |
+          bad=$(find . -not -path './.git/*' -type f -size +100k \
+            ! -name '*.py' ! -name '*.js' ! -name '*.json' ! -name '*.md' \
+            ! -name '*.txt' ! -name '*.yml' ! -name '*.yaml' ! -name '*.css' \
+            ! -name '*.html' ! -name '*.svg' ! -name '*.sh' ! -name '*.sql' \
+            ! -name '*.toml' ! -name '*.cfg' ! -name '*.ini' ! -name '*.lock' \
+            ! -name '*.xml' \
+            2>/dev/null || true)
+          if [ -n "$bad" ]; then
+            echo "::error::Binary or large non-source files found — remove them and use pip install in CI instead:"
+            echo "$bad"
+            exit 1
+          fi
+
+      - name: Block hardcoded owner ID in source (not tests)
+        run: |
+          hits=$(grep -rn '5557901897' --include='*.py' \
+            . 2>/dev/null | grep -v '/tests/' | grep -v '.git/' || true)
+          if [ -n "$hits" ]; then
+            echo "::error::Hardcoded owner ID found in source — use env vars (WANGER_*_OWNER_ID) instead:"
+            echo "$hits"
+            exit 1
+          fi
+
+      - name: Block .whl / .egg / .so files
+        run: |
+          bad=$(find . -not -path './.git/*' -type f \
+            \( -name '*.whl' -o -name '*.egg' -o -name '*.so' -o -name '*.dylib' \) \
+            2>/dev/null || true)
+          if [ -n "$bad" ]; then
+            echo "::error::Binary packages must not be committed — use pip install in CI:"
+            echo "$bad"
+            exit 1
+          fi

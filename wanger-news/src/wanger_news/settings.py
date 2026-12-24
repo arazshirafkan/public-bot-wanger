@@ -11,7 +11,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from wanger_news.domain.chatref import ChatRef
 
-DEFAULT_OWNER_ID = 5557901897
+DEFAULT_OWNER_ID = 0  # set via WANGER_NEWS_OWNER_ID env var
 _BOT_PREFIX = re.compile(r"^bot\d+:", re.IGNORECASE)
 #: the shape of a Bot API token: digits, one colon, ~35 URL-safe characters
 TOKEN_SHAPE = re.compile(r"\d{5,}:[A-Za-z0-9_-]{30,}")

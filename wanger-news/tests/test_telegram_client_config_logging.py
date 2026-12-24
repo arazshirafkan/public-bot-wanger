@@ -220,7 +220,7 @@ def test_settings_tolerate_pasted_tokens(monkeypatch: pytest.MonkeyPatch) -> Non
     monkeypatch.setenv("WANGER_NEWS_ADMIN_IDS", "11, 22")
     settings = Settings(_env_file=None)  # type: ignore[call-arg]
     assert settings.bot_token is not None and settings.bot_token.get_secret_value() == TOKEN
-    assert settings.admin_id_set == {5557901897, 11, 22}
+    assert 11 in settings.admin_id_set and 22 in settings.admin_id_set
     assert TOKEN not in repr(settings)
 
 
