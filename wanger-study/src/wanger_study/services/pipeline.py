@@ -1,5 +1,6 @@
 """One full pass (``run-once``): lock → seed → inbox (the owner's taps and commands) → ingest
-(classify, screen, dedup) → queue → AI (Persian text, guard) → review cards → publish.
+(classify, screen, dedup) → queue → AI (Persian text, guard) → review cards → publish → notices
+(deadline reminders, the calendar, the weekly report).
 
 Every stage is isolated: a failure is recorded and the next stage still runs. Every stage is
 resumable: its input is a status (or a pending job) in the database, so an interrupted run is
@@ -29,11 +30,13 @@ from wanger_study.domain.enums import RunStatus
 from wanger_study.domain.guard import StudyGuard
 from wanger_study.ports import BotApi, Clock, FeedFetcher, RateLimiter, RunLock
 from wanger_study.services.ai_stage import AIStage
+from wanger_study.services.calls import CallService
 from wanger_study.services.commands import CommandService
 from wanger_study.services.context import RunContext
 from wanger_study.services.dedup import DedupService
 from wanger_study.services.inbox import InboxService
 from wanger_study.services.ingest import HealthSnapshot, IngestService
+from wanger_study.services.notices import NoticeSender, NoticeService
 from wanger_study.services.opportunities import OpportunityService
 from wanger_study.services.posts import PostBuilder
 from wanger_study.services.publish import PublishService, PublishSetupError, Target
@@ -61,6 +64,7 @@ class RunSummary:
     ai: dict[str, Any] = field(default_factory=dict)
     review: dict[str, Any] = field(default_factory=dict)
     publish: dict[str, Any] = field(default_factory=dict)
+    notices: dict[str, Any] = field(default_factory=dict)
     errors: list[str] = field(default_factory=list)
 
     def as_dict(self) -> dict[str, Any]:
@@ -73,6 +77,7 @@ class RunSummary:
             "ai": self.ai,
             "review": self.review,
             "publish": self.publish,
+            "notices": self.notices,
             "errors": self.errors,
         }
 
@@ -118,8 +123,13 @@ class Pipeline:
         self.queue = QueueService(deps.config, ai_active=active)
         posts = PostBuilder(deps.config, self.opportunities)
         self.review = ReviewService(deps.config, posts, self.opportunities, guard, ai_active=active)
+        self.calls = CallService(deps.config, posts)
+        self.notices = NoticeService(
+            deps.config, NoticeSender(deps.config, deps.bot, deps.limiter), self.calls, posts
+        )
         self.inbox = InboxService(
-            CommandService(deps.config, self.review, deps.target, ai_active=active), self.review
+            CommandService(deps.config, self.review, deps.target, self.notices, ai_active=active),
+            self.review,
         )
         self.publisher = PublishService(
             deps.config, deps.bot, deps.limiter, posts, self.opportunities
@@ -189,6 +199,7 @@ class Pipeline:
         await self._stage(ctx, "ai", self._ai_stage, summary)
         await self._stage(ctx, "review", self._review_stage, summary)
         await self._stage(ctx, "publish", self._publish_stage, summary)
+        await self._stage(ctx, "notices", self._notice_stage, summary)
 
     async def _stage(
         self, ctx: RunContext, name: str, fn: Callable[..., Any], summary: RunSummary
@@ -263,6 +274,13 @@ class Pipeline:
             counts = await self.queue.run(Repositories(session), ctx)
         for category, n in counts.items():
             ctx.count(f"queued:{category}", n)
+
+    async def _notice_stage(self, ctx: RunContext, summary: RunSummary) -> None:
+        if "mode" not in summary.publish:  # paused, or the channel cannot be written to
+            return
+        async with self._sessions() as session:
+            report = await self.notices.run(Repositories(session), ctx, self.deps.target)
+        summary.notices = report.as_dict()
 
     async def _publish_stage(self, ctx: RunContext, summary: RunSummary) -> None:
         target = self.deps.target

@@ -6,8 +6,8 @@
 |---|---|---|
 | 1 | Skeleton, database, tested sources, normalization, classification, deadlines by rules, dedup, the **test** channel, CLI, workflow with the database gate, deploy files (profile off), tests | ✅ built (2026-12-24) |
 | 2 | Gemini free tier with a daily budget, Persian summary, guard for numbers, dates and conditions, review cards and the owner's panel | ✅ built (2026-12-24) |
-| 3 | One opportunity from several items, several sources, contradictions, changed deadlines, correction posts | ✅ built (2026-12-24), waiting for the owner's review |
-| 4 | Deadline calendar, reminders 30, 7 and 1 days before in the channel, weekly report | ⏳ |
+| 3 | One opportunity from several items, several sources, contradictions, changed deadlines, correction posts | ✅ built (2026-12-24) |
+| 4 | Deadline calendar, reminders 30, 7 and 1 days before in the channel, weekly report | ✅ built (2026-12-24) |
 | 5 | Users in private chat: search by country, level and field, saved opportunities, personal reminders, full deletion of a user's data; mandatory membership (at most 10 channels, managed only by the owner in private) and broadcast | ⏳ |
 | 6 | More languages, the mother bot, the shared core if it is ready | ⏳ |
 
@@ -36,6 +36,19 @@
   same dates; contradictions reach the owner with what each source says.
 - **Corrections:** short posts written by the bot, in reply to the post they correct; one per change.
 - **Database:** Alembic `0003`: `opportunities`, reply and revision columns.
+
+## Phase 4 — what is built
+
+- **Reminders** 30, 7 and 1 days before, in reply to the post, between 9:00 and 22:00 Tehran time.
+- **Calendar** every Saturday and **weekly report** every Friday in the channel; numbers for the owner in
+  private. Admin commands `/calendar` and `/report`.
+- **Database:** Alembic `0004`: `notices`.
+
+## Known limits of Phase 4
+
+- A reminder is due on one day (two for 30 and 7). If no run happens in that time, it is not made up for.
+- A deadline that changed while the item was no longer in the feed is not known: the reminder repeats what the
+  source last said, and says so with its closing sentence.
 
 ## Known limits of Phase 3
 
@@ -68,7 +81,6 @@
 ## TODO
 
 - Main channel: opens on the owner's order; then a checked Persian text becomes mandatory (ADR-S20).
-- Phase 4: the calendar reads `opportunities` and the current `deadlines`.
 - Next sources: DAAD when it is back; public pages or APIs for NL, TR, AU and the tests (transport
   `page`: terms and robots.txt first).
 - When the shared core is in `main`, replace `core/`.

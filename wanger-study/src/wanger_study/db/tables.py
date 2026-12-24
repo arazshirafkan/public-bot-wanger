@@ -2,7 +2,7 @@
 
 taxonomy_terms, sources, source_health, channels, articles, deadlines, published_posts,
 processing_jobs, system_logs, settings (Phase 1); ai_runs, summaries, review_requests,
-telegram_updates (Phase 2); opportunities (Phase 3). Later phases (reminders, users …) add
+telegram_updates (Phase 2); opportunities (Phase 3); notices (Phase 4). Later phases add
 their own tables and columns in their own migrations (PLAN.md), never before they are used.
 """
 
@@ -216,6 +216,25 @@ class PublishedPost(Base):
     sent_at: Mapped[datetime | None] = mapped_column()
     created_at: Mapped[datetime] = mapped_column(server_default=_now)
     updated_at: Mapped[datetime] = mapped_column(server_default=_now)
+
+
+class Notice(Base):
+    """Reminders, calendars and reports: one row per message, so none goes out twice."""
+
+    __tablename__ = "notices"
+    __table_args__ = (sa.Index("ix_notices_chat_kind", "chat", "kind"),)
+    id: Mapped[int] = mapped_column(BigId, primary_key=True, autoincrement=True)
+    key: Mapped[str] = mapped_column(sa.String(200), unique=True)
+    kind: Mapped[str] = mapped_column(sa.String(16))
+    chat: Mapped[str] = mapped_column(sa.String(64))
+    article_id: Mapped[int | None] = mapped_column(sa.BigInteger)
+    status: Mapped[str] = mapped_column(sa.String(16))
+    message_ids: Mapped[list[int]] = mapped_column(JSONType, default=list)
+    text: Mapped[str | None] = mapped_column(sa.Text)  # channel messages only
+    attempts: Mapped[int] = mapped_column(sa.Integer, server_default="0")
+    error: Mapped[str | None] = mapped_column(sa.Text)
+    claimed_at: Mapped[datetime] = mapped_column()
+    sent_at: Mapped[datetime | None] = mapped_column()
 
 
 class ProcessingJob(Base):

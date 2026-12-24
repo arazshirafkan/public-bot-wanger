@@ -111,3 +111,27 @@ review:                          # the owner's cards in private chat
   max_cards_per_run: 5
   send_to: owner                 # owner | all_admins (admins may always decide)
   max_wait_hours: 168            # 7 days; an item whose deadline passes is dropped at once
+
+# --- Phase 4: messages that are not news items. Hours are local time (`timezone` above). ---
+reminders:                       # in the channel, in reply to the item's post
+  enabled: true
+  days: [30, 7, 1]               # days left
+  grace_days: 1                  # a missed reminder is made up for on the next day, not later
+  from_hour: 9
+  to_hour: 22
+  quiet_days_after_post: 2       # no reminder right after the post itself
+  max_per_run: 5
+
+calendar:                        # open deadlines of everything on the channel
+  enabled: true
+  weekday: sat
+  hour: 10
+  catch_up_hours: 12             # a run this late still sends it; afterwards that week is skipped
+  horizon_days: 90
+  max_entries: 30
+
+weekly_report:                   # the week on the channel, and numbers for the owner in private
+  enabled: true
+  weekday: fri
+  hour: 18
+  catch_up_hours: 12

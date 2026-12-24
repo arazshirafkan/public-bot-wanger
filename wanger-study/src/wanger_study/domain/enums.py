@@ -115,6 +115,15 @@ class ReplyKind(StrEnum):
     UPDATE = "update"  # more about the same opportunity
 
 
+class NoticeKind(StrEnum):
+    """Messages that are not news items (``notices``)."""
+
+    REMINDER = "reminder"
+    CALENDAR = "calendar"
+    WEEKLY = "weekly"
+    OWNER_REPORT = "owner_report"
+
+
 class RunStatus(StrEnum):
     OK = "ok"
     PARTIAL = "partial"  # finished, but some sources or posts failed

@@ -5,6 +5,7 @@ feeds → fetch (SSRF guard, robots, 304) → parse → normalize → classify �
 articles(new, held) → queue → AI: summarize → guard → verify → (one rewrite) → queued | held
 held → card to the owner → approve | publish now | edit | reject (read by getUpdates at the next run)
 articles(queued) → publish: gate (approval, expiry) → claim → send → record → Telegram test channel
+published + open deadlines → reminders, calendar, weekly report (notices: claim → send → record)
 ```
 
 All state is in PostgreSQL; a run is stateless and holds a lease lock, so it may be started by GitHub's
@@ -95,3 +96,9 @@ stays with `superseded_at`: the correction shows what the old post said.
   claimed. A refused correction leaves its item published.
 - **ADR-S25 — «تأییدشده» is computed when the post is made,** from what official sources of the same
   opportunity state then. A confirmed report still waits for the owner: only its dates are confirmed.
+- **ADR-S26 — Reminders speak only of what is on the channel** (`services/calls.py`): one item per opportunity,
+  the corrected one if there is a correction, nothing while a changed date waits for the owner. The key holds the
+  date, so a changed deadline gets its own reminders. Late by more than a day: not sent, because "30 days left"
+  would be wrong.
+- **ADR-S27 — The weekly report has two readers.** The channel gets the week's opportunities, the owner gets the
+  bot's numbers in private. An empty calendar or report is not sent.

@@ -19,6 +19,7 @@ from wanger_study.domain.editorial import reasons_fa
 from wanger_study.domain.enums import ArticleStatus, PublishMode, ReviewAction
 from wanger_study.services.ai_stage import daily_quota, used_today
 from wanger_study.services.context import RunContext
+from wanger_study.services.notices import NoticeService
 from wanger_study.services.publish import Target
 from wanger_study.services.review import ReviewService, answer_callback
 
@@ -34,6 +35,8 @@ HELP = """🤖 <b>Wanger Study Abroad — دستورهای مالک</b>
 /publish N — تأیید و انتشار پیش از بقیه
 /reject N — رد خبر N
 /sources — وضعیت منابع
+/calendar — ددلاین‌های پیش رو
+/report — گزارش ۷ روز گذشته
 /pause و /resume — توقف و ادامهٔ انتشار
 
 ربات پیام‌ها و دکمه‌ها را در اجرای بعدی می‌خواند (تا حدود ۳۰ دقیقه)."""
@@ -68,17 +71,26 @@ def fa(n: int) -> str:
 
 class CommandService:
     def __init__(
-        self, config: AppConfig, review: ReviewService, target: Target, *, ai_active: bool
+        self,
+        config: AppConfig,
+        review: ReviewService,
+        target: Target,
+        notices: NoticeService,
+        *,
+        ai_active: bool,
     ) -> None:
         self._cfg = config
         self._review = review
         self._target = target
+        self._notices = notices
         self._ai_active = ai_active
         self._panel: dict[str, Handler] = {
             "help": self._help,
             "status": self._status,
             "pending": self._pending,
             "sources": self._sources,
+            "calendar": self._calendar,
+            "report": self._report,
             "pause": self._pause,
             "resume": self._resume,
         }
@@ -207,6 +219,13 @@ class CommandService:
             return await self._review.decide(repos, ctx, number, action, sender)
 
         return run
+
+    async def _calendar(self, repos: Repositories, ctx: RunContext, sender: int, args: str) -> str:
+        text = await self._notices.current_calendar(repos, self._target, ctx.now())
+        return text or "ددلاین بازی در کانال نیست."
+
+    async def _report(self, repos: Repositories, ctx: RunContext, sender: int, args: str) -> str:
+        return await self._notices.owner_week(repos, ctx.now())
 
     async def _pause(self, repos: Repositories, ctx: RunContext, sender: int, args: str) -> str:
         await self._switch(repos, ctx, paused=True)
