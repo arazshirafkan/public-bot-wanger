@@ -9,6 +9,7 @@ and the link are never dropped: only the summary and the title are shortened.
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from typing import Any
 
 from wanger_gaming.domain.base_text import Certainty
@@ -22,6 +23,7 @@ from wanger_gaming.formatting.telegram_html import esc, link, utf16_len
 MAX_HASHTAGS = 3
 MAX_PLATFORMS = 6
 DEFAULT_ICON = "🎮"
+BREAKING_ICON = "🚨"
 ICONS: dict[EventType, str] = {
     EventType.RELEASE_DATE: "📅",
     EventType.DELAY: "⏳",
@@ -86,6 +88,41 @@ def language_tag(rules: LanguageRules) -> str:
     return f"🌐 {esc(rules.cfg.native)} ({esc(rules.code)})"
 
 
+def icon_of(event_type: EventType, *, rumor: bool = False, breaking: bool = False) -> str:
+    if rumor:  # a rumour is never shown as breaking news
+        return ICONS[EventType.RUMOR_LEAK]
+    return BREAKING_ICON if breaking else ICONS.get(event_type, DEFAULT_ICON)
+
+
+@dataclass(frozen=True, slots=True)
+class DigestLine:
+    icon: str
+    title: str
+    url: str
+
+
+def render_digest(
+    *,
+    rules: LanguageRules,
+    kind: str,  # daily | weekly
+    when: str,
+    lines: Sequence[DigestLine],
+    trending: Sequence[str] = (),
+    tag: bool = False,
+    limit: int = 4096,
+) -> str:
+    """The titles of posts that are out, each with a link to its post."""
+    labels = rules.cfg.labels
+    head = f"{language_tag(rules)}\n" if tag else ""
+    head += f"🗞 <b>{esc(labels[kind])}</b> · {esc(when)}\n"
+    names = esc(" · ".join(trending))
+    tail = f"\n\n🔥 {esc(labels['trending'])}: {names}" if trending else ""
+    shown = [f"{line.icon} {link(line.url, line.title)}" for line in lines]
+    while len(shown) > 1 and utf16_len(head + "\n\n".join(["", *shown]) + tail) > limit:
+        shown.pop()  # the least important one
+    return head + "\n" + "\n\n".join(shown) + tail
+
+
 def difference_value(rules: LanguageRules, kind: str, side: Mapping[str, Any]) -> str:
     """What one source states, in this language."""
     if kind == "release":
@@ -124,12 +161,13 @@ def render_language_post(
     release: PartialDate | None = None,
     hashtags: Sequence[str] = (),
     tag: bool = False,
+    breaking: bool = False,
     more_sources: Sequence[tuple[str, str]] = (),
     differs: Sequence[Mapping[str, Any]] = (),
     limit: int = 4096,
 ) -> str:
     cfg, labels = rules.cfg, rules.cfg.labels
-    icon = ICONS[EventType.RUMOR_LEAK] if certainty is Certainty.RUMOR else ICONS.get(event_type)
+    icon = icon_of(event_type, rumor=certainty is Certainty.RUMOR, breaking=breaking)
     head = f"{language_tag(rules)}\n" if tag else ""
     tail = []
     if platforms:
@@ -148,10 +186,7 @@ def render_language_post(
     rest = "\n".join(tail)
 
     def text(shown_title: str, shown_summary: str) -> str:
-        return (
-            f"{head}{icon or DEFAULT_ICON} <b>{esc(shown_title)}</b>\n\n"
-            f"{esc(shown_summary)}\n\n{rest}"
-        )
+        return f"{head}{icon} <b>{esc(shown_title)}</b>\n\n{esc(shown_summary)}\n\n{rest}"
 
     while utf16_len(text(title, summary)) > limit and max(len(title), len(summary)) > 1:
         if len(summary) >= len(title):

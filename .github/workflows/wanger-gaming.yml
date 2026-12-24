@@ -1,6 +1,6 @@
 name: Wanger Gaming News
 
-# Wanger Gaming News (wanger-gaming/), Phase 4, free:
+# Wanger Gaming News (wanger-gaming/), Phase 5, free:
 # - test: on every push/PR touching wanger-gaming/ — lint, types, offline tests (+ a PostgreSQL
 #   service for migrations and concurrency), a live dry run of the real feeds on an in-memory
 #   database, and a migrate + run-once smoke on the service database (dry run: nothing is sent).
@@ -108,6 +108,9 @@ jobs:
       WANGER_GAMING_GEMINI_API_KEY: ${{ secrets.WANGER_GAMING_GEMINI_API_KEY }}
       WANGER_GAMING_IGDB_CLIENT_ID: ${{ secrets.WANGER_GAMING_IGDB_CLIENT_ID }}
       WANGER_GAMING_IGDB_CLIENT_SECRET: ${{ secrets.WANGER_GAMING_IGDB_CLIENT_SECRET }}
+      # Optional: the mother bot (both empty = not connected)
+      WANGER_GAMING_MOTHER_URL: ${{ secrets.WANGER_GAMING_MOTHER_URL }}
+      WANGER_GAMING_MOTHER_SECRET: ${{ secrets.WANGER_GAMING_MOTHER_SECRET }}
       # Public settings (not secrets): repository variables.
       WANGER_GAMING_OWNER_ID: ${{ vars.WANGER_GAMING_OWNER_ID }}
       WANGER_GAMING_ADMIN_IDS: ${{ vars.WANGER_GAMING_ADMIN_IDS }}

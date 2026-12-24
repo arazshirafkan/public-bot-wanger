@@ -10,8 +10,9 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass, field
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from wanger_gaming.adapters.telegram.client import (
     TelegramNotSent,
@@ -136,10 +137,21 @@ class DeliveryService:
             release=release_of(base),
             hashtags=list((article.classification or {}).get("hashtags") or []),
             tag=tag,
+            breaking=article.breaking_at is not None,
             more_sources=self._stories.sources_of(article, story)[1:],
             differs=self._stories.disputes_of(article, story),
             limit=limit or self._cfg.pipeline.publish.message_limit,
         )
+
+    def quiet(self, article: Article, language: str, now: datetime) -> bool:
+        """Night in the channel's own time zone: the post arrives without a sound."""
+        cfg = self._cfg.pipeline.publish
+        if cfg.quiet_from is None or article.breaking_at is not None:
+            return False
+        hour = now.astimezone(ZoneInfo(self._rules[language].cfg.timezone)).hour
+        if cfg.quiet_from <= cfg.quiet_to:
+            return cfg.quiet_from <= hour < cfg.quiet_to
+        return hour >= cfg.quiet_from or hour < cfg.quiet_to
 
     # ---------------------------------------------------------------- the stage
     async def run(
@@ -229,7 +241,9 @@ class DeliveryService:
         try:
             await self._limiter.wait(f"chat:{chat_key(chat)}")
             reply_to = await self._reply_to(repos, article, channel, language)
-            message_ids = await self._publisher.send(chat, text, reply_to=reply_to)
+            message_ids = await self._publisher.send(
+                chat, text, reply_to=reply_to, silent=self.quiet(article, language, ctx.now())
+            )
         except TelegramUncertain as exc:
             await repos.posts.finish(post, PostStatus.UNCERTAIN, ctx.now(), error=str(exc))
             await self._close(repos, ctx, row, article, DeliveryStatus.UNCERTAIN, str(exc))

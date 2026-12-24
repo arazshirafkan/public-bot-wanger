@@ -57,6 +57,16 @@ LOCK_PREFIX = "lock:"
 ORIGINAL_LANGUAGE = "orig"
 
 
+@dataclass(frozen=True, slots=True)
+class MentionRow:
+    id: int
+    at: datetime
+    story_id: int | None
+    franchises: list[str]
+    publishers: list[str]
+    game: str | None
+
+
 def _insert(session: AsyncSession, table: Any) -> Any:
     """INSERT with the dialect's ON CONFLICT support (PostgreSQL in production, SQLite in tests)."""
     name = session.get_bind().dialect.name
@@ -485,6 +495,60 @@ class ArticleRepo:
         )
         return list((await self.s.scalars(stmt)).all())
 
+    async def chosen(self, event: str, since: datetime) -> int:
+        """Items of a kind that went (or will go) out."""
+        stmt = sa.select(sa.func.count()).where(
+            Article.event_type == event,
+            Article.fetched_at >= since,
+            Article.status.in_([ArticleStatus.QUEUED.value, ArticleStatus.PUBLISHED.value]),
+        )
+        return int(await self.s.scalar(stmt) or 0)
+
+    async def breaking_since(self, since: datetime) -> list[datetime]:
+        stmt = sa.select(Article.breaking_at).where(Article.breaking_at >= since)
+        return [at for at in (await self.s.scalars(stmt)).all() if at is not None]
+
+    async def decisions(self, since: datetime) -> dict[str, int]:
+        """Items a human approved or rejected."""
+        approved = sa.select(sa.func.count()).where(Article.approved_at >= since)
+        rejected = sa.select(sa.func.count()).where(
+            Article.status == ArticleStatus.REJECTED.value, Article.updated_at >= since
+        )
+        found = {
+            "approve": int(await self.s.scalar(approved) or 0),
+            "reject": int(await self.s.scalar(rejected) or 0),
+        }
+        return {k: n for k, n in found.items() if n}
+
+    async def mentions(self, since: datetime) -> list[MentionRow]:
+        """What every real news item since then was about."""
+        left_out = [
+            s.value
+            for s in (
+                ArticleStatus.BASELINE,
+                ArticleStatus.STALE,
+                ArticleStatus.DUPLICATE,
+                ArticleStatus.FILTERED,
+                ArticleStatus.IRRELEVANT,
+            )
+        ]
+        stmt = (
+            sa.select(
+                Article.id,
+                Article.effective_at,
+                Article.story_id,
+                Article.franchises,
+                Article.publishers,
+                BaseTextRow.game,
+            )
+            .outerjoin(BaseTextRow, BaseTextRow.id == Article.base_text_id)
+            .where(Article.effective_at >= since, Article.status.not_in(left_out))
+        )
+        return [
+            MentionRow(i, at, story, list(series or []), list(publishers or []), game)
+            for i, at, story, series, publishers, game in (await self.s.execute(stmt)).all()
+        ]
+
     async def counts_by(self, column: str, since: datetime) -> dict[str, int]:
         field = {"source": Article.source_id, "event": Article.event_type}[column]
         stmt = (
@@ -524,15 +588,19 @@ class PostRepo:
     async def claim(
         self,
         *,
-        article_id: int,
+        article_id: int | None,
         channel_id: int,
         language: str,
         run_id: str,
         now: datetime,
         max_attempts: int,
+        key: str | None = None,
     ) -> PublishedPost | None:
-        """Atomically take the right to send. None → someone else holds it, or it is done."""
-        key = idempotency_key(article_id, channel_id, language)
+        """Atomically take the right to send. None → someone else holds it, or it is done.
+        ``key``: a post that belongs to no single article (a digest)."""
+        if key is None:
+            assert article_id is not None
+            key = idempotency_key(article_id, channel_id, language)
         stmt = (
             _insert(self.s, PublishedPost)
             .values(
@@ -603,6 +671,33 @@ class PostRepo:
         if post is None or post.status != PostStatus.SENT.value or not post.message_ids:
             return None
         return int(post.message_ids[0])
+
+    async def digest_items(
+        self, channel_id: int, language: str, since: datetime, without: str
+    ) -> list[tuple[PublishedPost, Article]]:
+        """What one channel got in one language (in a dry run: the previews)."""
+        stmt = (
+            sa.select(PublishedPost, Article)
+            .join(Article, Article.id == PublishedPost.article_id)
+            .where(
+                PublishedPost.channel_id == channel_id,
+                PublishedPost.language == language,
+                PublishedPost.status.in_([PostStatus.SENT.value, PostStatus.DRY_RUN.value]),
+                PublishedPost.claimed_at >= since,
+                Article.source_id != without,
+            )
+        )
+        return [(p, a) for p, a in (await self.s.execute(stmt)).all()]
+
+    async def delays(self, since: datetime) -> list[float]:
+        """Minutes from the source's publication to each post."""
+        stmt = (
+            sa.select(PublishedPost.sent_at, Article.effective_at)
+            .join(Article, Article.id == PublishedPost.article_id)
+            .where(PublishedPost.status == PostStatus.SENT.value, PublishedPost.sent_at >= since)
+        )
+        rows = (await self.s.execute(stmt)).all()
+        return [max(0.0, (sent - at).total_seconds() / 60) for sent, at in rows if sent]
 
     async def stale_claims(self, older_than: datetime) -> list[PublishedPost]:
         stmt = sa.select(PublishedPost).where(
@@ -870,6 +965,18 @@ class TextRepo:
         self.s.add(row)
         await self.s.flush()
         return row
+
+    async def checked(self, since: datetime) -> dict[str, dict[str, int]]:
+        """language → {"ok": n, "rejected": n}: how the translations did in the checks."""
+        stmt = (
+            sa.select(Translation.language, Translation.status, sa.func.count())
+            .where(Translation.created_at >= since)
+            .group_by(Translation.language, Translation.status)
+        )
+        out: dict[str, dict[str, int]] = {}
+        for language, status, n in (await self.s.execute(stmt)).all():
+            out.setdefault(language, {})[status] = int(n)
+        return out
 
     async def forget_before(self, before: datetime) -> None:
         """Old translations go; a base text stays (a game's history) without its evidence."""

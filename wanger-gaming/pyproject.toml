@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "wanger-gaming"
-version = "0.4.0"
+version = "0.5.0"
 description = "Wanger Gaming News Bot: gaming news collection, dedup and Telegram publishing"
 readme = "README.md"
 requires-python = ">=3.12"
@@ -24,7 +24,13 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+api = [
+    "fastapi>=0.110",
+    "uvicorn>=0.29",
+]
 dev = [
+    "fastapi>=0.110",
+    "uvicorn>=0.29",
     "pytest>=8",
     "pytest-asyncio>=0.24",
     "ruff>=0.6",
@@ -37,6 +43,9 @@ wanger-gaming = "wanger_gaming.cli:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.setuptools.package-data]
+"wanger_gaming.api" = ["static/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

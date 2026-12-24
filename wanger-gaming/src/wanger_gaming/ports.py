@@ -34,6 +34,10 @@ class CalendarSource(Protocol):
     async def upcoming(self, now: datetime) -> list[CalendarEntry]: ...
 
 
+class MotherSender(Protocol):
+    async def send(self, kind: str, payload: dict[str, Any]) -> bool: ...
+
+
 class BotApi(Protocol):
     async def call(
         self, method: str, payload: dict[str, Any] | None = None, *, idempotent: bool = False
