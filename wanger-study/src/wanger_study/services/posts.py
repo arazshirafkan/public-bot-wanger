@@ -60,12 +60,12 @@ class PostBuilder:
         """The message exactly as it would be sent now."""
         deadlines = await repos.deadlines.current(article.id)
         summary = await repos.summaries.get(article.summary_id)
-        status = await self._status(repos, article)
+        status = await self.status(repos, article)
         if is_correction(article):
             return await self._correction(repos, article, deadlines, summary, status, now)
         return self._render(article, deadlines, summary, status, now)
 
-    async def _status(self, repos: Repositories, article: Article) -> str:
+    async def status(self, repos: Repositories, article: Article) -> str:
         source = self._cfg.source(article.source_id)
         if source is not None and source.is_official:
             return STATUS_OFFICIAL
@@ -145,6 +145,17 @@ class PostBuilder:
             note=NOTES.get(article.reply_kind or "", ""),
         )
         return render_post(post, now, self._cfg.pipeline.publish.message_limit)
+
+    def title(self, article: Article, summary: Summary | None) -> str:
+        """The headline for lists and reminders. After a correction, one with a date in it may
+        still carry the old date: the kind of news and the source stand in for it."""
+        title = (
+            Draft.model_validate(summary.draft).title.text if summary else article.title_original
+        )
+        if article.reply_kind == ReplyKind.DEADLINE.value and self._reader.mentions(title):
+            category = self._cfg.categories.get(article.category)
+            return f"{category.name_fa if category else ''} — {self.source_name(article)}"
+        return title
 
     def source_name(self, article: Article) -> str:
         source = self._cfg.source(article.source_id)

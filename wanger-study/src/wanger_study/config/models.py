@@ -412,6 +412,36 @@ class ReviewConfig(StrictModel):
     max_wait_hours: float = Field(default=168, gt=0)
 
 
+Weekday = Literal["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
+Hour = Annotated[int, Field(ge=0, le=23)]
+
+
+class RemindersConfig(StrictModel):
+    """Reminders of a deadline in the channel, in reply to the item's post."""
+
+    enabled: bool = True
+    days: list[Annotated[int, Field(ge=1, le=365)]] = [30, 7, 1]
+    grace_days: int = Field(default=1, ge=0, le=5)
+    from_hour: Hour = 9
+    to_hour: int = Field(default=22, ge=1, le=24)
+    quiet_days_after_post: int = Field(default=2, ge=0)
+    max_per_run: int = Field(default=5, ge=0, le=50)
+
+
+class WeeklyConfig(StrictModel):
+    enabled: bool = True
+    weekday: Weekday = "fri"
+    hour: Hour = 18
+    catch_up_hours: int = Field(default=12, ge=1, le=120)
+
+
+class CalendarConfig(WeeklyConfig):
+    weekday: Weekday = "sat"
+    hour: Hour = 10
+    horizon_days: int = Field(default=90, ge=1, le=400)
+    max_entries: int = Field(default=30, ge=1, le=100)
+
+
 class PipelineConfig(StrictModel):
     timezone: str = "Asia/Tehran"
     http: HttpConfig = HttpConfig()
@@ -426,6 +456,9 @@ class PipelineConfig(StrictModel):
     ai: AIConfig = AIConfig()
     guard: GuardLimits = GuardLimits()
     review: ReviewConfig = ReviewConfig()
+    reminders: RemindersConfig = RemindersConfig()
+    calendar: CalendarConfig = CalendarConfig()
+    weekly_report: WeeklyConfig = WeeklyConfig()
 
 
 class AppConfig(StrictModel):

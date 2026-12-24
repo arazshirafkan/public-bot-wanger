@@ -19,6 +19,7 @@ from wanger_study.db.tables import (
     Article,
     ArticleDeadline,
     Channel,
+    Notice,
     Opportunity,
     ProcessingJob,
     PublishedPost,
@@ -39,6 +40,7 @@ from wanger_study.domain.enums import (
     DeadlineStatus,
     DedupLevel,
     JobStatus,
+    NoticeKind,
     PostStatus,
     ReplyKind,
     Stage,
@@ -471,6 +473,48 @@ class ArticleRepo:
             f"{level.value}/{kind} duplicate of #{original_id}",
         )
 
+    async def on_channel(
+        self, channel_key: str, categories: Sequence[str], limit: int
+    ) -> list[tuple[Article, PublishedPost]]:
+        """Published items with their first post in this channel, the newest post first."""
+        stmt = (
+            sa.select(Article, PublishedPost)
+            .join(PublishedPost, PublishedPost.article_id == Article.id)
+            .join(Channel, Channel.id == PublishedPost.channel_id)
+            .where(
+                Article.status == ArticleStatus.PUBLISHED.value,
+                Article.category.in_(categories),
+                Channel.telegram_chat_id == channel_key,
+                PublishedPost.status == PostStatus.SENT.value,
+                PublishedPost.revision == 0,
+            )
+            .order_by(PublishedPost.id.desc())
+            .limit(limit)
+        )
+        return [(article, post) for article, post in (await self.s.execute(stmt)).all()]
+
+    async def deadline_answers(self, article_ids: Sequence[int]) -> list[Article]:
+        """Items that correct the deadline of these (a self-correction included)."""
+        if not article_ids:
+            return []
+        stmt = sa.select(Article).where(
+            Article.reply_to_id.in_(article_ids), Article.reply_kind == ReplyKind.DEADLINE.value
+        )
+        return list((await self.s.scalars(stmt)).all())
+
+    async def week_counts(self, since: datetime, until: datetime) -> dict[str, int]:
+        """What became of the items that arrived in this time (the first fetch aside)."""
+        stmt = (
+            sa.select(Article.status, sa.func.count())
+            .where(
+                Article.fetched_at >= since,
+                Article.fetched_at < until,
+                Article.status != ArticleStatus.BASELINE.value,
+            )
+            .group_by(Article.status)
+        )
+        return {status: int(n) for status, n in (await self.s.execute(stmt)).all()}
+
     async def supersede(self, article: Article, by_id: int, now: datetime) -> None:
         """An official item takes the place of this one, and of its copies: chains never form."""
         await self.s.execute(
@@ -534,6 +578,20 @@ class DeadlineRepo:
 
     async def current(self, article_id: int) -> DeadlineSet:
         return self._set([r for r in await self.history(article_id) if r.superseded_at is None])
+
+    async def current_of(self, article_ids: Sequence[int]) -> dict[int, DeadlineSet]:
+        stmt = (
+            sa.select(ArticleDeadline)
+            .where(
+                ArticleDeadline.article_id.in_(article_ids),
+                ArticleDeadline.superseded_at.is_(None),
+            )
+            .order_by(ArticleDeadline.article_id, ArticleDeadline.position)
+        )
+        rows: dict[int, list[ArticleDeadline]] = {}
+        for row in (await self.s.scalars(stmt)).all():
+            rows.setdefault(row.article_id, []).append(row)
+        return {article_id: self._set(found) for article_id, found in rows.items()}
 
     async def at(self, article_id: int, moment: datetime) -> DeadlineSet:
         """What the item said at that moment (what a post told its readers)."""
@@ -708,6 +766,36 @@ class PostRepo:
             post.sent_at = now
         await self.s.flush()
 
+    async def week(
+        self, channel_key: str, since: datetime, until: datetime
+    ) -> tuple[dict[str, int], int]:
+        """Posts per category, and the number of corrections."""
+        correction = sa.or_(
+            PublishedPost.revision > 0,
+            Article.reply_kind.is_not_distinct_from(ReplyKind.DEADLINE.value)
+            & (Article.reply_to_id != Article.id),
+        )
+        stmt = (
+            sa.select(Article.category, correction, sa.func.count())
+            .join(PublishedPost, PublishedPost.article_id == Article.id)
+            .join(Channel, Channel.id == PublishedPost.channel_id)
+            .where(
+                Channel.telegram_chat_id == channel_key,
+                PublishedPost.status == PostStatus.SENT.value,
+                PublishedPost.sent_at >= since,
+                PublishedPost.sent_at < until,
+            )
+            .group_by(Article.category, correction)
+        )
+        counts: dict[str, int] = {}
+        corrections = 0
+        for category, is_correction, n in (await self.s.execute(stmt)).all():
+            if is_correction:
+                corrections += int(n)
+            else:
+                counts[category or ""] = int(n)
+        return counts, corrections
+
     async def stale_claims(self, older_than: datetime) -> list[PublishedPost]:
         stmt = sa.select(PublishedPost).where(
             PublishedPost.status == PostStatus.CLAIMED.value, PublishedPost.claimed_at < older_than
@@ -722,6 +810,96 @@ class PostRepo:
         return list(
             (await self.s.scalars(sa.select(PublishedPost).order_by(PublishedPost.id))).all()
         )
+
+
+class NoticeRepo:
+    def __init__(self, session: AsyncSession) -> None:
+        self.s = session
+
+    async def _get(self, key: str) -> Notice | None:
+        stmt = sa.select(Notice).where(Notice.key == key)
+        return await self.s.scalar(stmt.execution_options(populate_existing=True))
+
+    async def done(self, key: str) -> bool:
+        """Sent, on its way, or its outcome is unknown: not to be sent again."""
+        row = await self._get(key)
+        return row is not None and row.status != PostStatus.FAILED.value
+
+    async def claim(
+        self,
+        *,
+        key: str,
+        kind: NoticeKind,
+        chat: str,
+        article_id: int | None,
+        now: datetime,
+        max_attempts: int,
+    ) -> Notice | None:
+        """Atomically take the right to send. None → it is sent, or somebody else holds it."""
+        values = {"status": PostStatus.CLAIMED.value, "claimed_at": now}
+        stmt = (
+            _insert(self.s, Notice)
+            .values(
+                key=key,
+                kind=kind.value,
+                chat=chat,
+                article_id=article_id,
+                message_ids=[],
+                attempts=1,
+                **values,
+            )
+            .on_conflict_do_nothing()
+            .returning(Notice.id)
+        )
+        if (await self.s.execute(stmt)).first() is None:
+            retried = await self.s.execute(
+                sa.update(Notice)
+                .where(
+                    Notice.key == key,
+                    Notice.status == PostStatus.FAILED.value,
+                    Notice.attempts < max_attempts,
+                )
+                .values(attempts=Notice.attempts + 1, **values)
+                .returning(Notice.id)
+            )
+            if retried.first() is None:
+                return None
+        return await self._get(key)
+
+    async def finish(
+        self,
+        row: Notice,
+        status: PostStatus,
+        now: datetime,
+        *,
+        message_ids: list[int] | None = None,
+        text: str | None = None,
+        error: str | None = None,
+    ) -> None:
+        row.status = status.value
+        row.message_ids = message_ids or []
+        row.text = text
+        row.error = error[:500] if error else None
+        if status is PostStatus.SENT:
+            row.sent_at = now
+        await self.s.flush()
+
+    async def expire_claims(self, older_than: datetime, now: datetime) -> int:
+        result = await self.s.execute(
+            sa.update(Notice)
+            .where(Notice.status == PostStatus.CLAIMED.value, Notice.claimed_at < older_than)
+            .values(status=PostStatus.UNCERTAIN.value, error="a run stopped mid-send")
+            .returning(Notice.id)
+        )
+        return len(result.all())
+
+    async def count(self, kind: NoticeKind, since: datetime, until: datetime) -> int:
+        stmt = (
+            sa.select(sa.func.count())
+            .select_from(Notice)
+            .where(Notice.kind == kind.value, Notice.sent_at >= since, Notice.sent_at < until)
+        )
+        return int(await self.s.scalar(stmt) or 0)
 
 
 class JobRepo:
@@ -951,6 +1129,10 @@ class SummaryRepo:
     async def get(self, summary_id: int | None) -> Summary | None:
         return None if summary_id is None else await self.s.get(Summary, summary_id)
 
+    async def many(self, summary_ids: Sequence[int]) -> dict[int, Summary]:
+        stmt = sa.select(Summary).where(Summary.id.in_(summary_ids))
+        return {row.id: row for row in (await self.s.scalars(stmt)).all()}
+
 
 class ReviewRepo:
     def __init__(self, session: AsyncSession) -> None:
@@ -1072,6 +1254,7 @@ class Repositories:
         self.deadlines = DeadlineRepo(session)
         self.opportunities = OpportunityRepo(session)
         self.posts = PostRepo(session)
+        self.notices = NoticeRepo(session)
         self.jobs = JobRepo(session)
         self.logs = LogRepo(session)
         self.ai_runs = AIRunRepo(session)

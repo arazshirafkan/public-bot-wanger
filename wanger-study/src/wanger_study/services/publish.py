@@ -25,7 +25,6 @@ from wanger_study.core.telegram.client import (
     TelegramRateLimited,
     TelegramUncertain,
 )
-from wanger_study.core.telegram_html import split_html
 from wanger_study.db.repositories import Repositories, idempotency_key
 from wanger_study.db.tables import Article, Channel, ProcessingJob, PublishedPost
 from wanger_study.domain.deadlines import DeadlineSet
@@ -49,6 +48,7 @@ from wanger_study.services.opportunities import (
     over,
 )
 from wanger_study.services.posts import PostBuilder
+from wanger_study.services.sending import send_html
 
 PREVIEW_CHAT = "preview"
 #: Telegram error descriptions that concern the channel, not the post: stop, don't burn attempts.
@@ -403,31 +403,15 @@ class PublishService:
     async def _send(self, target: Target, text: str, reply_to: int | None) -> list[int]:
         assert self._bot is not None
         assert target.chat is not None
-        ids: list[int] = []
-        for chunk in split_html(text, self._cfg.pipeline.publish.message_limit):
-            payload: dict[str, Any] = {
-                "chat_id": target.chat.api_value,
-                "text": chunk,
-                "parse_mode": "HTML",
-                "link_preview_options": {
-                    "is_disabled": not self._cfg.pipeline.publish.link_preview
-                },
-            }
-            if ids:
-                payload["reply_parameters"] = {"message_id": ids[0]}
-            elif reply_to is not None:  # a deleted post must not stop its correction
-                payload["reply_parameters"] = {
-                    "message_id": reply_to,
-                    "allow_sending_without_reply": True,
-                }
-            try:
-                result = await self._bot.call("sendMessage", payload)
-            except TelegramNotSent as exc:
-                if ids:  # part of the post is out: a retry would repeat it
-                    raise TelegramUncertain(f"partially sent ({len(ids)} parts): {exc}") from exc
-                raise
-            ids.append(int(result["message_id"]))
-        return ids
+        cfg = self._cfg.pipeline.publish
+        return await send_html(
+            self._bot,
+            target.chat.api_value,
+            text,
+            limit=cfg.message_limit,
+            link_preview=cfg.link_preview,
+            reply_to=reply_to,
+        )
 
     async def _failed(
         self,
