@@ -26,6 +26,7 @@ languages:
       reported: گزارش
       rumor: شایعه
       unverified: تأییدنشده
+      conflicting: متناقض
     # cta_text: the CTA of the channel (defaults.destination.cta_text in pipeline.yaml)
     test_message: 🧪 پیام آزمایشی ربات اخبار رپ فارسی — این یک خبر واقعی نیست.
     test_source: کانال منبع (آزمایشی)
@@ -36,6 +37,11 @@ languages:
     # «هیچکس»). A name counts as topic AND context. Empty until the owner fills it: a common
     # word as a name would let unrelated news through.
     artists: []
+    # Phase 5: the daily brief (D-44) and /correct's withdrawal note (D-43)
+    daily_title: 🎤 Wanger Persian Rap Daily
+    timezone: Asia/Tehran          # also the admins' time zone (the default language)
+    calendar: jalali               # ۲ دی ۱۴۰۵
+    withdrawn: این خبر از سوی کانال پس گرفته شد.
 
   ru:
     name_fa: روسی
@@ -50,6 +56,7 @@ languages:
       reported: Сообщается
       rumor: Слух
       unverified: Не подтверждено
+      conflicting: Противоречиво
     cta_text: 📢 Новости русского рэпа
     test_message: 🧪 Тестовое сообщение бота новостей русского рэпа — это не настоящая новость.
     test_source: Канал-источник (тест)
@@ -59,3 +66,10 @@ languages:
     # stage names (any script, for example "Oxxxymiron", «Оксимирон»): empty until the owner
     # fills it, for the same reason as above
     artists: []
+    # Phase 5: the daily brief (D-44) and /correct's withdrawal note (D-43)
+    daily_title: 🎤 Wanger Russian Rap Daily
+    timezone: Europe/Moscow
+    calendar: gregorian
+    months: [января, февраля, марта, апреля, мая, июня, июля, августа, сентября, октября,
+             ноября, декабря]
+    withdrawn: Канал отозвал эту новость.

@@ -10,7 +10,7 @@ from datetime import timedelta
 from typing import Any, Protocol
 
 from wanger_rapnews.config.models import AppConfig
-from wanger_rapnews.enums import JobKind
+from wanger_rapnews.enums import INTEL_JOB_KINDS, JobKind
 from wanger_rapnews.ingestion.albums import flush_due
 from wanger_rapnews.ingestion.processor import UpdateProcessor
 from wanger_rapnews.ports import WORK_TOPIC, Clock, WakeBus
@@ -26,11 +26,15 @@ class ArticleCards(Protocol):
 
     async def send_cards(self) -> int: ...
 
+    #: Phase 5 (D-42): semi-automatic articles whose moment has come
+    async def approve_due(self) -> int: ...
+
 
 WORKER_LOCK = "worker"
 #: Phase 2 (D-22): article jobs (fetching, AI) belong to the collector in the scheduler role, so
 #: a slow site or AI never delays channel posts; an approved article's publish job runs here
-WORKER_EXCLUDES = (JobKind.ARTICLE.value,)
+#: Phase 3: facts (an AI call each) and status-line edits run in the collector too
+WORKER_EXCLUDES: tuple[str, ...] = (JobKind.ARTICLE.value, *sorted(INTEL_JOB_KINDS))
 #: shortest sleep between cycles while there is work left
 MIN_WAIT_SECONDS = 0.2
 ALBUMS_PER_CYCLE = 50
@@ -83,6 +87,11 @@ class Worker:
                 self._db, self._clock.now(), limit=ALBUMS_PER_CYCLE,
                 attempts=cfg.publish.max_attempts,
             )  # fmt: skip
+            # Phase 5 (D-42): semi-automatic items nobody rejected in time — approved before
+            # the jobs run, so they are published in this cycle
+            out["semi"] = await self._review.approve_due()
+            if self._article_review is not None:
+                out["article_semi"] = await self._article_review.approve_due()
             out["jobs"] = await self._runner.run_due(
                 cfg.worker.jobs_per_cycle, before_each=self._extend, exclude=WORKER_EXCLUDES
             )

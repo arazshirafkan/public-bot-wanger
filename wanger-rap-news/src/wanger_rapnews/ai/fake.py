@@ -17,6 +17,7 @@ from wanger_rapnews.ai.provider import (
     DuplicateOutput,
     EmbedOutput,
     EntitiesOutput,
+    FactsOutput,
     HeadlineOutput,
     RewriteOutput,
     SensitiveOutput,
@@ -50,6 +51,8 @@ class FakeAIProvider:
         self.calls: list[tuple[str, str]] = []
         #: Phase 2: the keyword arguments of each call (glossary, source …), in call order
         self.kwargs: list[tuple[str, dict[str, Any]]] = []
+        #: Phase 3: text fragment → the embedding of every text that contains it
+        self.vectors: dict[str, list[float]] = {}
 
     def _version(self, name: str) -> str:
         if self._prompts is not None:
@@ -128,7 +131,21 @@ class FakeAIProvider:
         default = VerifyOutput(verification=Verification.UNVERIFIED, reason="fake")
         return self._answer("verify", text, default)
 
-    async def embed(self, text: str) -> AICall[EmbedOutput]:
+    async def embed(
+        self, text: str, *, task: str | None = None, dimensions: int | None = None
+    ) -> AICall[EmbedOutput]:
+        """Phase 3: ``vectors`` fixes the vector of every text that contains its key (the first
+        key found wins) — tests decide which items are the same event. Other texts get a
+        vector from their hash, centred on zero, so two unrelated texts are not similar."""
+        self.kwargs.append(("embed", {"task": task, "dimensions": dimensions}))
+        for key, vector in self.vectors.items():
+            if key in text:
+                return self._answer("embed", text, EmbedOutput(vector=list(vector)))
         digest = hashlib.sha256(text.encode("utf-8")).digest()
-        vector = [b / 255 for b in digest[:16]]
+        vector = [b / 255 - 0.5 for b in digest[:16]]
         return self._answer("embed", text, EmbedOutput(vector=vector))
+
+    async def extract_facts(self, text: str) -> AICall[FactsOutput]:
+        """Phase 3: no facts unless a test sets ``outputs["extract_facts"]`` (a model, or a
+        function of the text)."""
+        return self._answer("extract_facts", text, FactsOutput())

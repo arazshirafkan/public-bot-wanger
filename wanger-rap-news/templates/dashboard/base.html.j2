@@ -1,0 +1,17 @@
+{# The dashboard's frame (Phase 6, D-49). Persian, right to left. No script anywhere: the page's
+   Content-Security-Policy allows none. Autoescape is on for every value. #}
+<!DOCTYPE html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<meta name="referrer" content="no-referrer">
+<title>{% block title %}{% endblock %} — داشبورد Wanger Rap News</title>
+<link rel="stylesheet" href="/dashboard/dashboard.css">
+</head>
+<body>
+{% block body %}{% endblock %}
+<footer>Wanger Rap News {{ version }} · فقط خواندنی: هر تصمیم در ربات تلگرام گرفته می‌شود.</footer>
+</body>
+</html>

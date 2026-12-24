@@ -22,6 +22,7 @@ PROMPTS = (
     "detect_sensitive_content",
     "detect_duplicate",
     "verify",
+    "extract_facts",  # Phase 3 (D-32)
 )
 
 

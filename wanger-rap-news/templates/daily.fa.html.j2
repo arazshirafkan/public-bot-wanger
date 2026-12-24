@@ -1,0 +1,15 @@
+{#- The daily brief «🎤 Wanger Persian Rap Daily» (Phase 5, docs/DECISIONS.md D-44): only news the
+    channel already published — its headline as published, its «📌» status and its source
+    (golden rule 4), linked to the channel's own message. Autoescaped.
+    Variables: title, date, lines (n, headline, url — None or a t.me link, status, source),
+    cta_text, destination_username (None: no @destination line). -#}
+<b>{{ title }}</b>
+{{ date }}
+{% for line in lines %}
+{{ line.n }}. {% if line.url %}<a href="{{ line.url }}">{{ line.headline }}</a>{% else %}{{ line.headline }}{% endif %}
+📌 {{ line.status }} · 📰 {{ line.source }}
+{% endfor %}
+{{ cta_text }}
+{%- if destination_username %}
+@{{ destination_username }}
+{%- endif %}

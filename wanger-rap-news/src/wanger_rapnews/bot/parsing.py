@@ -12,6 +12,10 @@ MAX_ARGS_CHARS = 500
 #: (2048) arrives whole and a longer one is refused as too long, never cut into another link
 LONG_ARGS_CHARS = 2400
 LONG_ARGS_COMMANDS = frozenset({"addsource", "publish"})
+#: Phase 5: /correct carries a whole corrected text, which is never cut: a Telegram message has
+#: at most 4096 characters, and CorrectionService refuses one over corrections.max_text_chars
+TEXT_ARGS_CHARS = 4096
+TEXT_ARGS_COMMANDS = frozenset({"correct"})
 
 
 def parse_command(text: str) -> tuple[str, str] | None:
@@ -21,6 +25,8 @@ def parse_command(text: str) -> tuple[str, str] | None:
         return None
     name = match.group(1).lower()
     limit = LONG_ARGS_CHARS if name in LONG_ARGS_COMMANDS else MAX_ARGS_CHARS
+    if name in TEXT_ARGS_COMMANDS:
+        limit = TEXT_ARGS_CHARS
     args = (match.group(3) or "").strip()[:limit]
     return name, args
 

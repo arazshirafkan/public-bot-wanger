@@ -5,7 +5,16 @@ Phase 2: public sources (``/sources``, ``/addsource``, ``/source``, ``/removesou
 ``/fetch``), ``/publish <url>``, the terminology (``/terms``, ``/addterm``, ``/removeterm``) and
 ``/settings`` (``bot/sources.py``); ``/approve``, ``/reject``, ``/retry`` and ``/post`` take the
 id of a channel post or of an article (``article_review.resolve``), and an article's review card
-has the buttons ``ar:a:<id>`` / ``ar:r:<id>``."""
+has the buttons ``ar:a:<id>`` / ``ar:r:<id>``.
+
+Phase 3: the artist registry (``/artists``, ``/artist``) and events (``/events``, ``/event``) —
+``bot/intel.py``.
+
+Phase 5: ``/review``, ``/correct``, ``/corrections``, ``/daily``, ``/weekly``, ``/analytics``,
+``/sourcehealth`` — ``bot/editorial.py``.
+
+Phase 6: routed channels (``/route``, ``/routes`` — ``bot/routes.py``) and a translated copy's
+review card (``rc:a:<id>`` / ``rc:r:<id>`` — ``publishing/routing.py``)."""
 
 from __future__ import annotations
 
@@ -17,6 +26,8 @@ from typing import Any
 
 from wanger_rapnews.bot import texts
 from wanger_rapnews.bot.channels import ChannelError, ChannelService, Reply
+from wanger_rapnews.bot.editorial import EditorialAdmin
+from wanger_rapnews.bot.intel import IntelAdmin
 from wanger_rapnews.bot.middlewares import (
     AdminOnly,
     Event,
@@ -26,6 +37,8 @@ from wanger_rapnews.bot.middlewares import (
 )
 from wanger_rapnews.bot.notify import Notifier
 from wanger_rapnews.bot.parsing import chat_ref, parse_command, split_args
+from wanger_rapnews.bot.rap import RapAdmin
+from wanger_rapnews.bot.routes import RouteAdmin
 from wanger_rapnews.bot.sources import SourceAdmin
 from wanger_rapnews.channel_settings import SettingError, parse_language
 from wanger_rapnews.core.chatref import ChatRef
@@ -39,6 +52,7 @@ from wanger_rapnews.processing.deletions import DeletionService
 from wanger_rapnews.processing.review import ReviewService
 from wanger_rapnews.publishing.fit import visible_text
 from wanger_rapnews.publishing.publisher import PAUSED_KEY, PublishService
+from wanger_rapnews.publishing.routing import RouteService
 from wanger_rapnews.storage.db import Database
 from wanger_rapnews.storage.models import Article, TelegramPost
 
@@ -77,11 +91,25 @@ class BotRouter:
         wake: WakeBus,
         article_review: ArticleReviewService | None = None,
         sources: SourceAdmin | None = None,
+        intel: IntelAdmin | None = None,
+        rap: RapAdmin | None = None,
+        editorial: EditorialAdmin | None = None,
+        routes: RouteAdmin | None = None,
+        routing: RouteService | None = None,
     ) -> None:
         self._db = db
+        # Phase 6: routed channels and their translated copies' cards
+        self._routes = routes
+        self._routing = routing
+        # Phase 5: review levels, corrections and reports
+        self._editorial = editorial
+        # Phase 4: trends, timelines, releases and disses
+        self._rap = rap
         # Phase 2: public sources and their articles
         self._article_review = article_review
         self._sources = sources
+        # Phase 3: artists and events
+        self._intel = intel
         self._api = api
         self._notifier = notifier
         self._channels = channels
@@ -128,6 +156,29 @@ class BotRouter:
             "addterm": self._add_term,
             "removeterm": self._remove_term,
             "settings": self._settings,
+            # ---- Phase 3: the artist registry and events (D-29 … D-35)
+            "artists": self._artists,
+            "artist": self._artist,
+            "events": self._events,
+            "event": self._event,
+            # ---- Phase 4: rap intelligence (D-37 … D-41)
+            "trending": self._trending,
+            "timeline": self._timeline,
+            "releases": self._releases,
+            "release": self._release,
+            "disses": self._disses,
+            "beef": self._beef,
+            # ---- Phase 5: review levels, corrections, reports (D-42 … D-46)
+            "review": self._review_levels,
+            "correct": self._correct,
+            "corrections": self._corrections,
+            "daily": self._daily,
+            "weekly": self._weekly,
+            "analytics": self._analytics,
+            "sourcehealth": self._source_health,
+            # ---- Phase 6: routed channels (D-47, D-48)
+            "route": self._route,
+            "routes": self._route_list,
         }
 
     @property
@@ -203,6 +254,15 @@ class BotRouter:
                 edit_markup = True
             elif len(parts) == 3 and parts[0] == "ar" and parts[1] in ("a", "r"):
                 text = await self._article_button(parts[1], parts[2], event.user_id)
+                reply = Reply(text)
+                answer = visible_text(text)[:190]
+                edit_markup = True
+            elif len(parts) == 3 and parts[0] == "rc" and parts[1] in ("a", "r"):
+                # Phase 6 (D-48): a translated copy for a routed channel
+                if self._routing is None:
+                    text = NOT_AVAILABLE
+                else:
+                    text = await self._routing.decide(parts[1], parts[2], event.user_id)
                 reply = Reply(text)
                 answer = visible_text(text)[:190]
                 edit_markup = True
@@ -547,6 +607,105 @@ class BotRouter:
         if self._sources is None:
             return Reply(NOT_AVAILABLE)
         return await self._sources.remove_term(cmd.args, cmd.user_id)
+
+    # ---------------------------------------------------------------- Phase 3
+    async def _artists(self, cmd: Command) -> Reply:
+        if self._intel is None:
+            return Reply(NOT_AVAILABLE)
+        return await self._intel.artists(cmd.args, cmd.user_id)
+
+    async def _artist(self, cmd: Command) -> Reply:
+        if self._intel is None:
+            return Reply(NOT_AVAILABLE)
+        return await self._intel.artist(cmd.args, cmd.user_id)
+
+    async def _events(self, cmd: Command) -> Reply:
+        if self._intel is None:
+            return Reply(NOT_AVAILABLE)
+        return await self._intel.events(cmd.args)
+
+    async def _event(self, cmd: Command) -> Reply:
+        if self._intel is None:
+            return Reply(NOT_AVAILABLE)
+        return await self._intel.event(cmd.args, cmd.user_id)
+
+    # ---------------------------------------------------------------- Phase 4
+    async def _trending(self, cmd: Command) -> Reply:
+        if self._rap is None:
+            return Reply(NOT_AVAILABLE)
+        return await self._rap.trending(cmd.args)
+
+    async def _timeline(self, cmd: Command) -> Reply:
+        if self._rap is None:
+            return Reply(NOT_AVAILABLE)
+        return await self._rap.timeline(cmd.args)
+
+    async def _releases(self, cmd: Command) -> Reply:
+        if self._rap is None:
+            return Reply(NOT_AVAILABLE)
+        return await self._rap.releases(cmd.args)
+
+    async def _release(self, cmd: Command) -> Reply:
+        if self._rap is None:
+            return Reply(NOT_AVAILABLE)
+        return await self._rap.release(cmd.args)
+
+    async def _disses(self, cmd: Command) -> Reply:
+        if self._rap is None:
+            return Reply(NOT_AVAILABLE)
+        return await self._rap.disses(cmd.args)
+
+    async def _beef(self, cmd: Command) -> Reply:
+        if self._rap is None:
+            return Reply(NOT_AVAILABLE)
+        return await self._rap.beef(cmd.args)
+
+    # ---------------------------------------------------------------- Phase 5
+    async def _review_levels(self, cmd: Command) -> Reply:
+        if self._editorial is None:
+            return Reply(NOT_AVAILABLE)
+        return await self._editorial.review(cmd.args, cmd.user_id)
+
+    async def _correct(self, cmd: Command) -> Reply:
+        if self._editorial is None:
+            return Reply(NOT_AVAILABLE)
+        return await self._editorial.correct(cmd.args, cmd.user_id)
+
+    async def _corrections(self, cmd: Command) -> Reply:
+        if self._editorial is None:
+            return Reply(NOT_AVAILABLE)
+        return await self._editorial.corrections()
+
+    async def _daily(self, cmd: Command) -> Reply:
+        if self._editorial is None:
+            return Reply(NOT_AVAILABLE)
+        return await self._editorial.daily(cmd.args)
+
+    async def _weekly(self, cmd: Command) -> Reply:
+        if self._editorial is None:
+            return Reply(NOT_AVAILABLE)
+        return await self._editorial.weekly(cmd.args)
+
+    async def _analytics(self, cmd: Command) -> Reply:
+        if self._editorial is None:
+            return Reply(NOT_AVAILABLE)
+        return await self._editorial.analytics(cmd.args)
+
+    async def _source_health(self, cmd: Command) -> Reply:
+        if self._editorial is None:
+            return Reply(NOT_AVAILABLE)
+        return await self._editorial.source_health()
+
+    # ---------------------------------------------------------------- Phase 6
+    async def _route(self, cmd: Command) -> Reply:
+        if self._routes is None:
+            return Reply(NOT_AVAILABLE)
+        return await self._routes.route(cmd.args, cmd.user_id)
+
+    async def _route_list(self, cmd: Command) -> Reply:
+        if self._routes is None:
+            return Reply(NOT_AVAILABLE)
+        return await self._routes.listing()
 
     async def _settings(self, cmd: Command) -> Reply:
         if self._sources is None:

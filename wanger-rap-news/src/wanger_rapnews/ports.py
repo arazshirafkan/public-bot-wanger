@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import time
+import uuid
 from datetime import UTC, datetime
 from typing import Any, Protocol
 
@@ -82,3 +83,33 @@ class LocalThrottle:
             if last is not None and now - last < min_interval:
                 await asyncio.sleep(min_interval - (now - last))
             self._last[chat_id] = time.monotonic()
+
+
+class EventsPort(Protocol):
+    """Phase 3 (D-29, D-31): the event service as the two pipelines see it (``intelligence/
+    events.py``). ``kind`` is ``post`` or ``article``."""
+
+    async def join(self, kind: str, item_id: uuid.UUID) -> bool:
+        """The item joins its event; True when it is a semantic duplicate (then it is already
+        ``ignored_duplicate`` and the pipeline stops)."""
+        ...
+
+    async def join_copy(
+        self, repos: Any, kind: str, item_id: uuid.UUID, original_id: uuid.UUID, level: str
+    ) -> None:
+        """An exact / near copy joins its original's event (the caller's transaction)."""
+        ...
+
+
+class PublishGate(Protocol):
+    """Phase 3 (D-33): the status service as the publisher sees it (``intelligence/status.py``).
+    ``kind`` is ``post`` or ``article``."""
+
+    async def before_publish(self, repos: Any, kind: str, item: Any) -> str | None:
+        """In the publish transaction, before the plan is built: None to go on (the item's
+        «📌» line may have been raised), or why it now waits for a human (pending_review)."""
+        ...
+
+    async def after_publish(self, kind: str, item_id: uuid.UUID, shown: str | None) -> None:
+        """After the send: ``shown`` is the line the item went out with."""
+        ...
