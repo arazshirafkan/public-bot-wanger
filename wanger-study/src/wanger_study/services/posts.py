@@ -30,6 +30,11 @@ from wanger_study.formatting.post import (
 )
 from wanger_study.services.opportunities import OpportunityService, is_correction
 
+STATUSES = {
+    "status_official": STATUS_OFFICIAL,
+    "status_confirmed": STATUS_CONFIRMED,
+    "status_early": STATUS_EARLY,
+}
 NOTES = {ReplyKind.CONFIRMED.value: NOTE_CONFIRMED, ReplyKind.UPDATE.value: NOTE_UPDATE}
 
 
@@ -56,23 +61,32 @@ class PostBuilder:
         self._reader = DeadlineReader(config.deadlines)
         self._opportunities = opportunities
 
-    async def of(self, repos: Repositories, article: Article, now: datetime) -> str:
-        """The message exactly as it would be sent now."""
+    async def of(
+        self, repos: Repositories, article: Article, now: datetime, *, plain: bool = False
+    ) -> str:
+        """The message exactly as it would be sent now. ``plain``: the whole item by itself, for
+        someone who does not see the post it answers."""
         deadlines = await repos.deadlines.current(article.id)
         summary = await repos.summaries.get(article.summary_id)
         status = await self.status(repos, article)
+        if plain:
+            return self._render(article, deadlines, summary, status, now, note=False)
         if is_correction(article):
             return await self._correction(repos, article, deadlines, summary, status, now)
         return self._render(article, deadlines, summary, status, now)
 
     async def status(self, repos: Repositories, article: Article) -> str:
+        return STATUSES[await self.status_key(repos, article)]
+
+    async def status_key(self, repos: Repositories, article: Article) -> str:
+        """The key of the status in config/locales.yaml."""
         source = self._cfg.source(article.source_id)
         if source is not None and source.is_official:
-            return STATUS_OFFICIAL
+            return "status_official"
         others = await self._opportunities.evidence(repos, article)
         if any(e.relation is Relation.DIFFERENT and e.source.is_official for e in others):
-            return STATUS_EARLY
-        return STATUS_CONFIRMED if any(e.confirms for e in others) else STATUS_EARLY
+            return "status_early"
+        return "status_confirmed" if any(e.confirms for e in others) else "status_early"
 
     async def _correction(
         self,
@@ -114,6 +128,8 @@ class PostBuilder:
         summary: Summary | None,
         status: str,
         now: datetime,
+        *,
+        note: bool = True,
     ) -> str:
         source = self._cfg.source(article.source_id)
         category = self._cfg.categories.get(article.category)
@@ -142,7 +158,7 @@ class PostBuilder:
             url=self.link(article),
             hashtags=list((article.classification or {}).get("hashtags") or []),
             quoted=summary is None,
-            note=NOTES.get(article.reply_kind or "", ""),
+            note=NOTES.get(article.reply_kind or "", "") if note else "",
         )
         return render_post(post, now, self._cfg.pipeline.publish.message_limit)
 

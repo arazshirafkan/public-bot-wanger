@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from string import Formatter
 from typing import Annotated, Any, Literal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -155,6 +156,8 @@ class TermConfig(StrictModel):
     name_fa: str
     active: bool = True
     keywords: Words
+    #: more words for a user's search only; in news they would mean other things as well
+    search: list[str] = []
 
 
 class LevelsFile(StrictModel):
@@ -327,6 +330,47 @@ class OpportunitiesFile(StrictModel):
 
 
 # --------------------------------------------------------------------------------------------
+# locales.yaml
+# --------------------------------------------------------------------------------------------
+
+
+class LanguageConfig(StrictModel):
+    name: str  # in the language itself
+    digits: Literal["fa", "latin"] = "latin"
+    jalali: bool = False
+    months: list[str] = Field(min_length=12, max_length=12)
+    countries: dict[str, str] = {}
+    levels: dict[str, str] = {}
+    fields: dict[str, str] = {}
+    texts: dict[str, str]
+
+
+class LocalesFile(StrictModel):
+    version: int = 1
+    default: str
+    languages: dict[Annotated[str, Field(pattern=r"^[a-z]{2}$")], LanguageConfig]
+
+    @model_validator(mode="after")
+    def _same_texts(self) -> LocalesFile:
+        if self.default not in self.languages:
+            raise ValueError(f"default language {self.default!r} is missing")
+
+        def shape(texts: dict[str, str]) -> dict[str, set[str]]:
+            return {
+                key: {name for _, name, _, _ in Formatter().parse(text) if name is not None}
+                for key, text in texts.items()
+            }
+
+        wanted = shape(self.languages[self.default].texts)
+        for code, language in self.languages.items():
+            found = shape(language.texts)
+            wrong = [k for k in wanted.keys() | found.keys() if wanted.get(k) != found.get(k)]
+            if wrong:
+                raise ValueError(f"language {code}: missing or different texts: {sorted(wrong)}")
+        return self
+
+
+# --------------------------------------------------------------------------------------------
 # pipeline.yaml
 # --------------------------------------------------------------------------------------------
 
@@ -396,6 +440,9 @@ class WorkerConfig(StrictModel):
     heartbeat_seconds: float = Field(default=300, ge=10)
     #: scheduled Actions runs stand by while the heartbeat is younger than this
     fallback_after_minutes: float = Field(default=20, gt=0)
+    #: answer users and the owner at once (long polling) between the runs
+    listen: bool = True
+    listen_timeout_seconds: int = Field(default=15, ge=0, le=50)
 
 
 class GuardLimits(StrictModel):
@@ -442,6 +489,24 @@ class CalendarConfig(WeeklyConfig):
     max_entries: int = Field(default=30, ge=1, le=100)
 
 
+class UsersConfig(StrictModel):
+    """The private chat for everyone (services/users.py)."""
+
+    enabled: bool = True
+    page_size: int = Field(default=5, ge=1, le=8)
+    max_saved: int = Field(default=30, ge=1, le=50)
+    max_updates_per_minute: int = Field(default=20, ge=1)
+    membership_cache_minutes: int = Field(default=10, ge=0)
+    max_notices_per_run: int = Field(default=300, ge=1)
+    #: someone who blocked the bot is forgotten after this
+    delete_blocked_after_days: int = Field(default=30, ge=1)
+
+
+class BroadcastConfig(StrictModel):
+    per_second: float = Field(default=20, gt=0, le=25)  # Telegram allows about 30
+    max_per_run: int = Field(default=1000, ge=1)
+
+
 class PipelineConfig(StrictModel):
     timezone: str = "Asia/Tehran"
     http: HttpConfig = HttpConfig()
@@ -459,6 +524,8 @@ class PipelineConfig(StrictModel):
     reminders: RemindersConfig = RemindersConfig()
     calendar: CalendarConfig = CalendarConfig()
     weekly_report: WeeklyConfig = WeeklyConfig()
+    users: UsersConfig = UsersConfig()
+    broadcast: BroadcastConfig = BroadcastConfig()
 
 
 class AppConfig(StrictModel):
@@ -472,6 +539,7 @@ class AppConfig(StrictModel):
     editorial: EditorialFile
     guard: GuardFile
     opportunities: OpportunitiesFile
+    locales: LocalesFile
     pipeline: PipelineConfig
 
     @model_validator(mode="after")

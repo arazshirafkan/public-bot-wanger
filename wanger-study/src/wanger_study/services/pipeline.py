@@ -1,6 +1,6 @@
 """One full pass (``run-once``): lock → seed → inbox (the owner's taps and commands) → ingest
 (classify, screen, dedup) → queue → AI (Persian text, guard) → review cards → publish → notices
-(deadline reminders, the calendar, the weekly report).
+(deadline reminders, the calendar, the weekly report) → personal (users' saved opportunities).
 
 Every stage is isolated: a failure is recorded and the next stage still runs. Every stage is
 resumable: its input is a status (or a pending job) in the database, so an interrupted run is
@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 import uuid
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
@@ -30,22 +31,29 @@ from wanger_study.domain.enums import RunStatus
 from wanger_study.domain.guard import StudyGuard
 from wanger_study.ports import BotApi, Clock, FeedFetcher, RateLimiter, RunLock
 from wanger_study.services.ai_stage import AIStage
+from wanger_study.services.broadcast import BroadcastService
 from wanger_study.services.calls import CallService
 from wanger_study.services.commands import CommandService
 from wanger_study.services.context import RunContext
 from wanger_study.services.dedup import DedupService
 from wanger_study.services.inbox import InboxService
 from wanger_study.services.ingest import HealthSnapshot, IngestService
+from wanger_study.services.membership import MembershipService
 from wanger_study.services.notices import NoticeSender, NoticeService
 from wanger_study.services.opportunities import OpportunityService
+from wanger_study.services.personal import PersonalService
 from wanger_study.services.posts import PostBuilder
 from wanger_study.services.publish import PublishService, PublishSetupError, Target
 from wanger_study.services.queue import QueueService
 from wanger_study.services.review import ReviewService
 from wanger_study.services.server import STANDBY_TRIGGERS, read_heartbeat
+from wanger_study.services.users import UserService
 
 log = logging.getLogger("wanger_study.pipeline")
 LOCK_NAME = "pipeline"
+#: whoever holds it reads Telegram (getUpdates allows one reader)
+INBOX_LOCK = "inbox"
+INBOX_LEASE_MINUTES = 3
 
 
 @dataclass(frozen=True, slots=True)
@@ -65,6 +73,7 @@ class RunSummary:
     review: dict[str, Any] = field(default_factory=dict)
     publish: dict[str, Any] = field(default_factory=dict)
     notices: dict[str, Any] = field(default_factory=dict)
+    users: dict[str, Any] = field(default_factory=dict)
     errors: list[str] = field(default_factory=list)
 
     def as_dict(self) -> dict[str, Any]:
@@ -78,6 +87,7 @@ class RunSummary:
             "review": self.review,
             "publish": self.publish,
             "notices": self.notices,
+            "users": self.users,
             "errors": self.errors,
         }
 
@@ -124,15 +134,38 @@ class Pipeline:
         posts = PostBuilder(deps.config, self.opportunities)
         self.review = ReviewService(deps.config, posts, self.opportunities, guard, ai_active=active)
         self.calls = CallService(deps.config, posts)
-        self.notices = NoticeService(
-            deps.config, NoticeSender(deps.config, deps.bot, deps.limiter), self.calls, posts
-        )
-        self.inbox = InboxService(
-            CommandService(deps.config, self.review, deps.target, self.notices, ai_active=active),
+        sender = NoticeSender(deps.config, deps.bot, deps.limiter)
+        self.notices = NoticeService(deps.config, sender, self.calls, posts)
+        members = MembershipService(deps.config)
+        self.broadcasts = BroadcastService(deps.config, deps.sleep)
+        users = UserService(deps.config, self.calls, posts, members, deps.target)
+        self.personal = PersonalService(deps.config, sender, self.calls, posts, users)
+        commands = CommandService(
+            deps.config,
             self.review,
+            deps.target,
+            self.notices,
+            members,
+            self.broadcasts,
+            ai_active=active,
         )
+        self.inbox = InboxService(commands, self.review, users)
         self.publisher = PublishService(
             deps.config, deps.bot, deps.limiter, posts, self.opportunities
+        )
+
+    def _context(self, run_id: str, only_sources: frozenset[str] | None = None) -> RunContext:
+        deps = self.deps
+        return RunContext(
+            run_id=run_id,
+            config=deps.config,
+            clock=deps.clock,
+            dry_run=deps.target.mode.value == "dry_run",
+            out=deps.out,
+            only_sources=only_sources,
+            bot=deps.bot,
+            owner_id=deps.owner_id,
+            admin_ids=deps.admin_ids,
         )
 
     async def run_once(self, opts: RunOptions | None = None) -> RunSummary:
@@ -140,17 +173,7 @@ class Pipeline:
         deps = self.deps
         run_id = f"{deps.clock.now():%Y%m%dT%H%M%S}-{uuid.uuid4().hex[:8]}"
         dry_run = deps.target.mode.value == "dry_run"
-        ctx = RunContext(
-            run_id=run_id,
-            config=deps.config,
-            clock=deps.clock,
-            dry_run=dry_run,
-            out=deps.out,
-            only_sources=opts.only_sources,
-            bot=deps.bot,
-            owner_id=deps.owner_id,
-            admin_ids=deps.admin_ids,
-        )
+        ctx = self._context(run_id, opts.only_sources)
         if opts.trigger in STANDBY_TRIGGERS and await self._server_alive():
             log.info("run_standby", extra={"run_id": run_id})
             return RunSummary(run_id, RunStatus.STANDBY, dry_run)
@@ -194,12 +217,14 @@ class Pipeline:
             await repos.commit()
             ctx.count("sources_in_config", counts["sources"])
         await self._stage(ctx, "inbox", self._inbox_stage, summary)
+        await self._stage(ctx, "broadcast", self._broadcast_stage, summary)
         await self._stage(ctx, "ingest", self._ingest_stage, summary)
         await self._stage(ctx, "queue", self._queue_stage, summary)
         await self._stage(ctx, "ai", self._ai_stage, summary)
         await self._stage(ctx, "review", self._review_stage, summary)
         await self._stage(ctx, "publish", self._publish_stage, summary)
         await self._stage(ctx, "notices", self._notice_stage, summary)
+        await self._stage(ctx, "personal", self._personal_stage, summary)
 
     async def _stage(
         self, ctx: RunContext, name: str, fn: Callable[..., Any], summary: RunSummary
@@ -216,11 +241,79 @@ class Pipeline:
                 await repos.commit()
 
     async def _inbox_stage(self, ctx: RunContext, summary: RunSummary) -> None:
+        lease = timedelta(minutes=INBOX_LEASE_MINUTES)
+        alone = await self.deps.lock.acquire(INBOX_LOCK, ctx.run_id, lease)
+        try:
+            async with self._sessions() as session:
+                repos = Repositories(session)
+                # while the server's loop reads Telegram and answers users, a run must not
+                stored = await self.inbox.poll(repos, ctx) if alone else 0
+                counts = await self.inbox.process(repos, ctx, "all" if alone else "admins")
+        finally:
+            await self.deps.lock.release(INBOX_LOCK, ctx.run_id)
+        summary.review["updates"] = {"stored": stored, **counts}
+
+    async def _broadcast_stage(self, ctx: RunContext, summary: RunSummary) -> None:
+        async with self._sessions() as session:
+            summary.users["broadcast"] = await self.broadcasts.run(Repositories(session), ctx)
+
+    async def _personal_stage(self, ctx: RunContext, summary: RunSummary) -> None:
         async with self._sessions() as session:
             repos = Repositories(session)
-            stored = await self.inbox.poll(repos, ctx)
-            counts = await self.inbox.process(repos, ctx)
-        summary.review["updates"] = {"stored": stored, **counts}
+            if await repos.settings.get(PAUSED_KEY) is True:
+                return
+            report = await self.personal.run(repos, ctx, self.deps.target)
+        summary.users["reminders"] = report.as_dict()
+
+    async def listen(self, seconds: float, busy: asyncio.Lock) -> None:
+        """The server's loop between the runs: answer users at once, and the admins whenever no
+        run is working (``busy``: a run of this process; the run lock: one elsewhere)."""
+        deps = self.deps
+        ctx = self._context(f"listen-{uuid.uuid4().hex[:12]}")
+        lease = timedelta(minutes=INBOX_LEASE_MINUTES)
+        if (
+            ctx.bot is None
+            or ctx.dry_run
+            or not await deps.lock.acquire(INBOX_LOCK, ctx.run_id, lease)
+        ):
+            await asyncio.sleep(min(seconds, 60))
+            return
+        started = renewed = time.monotonic()
+        wait = deps.config.pipeline.worker.listen_timeout_seconds
+        look, left = True, 0  # updates may be waiting from before
+        try:
+            while time.monotonic() - started < seconds:
+                asked = time.monotonic()
+                if asked - renewed > INBOX_LEASE_MINUTES * 20:  # a third of the lease
+                    if not await deps.lock.acquire(INBOX_LOCK, ctx.run_id, lease):
+                        return
+                    renewed = asked
+                async with self._sessions() as session:
+                    repos = Repositories(session)
+                    stored = await self.inbox.poll(repos, ctx, wait)
+                    if stored or look:
+                        left = (await self.inbox.process(repos, ctx, "users")).get("left", 0)
+                        look = False
+                if left and not busy.locked():
+                    async with busy:
+                        left = 0 if await self._admin_turn(ctx) else left
+                if time.monotonic() - asked < 1:
+                    await asyncio.sleep(0.2)
+        finally:
+            await deps.lock.release(INBOX_LOCK, ctx.run_id)
+
+    async def _admin_turn(self, ctx: RunContext) -> bool:
+        lease = timedelta(minutes=self.deps.config.pipeline.locks.run_ttl_minutes)
+        if not await self.deps.lock.acquire(LOCK_NAME, ctx.run_id, lease):
+            return False
+        try:
+            async with self._sessions() as session:
+                repos = Repositories(session)
+                await self.inbox.process(repos, ctx, "admins")
+                await self.broadcasts.run(repos, ctx)
+        finally:
+            await self.deps.lock.release(LOCK_NAME, ctx.run_id)
+        return True
 
     async def _ai_stage(self, ctx: RunContext, summary: RunSummary) -> None:
         async with self._sessions() as session:

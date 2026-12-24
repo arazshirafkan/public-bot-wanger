@@ -14,7 +14,7 @@
 | [`wanger-rap-news/`](wanger-rap-news/) | Wanger Rap News — خبر رپ و هیپ‌هاپ فارسی از کانال‌های منبع (Phase 1) | `wanger-rap-news.yml` | `WANGER_RAPNEWS_` |
 | [`wanger-gaming/`](wanger-gaming/) | Wanger Gaming News — خبر گیم، هر زبان در کانال خودش (Phase 5) | `wanger-gaming.yml` | `WANGER_GAMING_` |
 | [`wanger-trade/`](wanger-trade/) | Wanger Trade News — خبر بازارهای مالی و کریپتو (Phase 5) | `wanger-trade.yml` | `WANGER_TRADE_` |
-| [`wanger-study/`](wanger-study/) | Wanger Study Abroad — بورسیه، پذیرش، ویزای دانشجویی و آزمون‌ها (Phase 4) | `wanger-study.yml` | `WANGER_STUDY_` |
+| [`wanger-study/`](wanger-study/) | Wanger Study Abroad — بورسیه، پذیرش، ویزای دانشجویی و آزمون‌ها (Phase 5) | `wanger-study.yml` | `WANGER_STUDY_` |
 
 ## سرور همیشه‌روشن
 

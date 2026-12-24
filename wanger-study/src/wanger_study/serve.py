@@ -6,7 +6,8 @@ Loops in one process, for a small free VM (the same design as Wanger News):
 - **heartbeat** — ``settings["server.heartbeat"]`` every ``worker.heartbeat_seconds``. While it
   is fresh, scheduled GitHub Actions runs stand by; when the server stops or dies they take
   over, so the bot keeps working and Telegram is never read twice (the run lock as well);
-The owner's taps and commands are read at the start of each run.
+- **listen** — long polling between the runs, so users and the owner are answered at once
+  (``worker.listen``); without a server everything is read at the start of each run.
 
 A crash inside one iteration is logged and retried; a stop (SIGTERM from Docker) clears the
 heartbeat so Actions takes over at once.
@@ -40,6 +41,9 @@ from wanger_study.settings import Settings
 
 log = logging.getLogger("wanger_study.serve")
 
+#: then fresh adapters
+LISTEN_SECONDS = 1800
+
 DepsFactory = Callable[[], AbstractAsyncContextManager[Deps]]
 
 
@@ -66,6 +70,8 @@ class Server:
         self._host = socket.gethostname()[:64]
         self._started: datetime | None = None
         self.runs = 0
+        #: a run of this process, or an admin's decision, is at work
+        self._busy = asyncio.Lock()
 
     async def run(self) -> None:
         """Until cancelled. A loop that stops unexpectedly stops the server (Docker restarts)."""
@@ -78,6 +84,8 @@ class Server:
             self._heartbeat_loop(engine),
             self._scheduler_loop(),
         ]
+        if self._config.pipeline.worker.listen:
+            loops.append(self._listen_loop())
         try:
             await asyncio.gather(*loops)
         finally:
@@ -109,7 +117,7 @@ class Server:
         while True:
             started = time.monotonic()
             try:
-                async with self._factory() as deps:
+                async with self._busy, self._factory() as deps:
                     summary = await Pipeline(deps).run_once(RunOptions(trigger="server"))
                 self.runs += 1
                 self._out(json.dumps(summary.as_dict(), ensure_ascii=False, default=str))
@@ -119,6 +127,17 @@ class Server:
                 log.exception("server_run_crashed")
             gap = min(5.0, self._interval)  # never a busy loop
             await asyncio.sleep(max(gap, self._interval - (time.monotonic() - started)))
+
+    async def _listen_loop(self) -> None:
+        while True:
+            try:
+                async with self._factory() as deps:
+                    await Pipeline(deps).listen(LISTEN_SECONDS, self._busy)
+            except (SetupError, PublishSetupError):  # the scheduler's loop says what is wrong
+                await asyncio.sleep(60)
+            except Exception:
+                log.exception("listen_failed")
+                await asyncio.sleep(10)
 
     async def _clear_heartbeat(self, engine: AsyncEngine) -> None:
         async with AsyncSession(engine) as session:

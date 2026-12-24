@@ -1,0 +1,76 @@
+# What the bot says to its users in private chat. The channel and the owner's panel are Persian.
+# Every language needs the same keys with the same {placeholders} (checked when the file is loaded).
+# Names missing in countries/levels/fields fall back to name_fa of countries.yaml, levels.yaml, fields.yaml.
+version: 1
+default: fa
+languages:
+  fa:
+    name: فارسی
+    digits: fa
+    jalali: true                 # the Jalali date next to the Gregorian one
+    months: [ژانویه, فوریه, مارس, آوریل, مه, ژوئن, ژوئیه, اوت, سپتامبر, اکتبر, نوامبر, دسامبر]
+    texts:
+      welcome: |-
+        🎓 <b>Wanger Study Abroad</b>
+
+        اینجا می‌توانید میان بورسیه‌ها و فراخوان‌های پذیرشی که در کانال منتشر شده‌اند جست‌وجو کنید، فرصتی را ذخیره کنید و پیش از ددلاینش یادآوری بگیرید.
+
+        نام کشور، مقطع یا رشته را هم می‌توانید بنویسید؛ مثلاً: <i>آلمان ارشد مهندسی</i>
+
+        این ربات فقط خبر می‌دهد؛ مشاورهٔ مهاجرتی نمی‌دهد و پذیرش یا ویزا را تضمین نمی‌کند.
+      menu: "چه کاری انجام دهم؟"
+      btn_search: 🔎 جست‌وجو
+      btn_saved: ⭐ ذخیره‌شده‌ها
+      btn_settings: ⏰ یادآوری‌ها
+      btn_privacy: 🔒 داده‌های من
+      btn_menu: 🏠 منو
+      btn_back: ⬅️ برگشت
+      btn_any: همه
+      btn_save: ⭐ ذخیره و یادآوری
+      btn_unsave: 🗑 حذف از ذخیره‌ها
+      btn_channel: 📣 پست در کانال
+      btn_joined: ✅ عضو شدم
+      btn_delete: 🗑 حذف کامل داده‌های من
+      btn_delete_yes: بله، همه را حذف کن
+      btn_new_search: 🔎 جست‌وجوی تازه
+      choose_country: 🌍 کدام کشور؟
+      choose_level: 🎓 کدام مقطع؟
+      choose_field: 📚 کدام رشته؟
+      results: "🔎 <b>{query}</b>\n{count} فرصت باز"
+      results_unstated: "❔ یعنی منبع کشور، مقطع یا رشته را ننوشته است؛ خودتان بررسی کنید."
+      nothing: "فرصت بازی با این مشخصات در کانال نیست. بعداً دوباره ببینید یا جست‌وجو را بازتر کنید."
+      not_understood: "کشور، مقطع یا رشته‌ای در پیام پیدا نشد. از دکمه‌ها انتخاب کنید."
+      gone: "این فرصت دیگر باز نیست."
+      saved_title: "⭐ <b>ذخیره‌شده‌های شما</b>"
+      saved_none: "هنوز فرصتی ذخیره نکرده‌اید."
+      saved_ok: "ذخیره شد"
+      unsaved_ok: "حذف شد"
+      saved_full: "حداکثر {count} فرصت ذخیره می‌شود. اول یکی را حذف کنید."
+      settings: "⏰ <b>یادآوری فرصت‌های ذخیره‌شده</b>\nچند روز مانده به ددلاین خبر بدهم؟"
+      day_option: "{days} روز مانده"
+      privacy: |-
+        🔒 <b>داده‌های شما</b>
+
+        ربات فقط این‌ها را نگه می‌دارد: شناسهٔ عددی تلگرام، زبان، زمان آخرین استفاده، فرصت‌های ذخیره‌شده، روزهای یادآوری و اینکه کدام یادآوری یا پیام همگانی فرستاده شده است. نام، نام کاربری و متن پیام‌ها پس از پاسخ نگه داشته نمی‌شوند.
+
+        با دکمهٔ زیر همه‌اش برای همیشه حذف می‌شود.
+      delete_confirm: "همهٔ داده‌های شما (ذخیره‌ها و یادآوری‌ها) حذف شود؟ این کار برگشت ندارد."
+      deleted: "✅ همهٔ داده‌های شما حذف شد. با /start می‌توانید دوباره شروع کنید."
+      join: "برای استفاده از ربات، اول در این کانال‌ها عضو شوید، بعد «عضو شدم» را بزنید:"
+      join_missing: "هنوز در همهٔ کانال‌ها عضو نیستید."
+      reminder: "⏰ <b>یادآوری فرصت ذخیره‌شده: {left}</b>"
+      changed: "🔄 <b>ددلاین یک فرصت ذخیره‌شدهٔ شما عوض شد</b>"
+      deadline: "📅 ددلاین: {text}"
+      status: "📌 وضعیت: {text}"
+      source: "🔗 منبع: {text}"
+      status_official: رسمی
+      status_confirmed: تأییدشده
+      status_early: گزارش اولیه
+      days_left: "{days} روز مانده"
+      last_day: امروز آخرین روز است
+      over: مهلت گذشته است
+      rolling: پذیرش مستمر (بدون ددلاین ثابت)
+      not_stated: در منبع ذکر نشده
+      time: "ساعت {text}"
+      zone: "به وقت {text}"
+      closing: "ℹ️ پیش از اقدام، شرایط را در سایت رسمی بررسی کنید."

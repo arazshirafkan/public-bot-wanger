@@ -2,7 +2,8 @@
 
 taxonomy_terms, sources, source_health, channels, articles, deadlines, published_posts,
 processing_jobs, system_logs, settings (Phase 1); ai_runs, summaries, review_requests,
-telegram_updates (Phase 2); opportunities (Phase 3); notices (Phase 4). Later phases add
+telegram_updates (Phase 2); opportunities (Phase 3); notices (Phase 4); users,
+saved_calls, required_channels, broadcasts, broadcast_deliveries (Phase 5). Later phases add
 their own tables and columns in their own migrations (PLAN.md), never before they are used.
 """
 
@@ -360,8 +361,75 @@ class TelegramUpdate(Base):
     __tablename__ = "telegram_updates"
     update_id: Mapped[int] = mapped_column(sa.BigInteger, primary_key=True, autoincrement=False)
     kind: Mapped[str] = mapped_column(sa.String(24))
-    #: only updates of the owner and the admins keep their content
+    #: admins' updates keep their content; a user's is emptied once it is answered
     payload: Mapped[dict[str, Any] | None] = mapped_column(JSONType)
     received_at: Mapped[datetime] = mapped_column()
     processed_at: Mapped[datetime | None] = mapped_column(index=True)
     outcome: Mapped[str | None] = mapped_column(sa.String(64))
+
+
+# ------------------------------------------------------------------------------ Phase 5
+
+
+class User(Base):
+    """Someone who uses the private chat. No name, no username, no message text."""
+
+    __tablename__ = "users"
+    id: Mapped[int] = mapped_column(sa.BigInteger, primary_key=True, autoincrement=False)
+    language: Mapped[str] = mapped_column(sa.String(8))
+    #: days before a deadline on which they want a reminder of what they saved
+    remind_days: Mapped[list[int]] = mapped_column(JSONType, default=list)
+    #: membership of the required channels was seen; checked again after this moment
+    member_until: Mapped[datetime | None] = mapped_column()
+    blocked_at: Mapped[datetime | None] = mapped_column()
+    created_at: Mapped[datetime] = mapped_column()
+    last_seen_at: Mapped[datetime] = mapped_column()
+
+
+class SavedCall(Base):
+    __tablename__ = "saved_calls"
+    user_id: Mapped[int] = mapped_column(
+        sa.BigInteger, sa.ForeignKey("users.id", ondelete="CASCADE"), primary_key=True
+    )
+    #: services.calls.Call.key: the opportunity, whichever item speaks for it
+    call_key: Mapped[str] = mapped_column(sa.String(32), primary_key=True)
+    #: the deadline (DeadlineSet.signature) this user was last told
+    deadline_key: Mapped[str] = mapped_column(sa.Text)
+    changes: Mapped[int] = mapped_column(sa.Integer, server_default="0")
+    created_at: Mapped[datetime] = mapped_column()
+
+
+class RequiredChannel(Base):
+    """A channel users must join; managed only by the owner (services/membership.py)."""
+
+    __tablename__ = "required_channels"
+    id: Mapped[int] = mapped_column(BigId, primary_key=True, autoincrement=True)
+    chat: Mapped[str] = mapped_column(sa.String(64), unique=True)  # numeric id
+    title: Mapped[str] = mapped_column(sa.String(120))
+    url: Mapped[str] = mapped_column(sa.String(200))
+    created_at: Mapped[datetime] = mapped_column()
+
+
+class Broadcast(Base):
+    __tablename__ = "broadcasts"
+    id: Mapped[int] = mapped_column(BigId, primary_key=True, autoincrement=True)
+    from_chat: Mapped[int] = mapped_column(sa.BigInteger)
+    message_id: Mapped[int] = mapped_column(sa.BigInteger)
+    status: Mapped[str] = mapped_column(sa.String(16))
+    created_at: Mapped[datetime] = mapped_column()
+    finished_at: Mapped[datetime | None] = mapped_column()
+
+
+class BroadcastDelivery(Base):
+    __tablename__ = "broadcast_deliveries"
+    __table_args__ = (
+        sa.Index("ix_broadcast_deliveries_broadcast_id_status", "broadcast_id", "status"),
+    )
+    broadcast_id: Mapped[int] = mapped_column(
+        sa.BigInteger, sa.ForeignKey("broadcasts.id", ondelete="CASCADE"), primary_key=True
+    )
+    user_id: Mapped[int] = mapped_column(
+        sa.BigInteger, sa.ForeignKey("users.id", ondelete="CASCADE"), primary_key=True
+    )
+    status: Mapped[str] = mapped_column(sa.String(16))
+    claimed_at: Mapped[datetime | None] = mapped_column()

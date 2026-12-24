@@ -10,6 +10,7 @@ levels:
       fa: [کارشناسی, لیسانس]
   - id: master
     name_fa: کارشناسی ارشد
+    search: [ارشد, فوق]          # understood in a user's search, not in news
     keywords:
       en: [master, masters, "master's", master’s, msc, mba, llm, postgraduate, postgraduates, "taught postgraduate"]
       de: [masterstudium]

@@ -278,7 +278,8 @@ async def test_rejection_and_strangers(bot: Harness) -> None:
     bot.telegram.write("/panel", STRANGER)
     await again(bot)
     assert (await article(bot, VISA)).status == "held" and answers(bot) == []
-    assert all(p["chat_id"] != STRANGER for p in bot.telegram.private())
+    (reply,) = [p for p in bot.telegram.private() if p["chat_id"] == STRANGER]
+    assert "دستورهای مالک" not in reply["text"]  # what every user gets
     bot.telegram.tap(button(card, "رد"), OWNER)
     await again(bot)
     assert (await article(bot, VISA)).status == "rejected"
@@ -372,7 +373,8 @@ async def test_the_panel(bot: Harness) -> None:
     assert f"/show {number}" in replies[2]["text"]
     assert "Example Home Office" in replies[3]["text"]
     assert "بررسی خبر" in replies[4]["text"]
-    assert len(replies) == 6
+    assert len(replies) == 7  # the last two are answered like any user's message
+    assert "دستورهای مالک" not in replies[5]["text"] + replies[6]["text"]
     bot.telegram.write(f"/approve {number}", ADMIN)
     await again(bot)
     assert len(bot.telegram.sent()) == 1

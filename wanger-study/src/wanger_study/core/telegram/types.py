@@ -21,6 +21,7 @@ class User(_Model):
     is_bot: bool = False
     first_name: str = ""
     username: str | None = None
+    language_code: str | None = None
 
 
 class MessageEntity(_Model):

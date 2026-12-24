@@ -70,6 +70,9 @@ python -m wanger_study serve | health       # the always-on server (deploy/), he
   new deadline is corrected by itself. New generic words go in `config/opportunities.yaml` with a test pair.
 - Anything sent besides news items goes through `NoticeSender` (claim → send → record) with a key that says
   what makes it unique.
+- Users (`services/users.py`): store nothing new about a person without adding it to `UserRepo.delete`, the
+  `privacy` text of every language and the deletion test. Never log a user id with what they did.
+- Texts for users live in `config/locales.yaml`, the same keys in every language.
 - An approval counts only for the version on the card (`services/posts.py: version_of`).
 - A changed prompt is a new file version (`prompts/<name>.<lang>.vN.md`).
 - Telegram: every dynamic value is escaped in `formatting/`; the closing sentence, source and link
