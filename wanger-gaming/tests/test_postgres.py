@@ -16,8 +16,9 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 from wanger_gaming.db.base import Base
 from wanger_gaming.db.engine import create_engine
 from wanger_gaming.db.repositories import ORIGINAL_LANGUAGE, Repositories
-from wanger_gaming.db.tables import Article, PublishedPost
+from wanger_gaming.db.tables import Article, CalendarRow, PublishedPost
 from wanger_gaming.domain.enums import ChannelRole, RunStatus, Stage
+from wanger_gaming.domain.offers import Offer
 from wanger_gaming.serve import Server
 from wanger_gaming.services.context import RunContext
 from wanger_gaming.services.pipeline import Deps
@@ -269,3 +270,32 @@ async def test_stories_on_postgres(pg_harness: Harness) -> None:
     assert "جدا شد" in await ask(h, f"/split {repeat.id}")
     h.clock.advance(days=40)
     assert (await h.run()).status is RunStatus.OK
+
+
+async def test_offers_and_calendar_on_postgres(pg_harness: Harness) -> None:
+    h = pg_harness
+    now = h.clock.now()
+    offer = Offer("x:1", "Fable", "Steam", (), "$5", now, now + timedelta(days=1), "https://a.b/c")
+    async with h.repos() as repos:
+        for _ in range(2):  # the second time it is only updated
+            await repos.offers.store([offer], now)
+            await repos.calendar.replace(
+                [
+                    CalendarRow(
+                        game="Fable",
+                        game_key="fable",
+                        platforms=["PC"],
+                        release={"year": 2027, "month": 2, "day": 18},
+                        day="2027-02-18",
+                        hypes=9,
+                        url="https://www.igdb.com/",
+                        updated_at=now,
+                    )
+                ]
+            )
+            await repos.commit()
+        assert [o.game for o in await repos.offers.current(now, now)] == ["Fable"]
+        assert len(await repos.calendar.between("2027-02-01", "2027-02-28")) == 1
+        assert len(await repos.calendar.like("fab")) == 1
+        await repos.offers.delete_before(now + timedelta(days=2))
+        assert await repos.offers.current(now, now) == []
