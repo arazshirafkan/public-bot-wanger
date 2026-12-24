@@ -39,6 +39,18 @@ review:
   max_cards_per_cycle: 10
   preview_chars: 900
   pending_list_limit: 10
+  # Phase 5 (D-42): the review level of each category — automatic | semi | manual.
+  #   automatic: published at once when nothing else needs a human (the Phase 1–4 behaviour)
+  #   semi:      the admins get the card; published after semi_delay_minutes unless one rejects it
+  #   manual:    waits for an admin's ✅
+  # The strictest of an item's categories wins; sensitive news, low scores, the post-check …
+  # still wait for a human at any level. death, arrest, legal, release_from_custody and injury
+  # are always manual (golden rule 8). Admins change a level with /review <category> <level>.
+  default_level: automatic
+  levels:
+    controversy: semi
+  semi_delay_minutes: 30
+  ai_categories: true            # the AI's categories count too (only ever stricter)
 
 worker:
   idle_seconds: 30
@@ -191,3 +203,165 @@ articles:                        # D-18: headline + short summary + limited exce
 relevance:                       # D-19, words in classification.yaml
   ai_min_confidence: 60
   unsure_without_ai: ignore      # ignore | review
+
+intelligence:                    # Phase 3 (D-29 … D-36): events, semantic duplicates, claims
+  enabled: true
+  embed: true                    # embeddings with ai.embedding_model (no AI → no semantic match)
+  embedding_dimensions: 768      # smaller vectors, a free-tier database stays small
+  embedding_task: CLUSTERING
+  embed_text_chars: 1500         # headline + start of the text, in the item's own language
+  max_embeddings_per_day: 1000   # the embedding model's own quota (not ai.max_calls_per_day)
+  window_hours: 72               # an item is compared with the events of the last 72 hours
+  max_candidates: 300
+  # Same event = cosine >= min_cosine AND (cosine >= strong_cosine OR shared names), close
+  # enough in time, and a shared rule category when both have one. A wrong merge hides news;
+  # a missed one only shows the same news twice. NOT calibrated on real embeddings yet: see
+  # PLAN.md (watch /events and the "semantic" duplicates in /post).
+  min_cosine: 0.86
+  strong_cosine: 0.93
+  min_name_overlap: 0.25
+  time_full_hours: 12
+  require_shared_category: true
+  score_weights: {cosine: 0.7, names: 0.2, time: 0.1}
+  facts: true                    # entities + claims: one AI call per item of an event
+  facts_for_duplicates: true     # a duplicate's claims confirm (or contradict) the lead's
+  facts_text_chars: 4000
+  max_claims: 12
+  max_entities: 15
+  facts_retry_minutes: 30
+  facts_max_attempts: 4
+  intel_jobs_per_tick: 10        # facts / status-edit jobs per collector cycle (scheduler role)
+  auto_candidates: true          # names the AI found become candidates in /artists
+  confirm_min_origins: 2         # «تأییدشده»: two independent origins …
+  confirm_min_reliability: medium  # … each at least this reliable (official | high | medium | low)
+  syndication_max_distance: 3    # SimHash bits: a copied text is the same origin
+  edit_status_on_upgrade: true   # a published «گزارش» that became «تأییدشده» is edited in place
+  status_icons: true             # 🟢 🔵 🟡 🟠 🔴 ⚠️ after the status label
+  events_list_limit: 15
+  artists_list_limit: 25
+
+# ---- Phase 4 (spec §11): rap-specific -----------------------------------------------------
+importance:                      # D-37: 0–100 per event; orders news, gates breaking news
+  enabled: true
+  # the weighted mean of the signals (each 0–100); a missing signal (no AI score) is left out
+  weights: {category: 30, artist: 25, sources: 15, verification: 15, source_priority: 5, ai: 10}
+  category_scores:               # the event takes its highest category
+    death: 100
+    arrest: 90
+    release_from_custody: 85
+    album: 80
+    legal: 75
+    diss: 75
+    new_release: 70
+    diss_response: 70
+    beef: 70
+    injury: 70
+    ep: 65
+    single: 60
+    music_video: 60
+    collaboration: 60
+    award: 60
+    controversy: 55
+    contract: 55
+    label: 55
+    tour: 55
+    festival: 50
+    concert: 50
+    chart: 45
+    streaming: 40
+    documentary: 40
+    interview: 35
+    biography: 30
+    social_media: 25
+    other: 20
+  default_category_score: 20
+  default_artist_priority: 30    # no verified, active artist in the news (/artists priority)
+  sources_full: 4                # independent origins for the full "sources" signal
+  verification_scores: {official: 100, confirmed: 90, reported: 60, conflicting: 40, rumor: 20, unverified: 10}
+
+breaking:                        # D-38: «🚨 خبر فوری»
+  enabled: true                  # admins: /settings breaking off
+  min_importance: 75             # calibrate on real news (PLAN.md TODO)
+  lines: [official, confirmed]   # never a rumour or one unconfirmed report (golden rule 1)
+  categories: []                 # empty: any category
+  max_age_minutes: 180           # older news is not breaking
+  max_per_hour: 2                # per channel language
+  max_per_day: 6
+  edit_published: true           # became breaking after it went out: «🚨» added in place
+
+trending:                        # D-39: names talked about much more than usual
+  enabled: true
+  window_hours: 6
+  baseline_days: 7
+  min_mentions: 3                # independent origins in the window
+  min_ratio: 2.0                 # window vs. the baseline's rate for the same length of time
+  max_topics: 10
+  snapshot_minutes: 60           # the collector stores a snapshot in trending_topics
+  keep_days: 30
+
+releases:                        # D-40: release intelligence (platforms: defaults in config/models.py)
+  enabled: true
+  releases_list_limit: 15
+
+disses:                          # D-41: never from similarity or a guess; «تأییدنشده» without enough sources
+  enabled: true
+  confirm_lines: [official, confirmed]
+  list_limit: 15
+
+# ---- Phase 5 (D-43 … D-46)
+corrections:                     # D-43: /correct <id> edit <text> | delete [reason] | <text>
+  delete_max_hours: 48           # Telegram deletes only within 48 hours; older → a withdrawal note
+  max_text_chars: 3000
+  list_limit: 10
+
+daily:                           # D-44: «🎤 Wanger Persian Rap Daily» in every channel (no AI)
+  enabled: true                  # admins: /settings daily off
+  time: "21:00"                  # in the channel's time zone (languages.yaml timezone)
+  min_items: 3                   # fewer news since the last brief: no brief that day
+  max_items: 10
+  window_hours: 24
+  headline_chars: 90
+
+weekly:                          # D-45: the weekly report — to the admins only
+  enabled: true                  # admins: /settings weekly off
+  weekday: 5                     # ISO: 1 = Monday … 5 = Friday … 7 = Sunday
+  time: "20:00"                  # the admins' time zone: the default language's timezone
+  top: 5
+
+analytics:                       # D-46: /analytics [days]
+  default_days: 7
+  max_days: 90
+  top: 10
+
+source_health:                   # D-46: /sourcehealth
+  window_days: 7
+  failure_streak: 3              # failed reads of a site in a row → ⚠️
+  silent_days: 7                 # nothing new for this long → 💤
+  list_limit: 30
+
+# ---- Phase 6 (spec §11): routed channels, multilingual copies, the dashboard, the mother bot
+routing:                         # D-47, D-48: copies of published news in routed channels
+  enabled: true
+  window_hours: 24               # only news of the last 24 h gets a copy (never a flood of old news)
+  candidates_per_route: 200
+  per_tick: 5                    # copies made / sent per scheduler tick (a translation = a few AI calls)
+  max_attempts: 5                # then skipped (no AI) / failed (Telegram refused); the admins are told
+  retry_minutes: 10
+  sync_hours: 48                 # copies follow their news this long (withdrawal, edits, 📌, 🚨, notes)
+  sync_per_tick: 50
+  list_limit: 30
+
+dashboard:                       # D-49: read-only pages at /dashboard (needs WANGER_RAPNEWS_DASHBOARD_TOKEN)
+  enabled: true
+  session_hours: 12
+  max_failures: 5                # failed logins from one address …
+  lockout_minutes: 15            # … in this window → 429 until it ends
+  secure_cookie: true            # HTTPS, or http://localhost through an SSH tunnel
+  page_size: 50
+
+mother:                          # D-50: events for the mother bot (needs WANGER_RAPNEWS_MOTHER_URL + _SECRET)
+  batch_size: 50
+  settle_seconds: 120            # a row this young may still be sending: wait
+  timeout_seconds: 10
+  backoff_seconds: 60            # after a failure; doubled up to the maximum
+  max_backoff_seconds: 3600

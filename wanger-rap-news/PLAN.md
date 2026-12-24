@@ -5,11 +5,11 @@
 | فاز | محدوده (مشخصات §۱۰–۱۱) | وضعیت |
 |---|---|---|
 | ۱ | کانال‌های منبع دستی ← مقصد: COPY کامل، آلبوم، لینک‌ها، Attribution، تکراری، ویرایش، بازبینی، توقف، دستورهای ادمین، `/health`، Docker | ✅ ساخته شد و مالک تأیید کرد (۱۴۰۵/۰۹/۳۰) |
-| ۲ | منابع عمومی (RSS/وب)، فیلتر ارتباط با رپ هر زبان، ترجمه، خلاصه، REWRITE/SUMMARIZE/SMART واقعی (Gemini)، فرهنگ اصطلاحات؛ به درخواست مالک: هر زبان یک کانال (D-26) | ✅ ساخته شد؛ منتظر تأیید مالک (۱۴۰۵/۱۰/۰۱) |
-| ۳ | استخراج موجودیت‌ها، Story Clustering با pgvector، تکراری معنایی، تأیید چندمنبعی، Claim/Evidence | فقط طراحی |
-| ۴ | خبر فوری، امتیاز اهمیت، ترند، Timeline هنرمند، Release و Diss Intelligence | فقط طراحی |
-| ۵ | بازبینی کامل با سطح هر دسته، سیستم اصلاحیه، گزارش روزانه/هفتگی، آمار، سلامت منابع | فقط طراحی |
-| ۶ | داشبورد وب، چند مقصد و مسیریابی، زبان‌های بیشتر (فاز ۲: یک کانال برای هر زبان)، اتصال به «بات مادر» | فقط طراحی |
+| ۲ | منابع عمومی (RSS/وب)، فیلتر ارتباط با رپ هر زبان، ترجمه، خلاصه، REWRITE/SUMMARIZE/SMART واقعی (Gemini)، فرهنگ اصطلاحات؛ به درخواست مالک: هر زبان یک کانال (D-26) | ✅ ساخته شد و مالک تأیید کرد (۱۴۰۵/۱۰/۰۲) |
+| ۳ | استخراج موجودیت‌ها، Story Clustering با pgvector، تکراری معنایی، تأیید چندمنبعی، Claim/Evidence | ✅ ساخته شد (۱۴۰۵/۱۰/۰۲؛ مالک: «تا فاز آخر بسازش») |
+| ۴ | خبر فوری، امتیاز اهمیت، ترند، Timeline هنرمند، Release و Diss Intelligence | ✅ ساخته شد (۱۴۰۵/۱۰/۰۲؛ مالک: «تا فاز آخر بسازش») |
+| ۵ | بازبینی کامل با سطح هر دسته، سیستم اصلاحیه، گزارش روزانه/هفتگی، آمار، سلامت منابع | ✅ ساخته شد (۱۴۰۵/۱۰/۰۲؛ مالک: «تا فاز آخر بسازش») |
+| ۶ | داشبورد وب، چند مقصد و مسیریابی (کانال‌های مسیر)، خروجی چندزبانه، اتصال به «بات مادر» | ✅ ساخته شد (۱۴۰۵/۱۰/۰۳؛ مالک: «تا فاز آخر بسازش») |
 
 ## فاز ۱ — چه ساخته شد
 
@@ -53,6 +53,150 @@
   `/addterm`، `/removeterm`، `/settings`، `/removedestination`؛ `/approve`، `/reject`، `/retry`، `/post`،
   `/pending` و `/failed` برای خبرها هم؛ آمار منابع عمومی و مصرف AI در `/status` و `/stats`.
 - **دیتابیس:** مهاجرت‌های `0002` (شش جدول تازه و `article_id` در چهار جدول) و `0003` (`scene`)؛ همه افزودنی.
+
+## فاز ۳ — چه ساخته شد
+
+- **رویداد = خوشهٔ خبر** (D-29): هر پست کانال و هر خبر سایت عضو یک رویدادِ زبانِ خودش می‌شود؛ embedding
+  ‏`gemini-embedding-001` (CLUSTERING، ۷۶۸ بُعد، بودجهٔ جدا، D-30)، شباهت محافظه‌کارانه (cosine + نام مشترک + زمان
+  + دسته). `/event <id> merge <id>` برای رویدادهایی که ماشین جدا نگه داشت.
+- **تکراری معنایی** (D-31): «فلان رپر آلبوم جدیدش را منتشر کرد» و «آلبوم جدید فلان رپر منتشر شد» یک پست‌اند؛ تکراری
+  قبل از نوشتن متن AI شناخته می‌شود، منتشر نمی‌شود ولی منبع دیگرِ همان خبر است؛ پست کانال و خبر سایت در یک رویداد.
+- **ادعا و شاهد** (D-32): یک فراخوانی AI برای هر عضو؛ نام، نقل‌قول، مقدار و گوینده فقط اگر در خودِ متن باشند.
+- **شش وضعیت** (D-33، D-35): 🟢 رسمی، 🔵 تأییدشده (دو منبع مستقل)، 🟡 گزارش، 🟠 شایعه، 🔴 تأییدنشده، ⚠️ متناقض؛
+  خط «📌» فقط بالا می‌رود (با منبع دوم) و پیام منتشرشده در جا ویرایش می‌شود؛ تناقض: پیام به ادمین‌ها و نگه داشتن
+  پستِ منتشرنشده.
+- **فهرست هنرمندها** (D-34): نامزدهای AI («پیشنهادی») جدا از هنرمندهای تأییدشدهٔ ادمین؛ اطلاعات شخصی فقط از ادمین.
+- **دستورها:** `/artists`، `/artist`، `/events`، `/event`.
+- **دیتابیس:** مهاجرت `0004` با ۱۱ جدول تازه (`artists`، `artist_aliases`، `labels`، `tracks`، `albums`، `events`،
+  `event_members`، `event_entities`، `claims`، `evidence`، `embeddings`)؛ افزودنی؛ روی PostgreSQL به pgvector نیاز دارد.
+
+## فاز ۴ — چه ساخته شد
+
+- **امتیاز اهمیت** (D-37): ۰ تا ۱۰۰ برای هر رویداد. میانگین وزن‌دار دسته، اولویت خبری هنرمند، منبع‌های مستقل،
+  وضعیت، اولویت منبع و امتیاز AI. وزن‌ها در `pipeline.yaml`‌اند و نشانهٔ غایب از میانگین بیرون می‌ماند.
+- **خبر فوری «🚨»** (D-38): فقط برای خبر رسمی یا تأییدشده، مهم و تازه. با دو سقف (ساعتی و روزانه) و کلید ادمین
+  `/settings breaking off`. موقع انتشار روی همان پیام می‌آید، یا بعد از منبع دوم با یک بار ویرایش پیام منتشرشده.
+- **ترند** (D-39): منبع‌های مستقل پنجره در برابر نرخ معمول. `/trending` و یک عکس ساعتی در `trending_topics`.
+- **خط زمانی هنرمند:** `/timeline`، با وضعیت هر خبر، «🚨» و «⚔️».
+- **Release Intelligence** (D-40): جزئیات انتشار هر اثر از نقل‌قول عینی. هر فیلد وضعیت خودش را دارد و فقط فیلد
+  رسمی یا تأییدشده به ستون می‌رود. تاریخ شمسی تبدیل می‌شود و پلتفرم از لینک‌ها هم خوانده می‌شود. دستورها:
+  `/releases` و `/release`.
+- **دیس و بیف** (D-41): فقط از ادعای صریح منبع ثبت می‌شود. بدون منبع کافی «تأییدنشده (Unconfirmed)» است. دستورها:
+  `/disses` و `/beef`.
+- **دیتابیس:** مهاجرت `0005`، افزودنی: دو جدول تازه (`trending_topics` و `disses`)، به‌علاوهٔ
+  `events.importance_details` و `breaking_at` روی پست‌ها و خبرها.
+
+## فاز ۵ — چه ساخته شد
+
+- **سطح بازبینی هر دسته** (D-42): خودکار، نیمه‌خودکار یا دستی، در `pipeline.yaml` یا با `/review`.
+  - خبری با چند دسته سخت‌گیرانه‌ترین سطح را می‌گیرد.
+  - خبر نیمه‌خودکار کارت می‌گیرد و اگر تا `semi_delay_minutes` (۳۰ دقیقه) کسی رد نکند، خودش منتشر می‌شود.
+  - دسته‌های حساس (مرگ، بازداشت، حقوقی، آزادی از بازداشت، آسیب) همیشه دستی‌اند (🔒، قانون طلایی ۸).
+  - در شروع `controversy` نیمه‌خودکار است.
+- **سیستم اصلاحیه** (D-43): `/correct <id> edit|delete|<متن>` و `/corrections`.
+  - ویرایش در جای خود پیام؛ اگر تلگرام نپذیرد، طبق `edit_fallback` کانال یا «⚠️ اصلاح خبر» یا فقط ثبت.
+  - حذف تا ۴۸ ساعت (محدودیت تلگرام). بعد از آن یک یادداشت «این خبر از سوی کانال پس گرفته شد».
+  - یادداشت «⚠️ اصلاح خبر» زیر خبر، با منبع اصلی.
+  - خبر پس‌گرفته دیگر ویرایش نمی‌شود و در گزارش روزانه نمی‌آید.
+- **گزارش روزانه «🎤 Wanger Persian Rap Daily»** (D-44): هر کانال ساعت ۲۱ به وقت خودش.
+  - تاریخ شمسی برای کانال فارسی و میلادی برای روسی.
+  - هر رویداد یک خط: تیتر، «📌»، منبع، و لینک به پیام خودِ کانال.
+  - روزی یک بار (کلید `daily:<chat>:<تاریخ>`). کمتر از ۳ خبر یعنی آن روز گزارشی نیست.
+  - دستورها: `/daily preview|send|status` و `/settings daily`.
+- **گزارش هفتگی** (D-45): جمعه ساعت ۲۰ به وقت تهران، فقط برای ادمین‌ها: آمار، مهم‌ترین خبرها، هنرمندان پرخبر، آثار،
+  دیس‌ها و سلامت منابع. دستورها: `/weekly [send]` و `/settings weekly`.
+- **آمار و سلامت منابع** (D-46): `/analytics [روز]` و `/sourcehealth` (⚠️ خطای پشت‌سرهم، 💤 منبع بی‌خبر).
+- **دیتابیس:** مهاجرت `0006`، افزودنی: جدول `corrections`، به‌علاوهٔ `auto_approve_at` و `withdrawn_at` روی پست‌ها
+  و خبرها (۳۳ جدول).
+
+## فاز ۶ — چه ساخته شد
+
+- **کانال‌های مسیر** (D-47): کانال اصلی هر زبان مثل قبل همهٔ خبرهای آن زبان را می‌گیرد. هر کانال دیگر با یک قاعده
+  نسخه‌ای از خبرهای منتشرشده می‌گیرد، مثلاً «انتشار ← کانال A، خبر فوری ← A و B».
+  - قاعده: صحنه‌ها (زبان خبرها) و یکی از شرط‌ها: دسته‌ها، خبر فوری، یا حداقل اهمیت. بدون شرط یعنی همهٔ خبرهای آن
+    صحنه‌ها. هر شرط به‌تنهایی کافی است.
+  - دستورها: `/route add @channel [زبان]`، `/route @channel scenes|categories|breaking|importance …`،
+    `/route @channel on|off`، `/route remove @channel` و `/routes`.
+  - فقط خبرهای بعد از قاعده: هر تغییر قاعده از همان لحظه است و خبرهای قبلی دوباره بررسی نمی‌شوند.
+  - هر خبر در هر کانال یک بار (کلید `route:<chat>:<item>`)، با قالب و CTA خودِ کانال مسیر، و آلبوم یکجا.
+  - کانال منبع هیچ‌وقت کانال مسیر نمی‌شود (قانون طلایی ۵)، و پست‌های کانال مسیر هیچ‌وقت خبر نمی‌شوند.
+  - نسخه دنبال خبرش می‌رود: پس‌گرفتن (حذف تا ۴۸ ساعت، بعد یادداشت)، ویرایش ادمین و خط «📌» (ویرایش در جای خود)،
+    و یادداشت ادمین. خبری که منتظر تصمیم ادمین است (ویرایش حساس منبع) در این مدت نسخه نمی‌گیرد.
+- **خروجی چندزبانه** (D-48): کانالی به زبان دیگر متن AI به زبان خودش می‌گیرد.
+  - ترجمه از متن منتشرشده است: اصلاح ادمین، وگرنه متن منبع. نقل‌قول ترجمه‌شده نشان «ترجمهٔ نقل‌قول اصلی» را دارد
+    و بررسی قطعی (عدد، تاریخ، نام) روی آن اجرا می‌شود.
+  - اگر خبر حساس بوده، بازبینی شده، یا بررسی قطعی چیزی دیده، ترجمه منتظر «✅ انتشار ترجمه» ادمین می‌ماند.
+  - بدون AI صبر می‌کند و بعد کنار می‌رود. متن منبع هیچ‌وقت به زبان دیگر منتشر نمی‌شود.
+  - هر متن AI در `summaries` / `translations` می‌ماند.
+- **داشبورد وب فقط‌خواندنی** (D-49): `/dashboard` در نقش app؛ صفحه‌های نمای کلی، خبرها، بازبینی، رویدادها، منابع،
+  اصلاحیه‌ها و مسیرها، فارسی و راست‌به‌چپ.
+  - خاموش است تا `WANGER_RAPNEWS_DASHBOARD_TOKEN` (۳۲ نویسه یا بیشتر) تنظیم شود؛ بدون آن صفحه ۴۰۴ است.
+  - ورود با توکن، کوکی امضاشده (HttpOnly، Secure، SameSite=Strict)، قفل بعد از ۵ تلاش ناموفق، هدرهای امنیتی
+    کامل و بدون هیچ اسکریپتی.
+  - هیچ دکمهٔ تصمیمی ندارد: هر تصمیم در ربات تلگرام گرفته می‌شود. فقط از راه تونل SSH یا HTTPS باز شود.
+- **اتصال به «بات مادر»** (D-50): نقطهٔ اتصال `ecosystem/mother.py`.
+  - با `WANGER_RAPNEWS_MOTHER_URL` (https) و `WANGER_RAPNEWS_MOTHER_SECRET` (۳۲ نویسه یا بیشتر) روشن می‌شود.
+  - رویدادهای امضاشده (HMAC-SHA256) می‌فرستد: `news.published`، `news.copied`، `news.corrected`،
+    `daily.published`؛ فقط آنچه کانال‌ها نشان می‌دهند.
+  - دست‌کم یک بار (هر رویداد شناسهٔ ثابت دارد)، با عقب‌نشینی نمایی بعد از خطا. یک‌طرفه است: ربات از بات مادر
+    دستوری نمی‌گیرد.
+- **دیتابیس:** مهاجرت `0007`، افزودنی: جدول‌های `routes` و `route_copies` (۳۵ جدول).
+
+## معیارهای پذیرش فاز ۶ (مشخصات §۱۱)
+
+| # | نیاز فاز ۶ | چطور بررسی شد |
+|---|---|---|
+| ۱ | چند Destination با Channel Routing (مثلاً Release ← A، Breaking ← A + B) | `test_a_routed_channel_gets_a_copy_with_its_own_cta_once`، `test_rules_never_reach_back_and_any_condition_is_enough`، `test_the_main_channel_is_not_given_its_own_news`، `test_any_one_condition_is_enough` |
+| ۲ | هیچ پستی دو بار منتشر نمی‌شود و مقصد منبع نمی‌شود (قواعد ۵ و ۶) | `test_a_routed_channel_gets_a_copy_with_its_own_cta_once`، `test_a_routed_channels_posts_are_never_news` |
+| ۳ | خروجی چندزبانه بی‌آنکه AI چیزی بسازد (قواعد ۲، ۳ و ۸) | `test_a_translated_copy_is_an_ai_text_in_the_channels_language`، `test_a_reviewed_news_translation_waits_for_an_admins_ok`، `test_without_ai_a_translated_copy_waits_then_is_skipped`، `test_a_translation_waits_for_an_admin_when_the_news_needed_one` |
+| ۴ | نسخه‌ها دنبال اصلاحیه می‌روند (حذف، ویرایش، یادداشت) | `test_a_withdrawn_news_takes_its_copies_with_it`، `test_a_copy_older_than_48_hours_gets_a_withdrawal_note`، `test_an_admins_edit_and_note_reach_the_copy`، `test_a_post_waiting_for_a_human_is_never_copied_meanwhile` |
+| ۵ | Web Dashboard امن | `test_without_a_token_there_is_no_dashboard`، `test_the_dashboard_needs_the_token_and_a_signed_cookie`، `test_every_dashboard_response_has_the_security_headers`، `test_failed_logins_lock_the_address_out`، `test_the_dashboard_shows_the_news_escaped_and_no_secret`، `test_a_session_cookie_is_signed_expires_and_never_holds_the_token` |
+| ۶ | اتصال به «بات مادر» (فعلاً یک نقطهٔ اتصال) | `test_the_mother_bot_gets_signed_events_of_what_was_published`، `test_a_refused_delivery_waits_and_comes_again_with_the_same_ids`، `test_without_the_mother_settings_nothing_is_sent`، `test_the_signature_covers_the_timestamp_and_the_exact_body` |
+| ۷ | مهاجرت افزودنی، بالا و پایین | `test_migrations_on_an_empty_sqlite_database`، `test_migrations_on_an_empty_postgres_database` (بدون drift با مدل‌ها) |
+
+## معیارهای پذیرش فاز ۵ (مشخصات §۱۱)
+
+| # | نیاز فاز ۵ | چطور بررسی شد |
+|---|---|---|
+| ۱ | سطح بازبینی Automatic / Semi-Automatic / Manual برای هر دسته | `test_a_semi_post_waits_for_a_veto_then_goes_out_by_itself`، `test_a_rejected_or_approved_semi_post_is_decided_by_the_admin`، `test_review_levels_change_but_sensitive_categories_stay_manual`، `test_a_semi_article_goes_out_after_the_delay_and_can_be_corrected`، `test_the_strictest_category_wins_and_sensitive_ones_are_always_manual` |
+| ۲ | خبر حساس همیشه با بازبینی انسانی (قاعدهٔ ۸) | `test_a_sensitive_category_cannot_be_configured_below_manual`، `test_review_levels_change_but_sensitive_categories_stay_manual` (🔒)، `test_a_level_only_adds_review` |
+| ۳ | Correction: Edit | `test_correct_edit_rewrites_the_published_message`، `test_a_semi_article_goes_out_after_the_delay_and_can_be_corrected` |
+| ۴ | ویرایش ناموفق ← fallback قابل تنظیم (Log یا «⚠️ اصلاح خبر»؛ مشخصات §۴) | `test_a_refused_edit_falls_back_as_the_channel_says` |
+| ۵ | Correction: Delete (و محدودیت ۴۸ ساعت) | `test_delete_within_48_hours_removes_the_news_for_good`، `test_delete_after_48_hours_is_a_withdrawal_note` |
+| ۶ | «⚠️ اصلاح خبر» با منبع اصلی (قاعدهٔ ۴) | `test_a_note_goes_under_the_news_with_its_source` |
+| ۷ | ورودی ادمین معتبرسنجی و متن بریده نمی‌شود | `test_correct_refuses_unpublished_news_and_bad_input`، `test_correct_arguments`، `test_a_long_correction_reaches_the_service_whole` |
+| ۸ | Daily Brief «🎤 Wanger Persian Rap Daily»، یک بار در روز | `test_the_daily_brief_lists_the_days_news_once`، `test_too_few_news_means_no_brief_and_withdrawn_news_is_left_out`، `test_the_admins_switch_stops_the_brief`، `test_jalali_dates_round_trip`، `test_one_line_per_event_the_most_important_first` |
+| ۹ | Weekly Report | `test_the_weekly_report_goes_to_the_admins_once` |
+| ۱۰ | Analytics پایه و Source Health | `test_analytics_and_source_health`، `test_source_health_warns_about_a_failing_site` |
+| ۱۱ | مهاجرت افزودنی، بالا و پایین | `test_migrations_on_an_empty_sqlite_database`، `test_migrations_on_an_empty_postgres_database` (بدون drift با مدل‌ها) |
+
+## معیارهای پذیرش فاز ۴ (مشخصات §۱۱)
+
+| # | نیاز فاز ۴ | چطور بررسی شد |
+|---|---|---|
+| ۱ | امتیاز اهمیت ۰–۱۰۰ با وزن قابل تنظیم | `test_importance_is_the_weighted_mean_of_the_signals_it_has`، `test_a_missing_signal_leaves_the_mean_it_never_counts_as_zero` |
+| ۲ | Artist News Priority فقط برای ترتیب خبر | `test_a_second_source_makes_it_breaking_and_the_published_post_gets_the_mark` (اولویت ۹۵ در جزئیات اهمیت) |
+| ۳ | خبر فوری 🚨؛ هرگز شایعه | `test_an_official_post_goes_out_breaking_and_a_rumour_never_does`، `test_breaking_needs_importance_a_strong_line_a_fresh_event_and_room` |
+| ۴ | سقف و کلید خاموش | `test_the_caps_and_the_admins_switch` |
+| ۵ | ترند با پنجرهٔ قابل تنظیم | `test_trends_compare_the_window_with_the_baseline_rate`، `test_trending_names_and_the_artist_timeline`، `test_the_collector_stores_a_trending_snapshot` |
+| ۶ | Timeline هنرمند | `test_trending_names_and_the_artist_timeline` |
+| ۷ | Release Intelligence با وضعیت هر فیلد | `test_release_fields_each_with_its_status`، `test_one_source_reports_a_release_two_independent_ones_confirm_it`، `test_only_a_full_date_is_read` |
+| ۸ | دیس بدون منبع کافی `Unconfirmed` | `test_a_diss_is_unconfirmed_until_a_second_source`، `test_a_diss_stands_only_on_a_diss_or_beef_claim_and_needs_a_strong_line` |
+| ۹ | AI چیزی نمی‌سازد (قاعدهٔ ۲) | `test_release_details_are_kept_only_inside_the_works_own_quote`، `test_a_release_quote_must_be_in_the_text_and_name_its_work` |
+
+## معیارهای پذیرش فاز ۳ (مشخصات §۷، §۱۱)
+
+| # | نیاز فاز ۳ | چطور بررسی شد |
+|---|---|---|
+| ۱ | استخراج Artist، Producer، Label، Track، Album، Event | `test_verbatim_names_and_claims_are_kept`، `test_candidates_events_and_a_merge` |
+| ۲ | Story Clustering با embedding و pgvector | `test_the_same_news_from_two_channels_is_published_once` (SQLite و PostgreSQL با pgvector) |
+| ۳ | تکراری معنایی؛ دو جملهٔ مشخصات §۷ یک پست | همان تست + `test_an_article_about_a_published_post_is_not_published_again` |
+| ۴ | Claim → Evidence → Source → Confidence | `test_two_independent_sources_confirm_and_the_published_line_is_raised` |
+| ۵ | شش وضعیت | `test_the_six_states`، `test_different_dates_or_numbers_conflict_other_values_are_versions` |
+| ۶ | یک منبع به‌تنهایی تأیید نمی‌کند | `test_one_origin_never_confirms_by_itself`، `test_one_channel_twice_is_one_origin` |
+| ۷ | AI چیزی نمی‌سازد (قاعدهٔ ۲) | `test_invented_facts_are_dropped`، `test_an_invented_quote_is_never_evidence` |
+| ۸ | تناقض به انسان | `test_a_conflict_goes_to_the_admins_and_holds_the_unpublished_post` |
+| ۹ | اطلاعات تأییدنشدهٔ افراد ذخیره نمی‌شود (قاعدهٔ ۹) | `test_the_artist_registry_is_the_admins` |
 
 ## معیارهای پذیرش فاز ۲ (مشخصات §۱۱)
 
@@ -158,14 +302,60 @@
    `/addsourcechannel @x ru` یا `/addsource <لینک> ru`.
 8. اختیاری: نام هنرمندهای هر صحنه را در `config/languages.yaml` (`artists`) اضافه کند تا فیلتر ارتباط دقیق‌تر شود.
 
+**کارهای مالک برای فاز ۶ (همه اختیاری):**
+9. کانال مسیر: کانال را بسازد، ربات را با اجازهٔ «ارسال» و «ویرایش» ادمین کند، بعد `/route add @channel [زبان]` و
+   شرط‌ها (مثلاً `/route @channel categories album,ep,single`). برای زبان دیگر کلید Gemini لازم است.
+10. داشبورد: یک توکن بسازد (`python -c "import secrets; print(secrets.token_urlsafe(32))"`)، آن را
+    `WANGER_RAPNEWS_DASHBOARD_TOKEN` در `/opt/wanger/env/wanger-rap-news.env` بگذارد و از راه تونل SSH باز کند:
+    `ssh -L 8082:127.0.0.1:8082 <سرور>` و بعد `http://localhost:8082/dashboard`. هرگز پورت را روی اینترنت باز نکند.
+11. «بات مادر»: وقتی ساخته شد، نشانی https و یک کلید ۳۲ نویسه‌ای را `WANGER_RAPNEWS_MOTHER_URL` و
+    `WANGER_RAPNEWS_MOTHER_SECRET` بگذارد؛ گیرنده امضا را بررسی کند (`ecosystem/mother.py`).
+
 **کد:**
 - پشتیبان‌گیری خودکار اگر PostgreSQL روی سرور خودمیزبان شد.
 - پست کانال تلگرامی که زبانش هنوز کانال مقصد ندارد پردازش می‌شود (با AI) و در صف می‌ماند؛ با تعیین کانال، صفش یکجا
   منتشر می‌شود. بهتر: مثل منبع عمومی تا تعیین کانال صبر کند یا پست‌های کهنه‌تر از `max_age_hours` کنار بروند (D-26).
 - بررسی حساس بودن با AI برای پست غیرفارسیِ کانال تلگرام (مثل D-25)؛ یک درخواست AI به ازای هر پست.
-- تکراریِ بین پست کانال و خبر سایت (یک خبر از دو نوع منبع) با «داستان‌ها»ی فاز ۳.
+- ~~تکراریِ بین پست کانال و خبر سایت~~ — در فاز ۳ ساخته شد (D-31).
+- **فاز ۳:** آستانه‌های شباهت (`min_cosine` ۰٫۸۶، `strong_cosine` ۰٫۹۳) روی embedding واقعیِ خبرهای رپ کالیبره
+  نشده‌اند (تست‌ها با بردار ساختگی‌اند). بعد از یکی دو هفته کار، امتیازهای ذخیره‌شده در `event_members.similarity`
+  را ببینید و در `pipeline.yaml` تنظیم کنید.
+- **فاز ۳:** ویرایشِ منبع بعد از استخراج ادعا، ادعاها را دوباره استخراج نمی‌کند؛ و ادغام دو رویداد با دستور ادمین
+  پست‌های منتظرِ رویداد ادغام‌شده را خودکار «تکراری» نمی‌کند (ادمین رد می‌کند).
+- **فاز ۳:** جدا کردن یک خبر از رویدادی که اشتباهی به آن پیوسته (split) دستور ندارد؛ فعلاً `/approve` همان خبر را
+  منتشر می‌کند.
+- **فاز ۴:** آستانهٔ خبر فوری (`breaking.min_importance` ۷۵) و وزن‌های اهمیت روی خبرهای واقعی کالیبره نشده‌اند.
+  جزئیات هر امتیاز در `events.importance_details` و `/event` هست؛ بعد از چند هفته از روی آن‌ها تنظیم شود.
+- **فاز ۴:** ترند و خط زمانی فقط نام‌هایی را می‌بینند که AI در خبرها پیدا کرده؛ بدون کلید Gemini هر دو خالی‌اند.
+- **فاز ۴:** وضعیت انتشار (`released` یا `announced`) برداشت AI از یک نقل‌قول عینی است. فقط با منبع رسمی یا دو منبع
+  مستقل به ستون می‌رود، ولی یک بررسی واژه‌ای (مثل «به‌زودی» و «soon») می‌تواند آن را محکم‌تر کند.
+- **فاز ۴:** ادمین هنوز نمی‌تواند فیلدهای یک اثر را دستی درست کند (مثل `/release a12 date …`)؛ فعلاً فقط از
+  منبع‌ها پر می‌شوند.
+- **فاز ۴:** متن `/help` به ۳۰۰۷ نویسه از سقف ۴۰۹۶ رسیده؛ دستورهای فاز ۵ و ۶ راهنما را چندبخشی می‌کنند. (فاز ۵:
+  ۳۷۱۷ نویسه. اگر از ۴۰۹۶ بگذرد، `split_reply` آن را در چند پیام می‌فرستد.)
+- **فاز ۵:** مهلت نیمه‌خودکار در چرخهٔ worker بررسی می‌شود. اگر سرور خاموش باشد و فقط پشتیبان GitHub Actions کار کند،
+  انتشار ممکن است تا فاصلهٔ اجرای آن (حدود ۵ دقیقه) دیرتر شود.
+- **فاز ۵:** بعد از `/correct … edit` متن ادمین متن خبر است. ویرایش بعدی منبع آن را عوض نمی‌کند (ثبت می‌شود)، تا
+  اصلاح ادمین گم نشود. ادمین می‌تواند دوباره `/correct … edit` بفرستد.
+- **فاز ۵:** خبری که در چند پیام منتشر شده، فقط وقتی در جای خود ویرایش می‌شود که شمار و نوع پیام‌هایش عوض نشود.
+  وگرنه طبق `edit_fallback` عمل می‌شود.
+- **فاز ۵:** تغییر سطح با `/review` فقط روی خبرهای تازه اثر دارد. خبر منتظر، سطحی را که گرفته نگه می‌دارد.
+- **فاز ۵:** ترتیب گزارش روزانه با امتیاز اهمیت فاز ۴ است. بدون کلید Gemini همهٔ امتیازها صفرند و ترتیب، ترتیب
+  انتشار است.
+- **فاز ۵:** اگر ارسال گزارش هفتگی وسط کار خطا بدهد، آن هفته دوباره فرستاده نمی‌شود (نشانگر اول ثبت می‌شود).
+  `/weekly send` همیشه هست.
+- **فاز ۶:** یادداشت ادمین فقط زیر نسخه‌های همان زبان می‌رود. نسخهٔ ترجمه‌شده یادداشت نمی‌گیرد، چون ترجمه‌اش
+  هنوز ساخته نمی‌شود. اگر متن خبر عوض شود، نسخهٔ ترجمه‌شده دوباره ترجمه و ویرایش می‌شود.
+- **فاز ۶:** نسخه‌ها در گزارش روزانهٔ کانال مسیر نمی‌آیند؛ گزارش روزانه فقط برای کانال‌های اصلی است.
+- **فاز ۶:** اگر شکل خبر عوض شود (مثلاً متن به رسانه)، نسخه در جای خود ویرایش نمی‌شود و ادمین‌ها خبر می‌گیرند.
+- **فاز ۶:** قفل تلاش‌های ناموفق داشبورد در حافظهٔ همان پردازه است و با راه‌اندازی دوباره صفر می‌شود (توکن ۳۲
+  نویسه‌ای حدس‌زدنی نیست). پشت پراکسی همهٔ درخواست‌ها یک نشانی دارند و قفل برای همه است.
+- **فاز ۶:** «بات مادر» هنوز وجود ندارد. قالب رویدادهای v1 حدسی است و با ساخته شدن آن شاید عوض شود. تاریخچه فرستاده
+  نمی‌شود: رویدادها از اولین اجرای روشن به بعدند.
+- **فاز ۶:** متن `/help` حالا در دو پیام می‌آید: راهنمای قبلی کامل در پیام اول، و کانال‌های مسیر در پیام دوم.
+- **فاز ۶:** در `/analytics` کانال مسیر با شناسهٔ عددی‌اش دیده می‌شود (فهرست مقصدها فقط کانال‌های اصلی را می‌شناسد).
 - فرهنگ اصطلاحات فقط برای فارسی است؛ اگر کانال روسی هم فرهنگ بخواهد، یک فهرست برای هر زبان (D-23).
 - `/status` درخواست خودش را هم «پردازش‌نشده» می‌شمارد (فقط ظاهری).
 - `views` و `forwards` خالی می‌مانند تا یک Telegram Client (MTProto) اضافه شود (فقط با تصمیم مالک؛ §۴).
 - وقتی هستهٔ مشترک (فاز ۸ Wanger News) ساخته شد، `core/` با آن جایگزین شود (D-01).
-- فاز ۳ به بعد طبق جدول بالا، هر کدام با دستور مالک.
+- همهٔ فازهای مشخصات (۱ تا ۶) ساخته شده‌اند. کار بعدی با تصمیم مالک است (مثلاً هستهٔ مشترک، D-01).

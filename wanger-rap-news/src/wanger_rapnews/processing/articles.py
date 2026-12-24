@@ -44,11 +44,19 @@ from wanger_rapnews.enums import (
     Reliability,
     SourceScope,
 )
-from wanger_rapnews.ports import Clock
+from wanger_rapnews.ports import Clock, EventsPort
 from wanger_rapnews.processing.classify import Classification, Classifier
 from wanger_rapnews.processing.dedup import find_article_duplicate, fingerprint
 from wanger_rapnews.processing.pipeline import AUTO_PUBLISH_OFF
 from wanger_rapnews.processing.relevance import RelevanceFilter, RuleResult
+from wanger_rapnews.processing.review_levels import (
+    REVIEW_LEVELS_KEY,
+    apply_level,
+    auto_approve_moment,
+    item_categories,
+    level_for,
+    semi_review,
+)
 from wanger_rapnews.processing.transform import (
     AI_BUDGET,
     AI_FAILED,
@@ -202,6 +210,7 @@ class ArticlePipeline:
         ai: AIService,
         relevance: RelevanceFilter,
         terms: TerminologyService,
+        events: EventsPort | None = None,
     ) -> None:
         self._db = db
         self._cfg = cfg
@@ -211,6 +220,8 @@ class ArticlePipeline:
         self._ai = ai
         self._relevance = relevance
         self._terms = terms
+        #: Phase 3 (D-29, D-31): events and semantic duplicates (posts and articles alike)
+        self._events = events
 
     def _mode(self, source: Source | None, manual: bool, destination: DestinationConfig) -> Mode:
         if source is not None and source.mode:
@@ -229,6 +240,10 @@ class ArticlePipeline:
         extra: list[str] = []
         if relevance.verdict == "review":
             extra.append(RELEVANCE_UNSURE)
+        # Phase 3: an article about news already in the channel (a post or another site) is a
+        # semantic duplicate — before its summary costs an AI call
+        if self._events is not None and await self._events.join("article", article_id):
+            return "duplicate:semantic"
         transformed = await self._transform(article_id, prepared, precomputed)
         return await self._decide(article_id, prepared, relevance, transformed, extra)
 
@@ -280,6 +295,10 @@ class ArticlePipeline:
                 await repos.logs.add(
                     "duplicate", now, article_id=article.id, match=duplicate.as_dict()
                 )
+                if self._events is not None:  # Phase 3: one more source of the original's event
+                    await self._events.join_copy(
+                        repos, "article", article.id, duplicate.of, duplicate.level
+                    )
                 return f"duplicate:{duplicate.level}"
             text = article_text(article)
             classification = self._classifier.classify(text)
@@ -498,15 +517,33 @@ class ArticlePipeline:
             article.excerpt = quote
             article.processed_at = now
             article.updated_at = now
+            # Phase 5 (D-42): the review level of its categories — not for an admin's own
+            # /publish (a human already chose it; the safety reasons above still apply)
+            semi = False
+            if not p.manual:
+                level, category = level_for(
+                    item_categories(article.classification, transformed.categories, cfg.review),
+                    cfg.review,
+                    await repos.settings.get(REVIEW_LEVELS_KEY, None),
+                )
+                reasons, semi = apply_level(reasons, level, category)
+            article.auto_approve_at = None
             if reasons:
                 article.status = ArticleStatus.PENDING_REVIEW.value
                 article.status_reason = ", ".join(reasons)
-                article.review = {
+                review: dict[str, Any] = {
                     "reasons": reasons,
                     "mode_requested": p.mode.value,
                     "since": now.isoformat(),
                 }
-                await repos.logs.add("pending_review", now, article_id=article.id, reasons=reasons)
+                if semi:  # published at this moment unless an admin decides first
+                    article.auto_approve_at = auto_approve_moment(now, cfg.review)
+                    review = semi_review(review, article.auto_approve_at)
+                article.review = review
+                await repos.logs.add(
+                    "pending_review", now, article_id=article.id, reasons=reasons,
+                    semi=semi or None,
+                )  # fmt: skip
                 return "pending_review"
             article.status = ArticleStatus.APPROVED.value
             article.status_reason = None

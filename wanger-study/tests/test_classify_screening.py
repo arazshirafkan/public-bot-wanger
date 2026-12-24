@@ -130,6 +130,15 @@ def test_a_relayed_call_is_not_the_institutions_own_word() -> None:
     assert screen(call, "At Example University.", relay).verdict == "pass"
 
 
+def test_a_blog_about_many_things_passes_only_its_own_test() -> None:
+    blog = source("lsac", "https://lsac.example/rss", default_category="test", title_names=["lsat"])
+    assert screen("Registration is open for the 2027 LSAT", "", blog).verdict == "pass"
+    career = screen("The new job market for law graduates", "Many took the LSAT.", blog)
+    assert (career.verdict, career.text) == ("reject", "headline_off_topic")
+    # visa news still waits for the owner, whatever its headline names
+    assert screen("New student visa rules", "", blog).text == "category:visa"
+
+
 def test_costs_must_be_the_subject_of_the_headline() -> None:
     assert screen("Tuition fees for 2027 announced").verdict == "pass"
     found = screen("Children's health in the province", "The rising cost of living is a factor.")

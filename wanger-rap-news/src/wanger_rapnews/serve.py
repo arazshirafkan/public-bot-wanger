@@ -99,6 +99,7 @@ class Server:
                 webhook=rt.webhook if webhook_mode else None,
                 webhook_path=rt.cfg.pipeline.telegram.webhook_path,
                 webhook_secret=secret if webhook_mode else None,
+                dashboard=rt.dashboard,  # Phase 6 (D-49): None unless its token is set
             )
             self._http = _uvicorn_server(app, settings.http_host, settings.http_port)
             self._http_task = asyncio.create_task(self._http.serve(), name="http")

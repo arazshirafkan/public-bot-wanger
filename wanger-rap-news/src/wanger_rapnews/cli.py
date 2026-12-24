@@ -65,6 +65,9 @@ def _settings_problems(settings: Settings, *, need_db: bool = True) -> list[str]
             )
     if settings.telegram_mode == "webhook":
         problems.extend(settings.webhook_problems())
+    # Phase 6: optional, but a half-set or weak value is an error, never silently ignored
+    problems.extend(settings.dashboard_problems())
+    problems.extend(settings.mother_problems())
     return problems
 
 
@@ -248,7 +251,7 @@ async def _health(settings: Settings, args: argparse.Namespace) -> int:
 def _validate(settings: Settings, _args: argparse.Namespace) -> int:
     from wanger_rapnews.ai.prompts import PromptBook
     from wanger_rapnews.enums import Verification
-    from wanger_rapnews.publishing.render import Attribution, Renderer
+    from wanger_rapnews.publishing.render import Attribution, DailyLine, Renderer
 
     config = _load(settings)
     renderer = Renderer(settings.templates_dir, config.pipeline.templates, config.languages)
@@ -282,6 +285,22 @@ def _validate(settings: Settings, _args: argparse.Namespace) -> int:
         renderer.article_footer(
             site_name="Example News",
             url="https://news.example/article",
+            cta_text=cta,
+            destination_username="destination_channel",
+            language=code,
+        )
+        renderer.daily(  # Phase 5 (D-44): the daily brief
+            title=pack.daily_title,
+            date="2026-12-23",
+            lines=[
+                DailyLine(
+                    n="1",
+                    headline="Headline",
+                    url="https://t.me/destination_channel/1",
+                    status=pack.status[Verification.OFFICIAL],
+                    source="@source_channel",
+                )
+            ],
             cta_text=cta,
             destination_username="destination_channel",
             language=code,

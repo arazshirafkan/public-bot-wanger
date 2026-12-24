@@ -32,8 +32,8 @@ class Attribution:
     destination_username: str | None
 
 
-#: the four templates of a language
-KINDS = ("post", "attribution", "article", "article_attribution")
+#: the templates of a language (Phase 5: the daily brief)
+KINDS = ("post", "attribution", "article", "article_attribution", "daily")
 
 
 def template_names(cfg: TemplatesConfig, languages: LanguagesConfig, code: str) -> dict[str, str]:
@@ -48,6 +48,7 @@ class _Set:
     attribution: Template
     article: Template
     article_attribution: Template
+    daily: Template
 
 
 class Renderer:
@@ -89,6 +90,7 @@ class Renderer:
         status_label: str | None = None,
         correction: bool = False,
         language: str | None = None,
+        breaking: bool = False,
     ) -> str:
         return (
             self._set(language)
@@ -97,6 +99,34 @@ class Renderer:
                 headline=headline,
                 status_label=status_label,
                 correction=correction,
+                breaking=breaking,
+            )
+            .strip()
+        )
+
+    def daily(
+        self,
+        *,
+        title: str,
+        date: str,
+        lines: list[DailyLine],
+        cta_text: str,
+        destination_username: str | None,
+        language: str | None = None,
+    ) -> str:
+        """Phase 5 (D-44): the daily brief «🎤 Wanger Persian Rap Daily». It links only to
+        the channel's own messages."""
+        for line in lines:
+            if line.url is not None and not line.url.startswith("https://t.me/"):
+                raise TemplateError("a daily brief links only to the channel's own messages")
+        return (
+            self._set(language)
+            .daily.render(
+                title=title,
+                date=date,
+                lines=lines,
+                cta_text=cta_text,
+                destination_username=destination_username,
             )
             .strip()
         )
@@ -127,6 +157,7 @@ class Renderer:
         status_label: str | None,
         correction: bool = False,
         language: str | None = None,
+        breaking: bool = False,
     ) -> str:
         """A public-source item: every value is plain text (escaped by the template)."""
         return (
@@ -137,6 +168,7 @@ class Renderer:
                 excerpt=excerpt,
                 status_label=status_label,
                 correction=correction,
+                breaking=breaking,
             )
             .strip()
         )
@@ -167,6 +199,17 @@ class Renderer:
         if visible_len(text) > self._cfg.attribution_max_chars:
             raise TemplateError("the attribution block is longer than attribution_max_chars")
         return text
+
+
+@dataclass(frozen=True, slots=True)
+class DailyLine:
+    """One news of the daily brief (plain text; the template escapes it)."""
+
+    n: str
+    headline: str
+    url: str | None
+    status: str
+    source: str
 
 
 def plain_to_html(text: str) -> str:

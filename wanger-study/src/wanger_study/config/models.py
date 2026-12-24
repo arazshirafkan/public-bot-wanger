@@ -39,6 +39,8 @@ class SourceConfig(StrictModel):
     #: an institution that also relays other institutions' calls: an item that names none of these
     #: is not clearly its own, so it waits for the owner
     own_names: list[str] = []
+    #: a blog about many things: the headline must name one of these (its own test)
+    title_names: list[str] = []
     source_type: SourceType
     transport: Transport = Transport.RSS
     #: set by a human (the owner); the system and the AI never change it

@@ -111,6 +111,12 @@ class Screener:
             return "no_covered_country"
         if category.official_only and not source.is_official:
             return f"official_only:{category.id}"
+        if (
+            source.title_names
+            and not category.owner_approval  # visa news is never dropped here
+            and not KeywordMatcher(source.title_names).find(texts.title)
+        ):
+            return "headline_off_topic"
         if not cls.signal and not deadlines.items:
             return "not_an_opportunity" if category.opportunity else "no_news_signal"
         if SCHOLARSHIP in (category.id, *_mentioned(cls)):

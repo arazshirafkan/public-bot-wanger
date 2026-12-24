@@ -64,7 +64,9 @@ def decide(
     sources (Phase 3), so from one source it is REPORTED."""
     if classification.rumor or ai_verdict is Verification.RUMOR:
         return Verification.RUMOR
-    if ai_verdict is None or ai_verdict is Verification.UNVERIFIED:
+    # Phase 3: «متناقض» is about several sources (processing/claims.py); one text that says
+    # its reports disagree is simply not verified
+    if ai_verdict in (None, Verification.UNVERIFIED, Verification.CONFLICTING):
         return Verification.UNVERIFIED
     if ai_verdict is Verification.CONFIRMED or (
         classification.hedge and ai_verdict is Verification.OFFICIAL
