@@ -238,7 +238,8 @@ added, D-16).
   `routed`). A copy waits while its item waits for a human (a held source edit) and follows it
   afterwards: a withdrawal (delete ≤ 48 h, else a note `routeoff:<copy>`), a changed text or
   «📌» line (re-rendered, edited in place under `routesync:<copy>:<index>:<hash>`), an admin's
-  note (`routenote:<copy>:<note>`). A failure the bot cannot fix goes to the admins.
+  note (`routenote:<copy>:<note>`; under a translated copy the note is translated alone, D-53). A
+  failure the bot cannot fix goes to the admins.
 - **Multilingual copies** (D-48): a channel of another language gets an AI text in its language
   (`Transformer.run(mode=SMART, analyse=False)`: translate, then summarize / rewrite) from what
   was published (the admin's correction, else the source text), with the channel's quote mark
@@ -330,7 +331,7 @@ Gemini API documentation):
 | Phase 6: a copy older than 48 hours cannot be deleted either | A withdrawn news item's copies are deleted within `corrections.delete_max_hours`; older copies get a withdrawal note under them (`routeoff:<copy>`) | An admin of the routed channel deletes it by hand |
 | Phase 6: an edit cannot change a message's type or layout (text ↔ media, an album's shape) | A copy is edited in place only when its new plan has the same layout; otherwise the admins are told (its main channel follows the same rule) | `/correct <id> <text>` adds a note |
 | Phase 6: a bot sees no reactions or comments of a routed channel, and a copy shows no "forwarded from" | A copy is the bot's own message with the source's attribution and the routed channel's CTA, never a forward (D-47) | — |
-| Phase 6: Telegram has no translation API for bots | Translated copies come from the bot's own AI (`AIProvider`), post-checked, with «ترجمهٔ نقل‌قول اصلی» on translated quotes; an admin's notes are mirrored only to copies of the same language | — |
+| Phase 6: Telegram has no translation API for bots | Translated copies come from the bot's own AI (`AIProvider`), post-checked, with «ترجمهٔ نقل‌قول اصلی» on translated quotes; an admin's notes are mirrored to copies of the same language and translated (post-checked, the same review rule) for the others (D-53) | — |
 
 **`TelegramIngestionAdapter`** (`ingestion/adapter.py`): `BotApiPolling` and `BotApiWebhook` today. A
 Telegram Client (MTProto) adapter would be one more class writing into `telegram_updates`

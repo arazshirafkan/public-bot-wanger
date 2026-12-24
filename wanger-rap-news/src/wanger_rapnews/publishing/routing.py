@@ -15,7 +15,8 @@ Each tick:
    change (an edit, «📌», «🚨», an admin's correction, a correction message) it is rebuilt and
    edited in place; a translated copy whose news' text changed is translated again (and
    reviewed again when D-48 asks); an admin's note under the news is repeated under a
-   same-language copy.
+   same-language copy, and translated for a translated copy (D-53: a translation only,
+   post-checked, the admins' ✅ first when D-48 asks; ``rn:a|r:<copy>.<note>``).
 
 Nothing is touched while the news waits for a human (a pending edit), and every message goes
 through claim → send → record (golden rule 6).
@@ -27,7 +28,7 @@ import logging
 import uuid
 from collections import Counter
 from dataclasses import replace
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Any
 
 from wanger_rapnews.ai.service import AIService
@@ -37,6 +38,7 @@ from wanger_rapnews.channel_settings import DestinationConfig
 from wanger_rapnews.config.models import AppConfig
 from wanger_rapnews.core.telegram_client import TelegramError
 from wanger_rapnews.core.telegram_html import esc
+from wanger_rapnews.core.text import truncate
 from wanger_rapnews.destinations import destination_of_chat
 from wanger_rapnews.enums import (
     ArticleStatus,
@@ -76,6 +78,7 @@ from wanger_rapnews.publishing.compose import (
     status_label,
 )
 from wanger_rapnews.publishing.edits import NOT_MODIFIED, EditService, post_text
+from wanger_rapnews.publishing.fit import visible_len
 from wanger_rapnews.publishing.planner import Plan, PlanInput, build_plan
 from wanger_rapnews.publishing.publisher import PAUSED_KEY, Executed, PublishService
 from wanger_rapnews.publishing.render import Renderer, plain_to_html
@@ -104,6 +107,16 @@ FOLLOWED_PREFIXES = ("note:", "correction:")
 #: an admin's note is repeated under a same-language copy (a correction message is not: the
 #: copy is rebuilt from the news' current text instead)
 NOTE_PREFIX = "note:"
+#: D-53: a translated note's state per copy and note (settings: ``route.note.<copy>.<note>``):
+#: ``retry`` (the AI failed; ``attempts``), ``review`` (waits for an admin), ``ready`` /
+#: ``approved`` (goes out), ``rejected``, ``failed`` (given up) — the message itself is the
+#: ``routenote:<copy>:<note>`` send, as for a same-language copy
+NOTE_STATE_PREFIX = "route.note."
+#: an AI that is off, unavailable or out of budget: the note waits (nothing is counted)
+NOTE_WAIT_REASONS = frozenset({AI_BUDGET, AI_UNAVAILABLE})
+#: the note card's parts (visible characters): with its header, within one Telegram message
+NOTE_CARD_TEXT_CHARS = 3000
+NOTE_CARD_ORIGINAL_CHARS = 400
 REVIEW_REASONS_FA = {
     "sensitive": "خبر حساس",
     "sensitive_category": "دستهٔ حساس",
@@ -123,6 +136,22 @@ def copy_keyboard(copy_id: int) -> dict[str, Any]:
             [
                 {"text": "✅ انتشار ترجمه", "callback_data": f"rc:a:{copy_id}"},
                 {"text": "❌ رد", "callback_data": f"rc:r:{copy_id}"},
+            ]
+        ]
+    }
+
+
+def note_state_key(copy_id: int, note_id: int) -> str:
+    return f"{NOTE_STATE_PREFIX}{copy_id}.{note_id}"
+
+
+def note_keyboard(copy_id: int, note_id: int) -> dict[str, Any]:
+    ref = f"{copy_id}.{note_id}"
+    return {
+        "inline_keyboard": [
+            [
+                {"text": "✅ انتشار ترجمهٔ یادداشت", "callback_data": f"rn:a:{ref}"},
+                {"text": "❌ رد", "callback_data": f"rn:r:{ref}"},
             ]
         ]
     }
@@ -693,6 +722,16 @@ class RouteService:
             main_key = await self._main_key(repos, copy)
             rows = await self._copy_rows(repos, copy, channel)
             notes = [] if copy.translated else await self._main_notes(repos, copy)
+            # D-53: the admins' notes, translated, under a translated copy
+            translated_notes = (
+                [
+                    (note.id, text)
+                    for note in await self._main_notes(repos, copy)
+                    if (text := await self._note_text(repos, note)) is not None
+                ]
+                if copy.translated
+                else []
+            )
             first_id = next((i for r in rows for i in _ids(r)), None)
             send = self._send_args(copy, item, channel)
             translated = copy.translated
@@ -709,6 +748,13 @@ class RouteService:
                 post_id=send["post_id"],
                 article_id=send["article_id"],
             )
+        for note_id, note_text in translated_notes:
+            try:
+                await self._translated_note(copy_id, note_id, note_text, first_id)
+            except Deferred:
+                raise  # a held send claim: the whole sync waits, as for a same-language note
+            except Exception:
+                log.exception("route_note_failed", extra={"copy": copy_id, "note": note_id})
         if translated and key != shown.get("content_key"):
             settled_before = draft.get("content_key") == key and (
                 draft.get("failed") or draft.get("rejected")
@@ -751,6 +797,180 @@ class RouteService:
         if outcome not in ("same",) and not outcome.startswith("edited"):
             await self._tell(copy_id, f"تغییرِ خبر در نسخهٔ کانال مسیر اعمال نشد ({esc(outcome)})")
         return outcome
+
+    # ---------------------------------------------------------------- D-53: translated notes
+    async def _note_text(self, repos: Repos, note: PublishedPost) -> str | None:
+        """The admin's own words of a note under the news (``note:<correction id>:0``)."""
+        raw = note.idempotency_key.removeprefix(NOTE_PREFIX).split(":")[0]
+        if not raw.isdigit():
+            return None
+        correction = await repos.corrections.get(int(raw))
+        text = (correction.text or "").strip() if correction is not None else ""
+        return text or None
+
+    async def _translated_note(
+        self, copy_id: int, note_id: int, text: str, reply_to: int | None
+    ) -> str:
+        """An admin's note under a translated copy: its own words translated into the
+        channel's language (a translation only, post-checked, with the channel's quote mark),
+        with the copy's attribution; an admin's ✅ first when D-48 asks for one. Once per copy
+        and note."""
+        key = f"routenote:{copy_id}:{note_id}"
+        state_key = note_state_key(copy_id, note_id)
+        async with self._db.tx() as repos:
+            if await repos.published.get(f"{key}:0") is not None:  # its one message
+                return "same"  # sent, or being sent: never twice
+            state = dict(await repos.settings.get(state_key, None) or {})
+            if state.get("status") in ("review", "rejected", "failed"):
+                return "same"
+            retry_at = state.get("next_at") if state.get("status") == "retry" else None
+            if retry_at and self._clock.now() < datetime.fromisoformat(str(retry_at)):
+                return "same"  # the AI failed: tried again routing.retry_minutes later
+            copy, item, channel = await self._load(repos, copy_id)
+            send = self._send_args(copy, item, channel)
+            footer = await self._footer(repos, item, channel)
+            language = copy.language
+            source_language = self._cfg.languages.code(item.scene)
+            classification, review = item.classification, item.review
+        if footer is None:
+            return "missing"
+        if state.get("status") not in ("ready", "approved"):
+            state = await self._translate_note(
+                copy_id, note_id, text, source_language, language, send, state,
+                (classification, review),
+            )  # fmt: skip
+            if state.get("status") not in ("ready", "approved"):
+                return f"note_{state.get('status') or 'waiting'}"
+        body_html = plain_to_html(str(state.get("text") or ""))
+        body = self._renderer.body(body_html=body_html, correction=True, language=language)
+        note_html = f"{body}\n\n{footer}"
+        if visible_len(note_html) > self._cfg.pipeline.publish.text_limit:
+            failed = {**state, "status": "failed", "reason": "too_long"}
+            async with self._db.tx() as repos:
+                await repos.settings.set(state_key, failed, self._clock.now())
+            await self._tell(copy_id, "ترجمهٔ یادداشت ادمین از سقف پیام تلگرام بلندتر شد و نرفت")
+            return "note_too_long"
+        done = await self._publisher.send_note(
+            key=key,
+            chat_id=send["chat_id"],
+            reply_to=reply_to,
+            text_html=note_html,
+            post_id=send["post_id"],
+            article_id=send["article_id"],
+        )
+        return f"note:{done.status}"
+
+    async def _translate_note(
+        self,
+        copy_id: int,
+        note_id: int,
+        text: str,
+        source_language: str | None,
+        language: str,
+        send: dict[str, Any],
+        state: dict[str, Any],
+        news: tuple[Any, Any],
+    ) -> dict[str, Any]:
+        """The note's translation and what it waits for (``state`` as stored)."""
+        if await self._ai.usable() is not None:
+            return {**state, "status": "waiting"}  # nothing is stored: the next tick asks again
+        post_id, article_id = send["post_id"], send["article_id"]
+        result = await self._transformer.translate_text(
+            post_id=post_id,
+            article_id=article_id,
+            text=text,
+            source_language=source_language,
+            language=language,
+            glossary=await self._terms.glossary_for(text, language),
+        )
+        state_key = note_state_key(copy_id, note_id)
+        now = self._clock.now()
+        missing = sorted(AI_REASONS & set(result.review_reasons))
+        if NOTE_WAIT_REASONS & set(missing):
+            return {**state, "status": "waiting"}
+        if missing or not result.text:
+            routing = self._cfg.pipeline.routing
+            attempts = int(state.get("attempts") or 0) + 1
+            given_up = attempts >= routing.max_attempts
+            state = {
+                "status": "failed" if given_up else "retry",
+                "attempts": attempts,
+                "reason": missing[0] if missing else "ai_empty",
+                "next_at": (now + timedelta(minutes=routing.retry_minutes)).isoformat(),
+            }
+            async with self._db.tx() as repos:
+                await repos.settings.set(state_key, state, now)
+            if given_up:
+                await self._tell(copy_id, "یادداشت ادمین ترجمه نشد و زیر این نسخه نرفت")
+            return state
+        classification, review = news
+        reasons = copy_review_reasons(
+            classification, review, [r for r in result.review_reasons if r not in AI_REASONS]
+        )
+        state = {
+            "status": "review" if reasons else "ready",
+            "text": result.text,
+            "postcheck": list(result.postcheck),
+            "review": reasons or None,
+            "translated_quotes": (result.ai_output or {}).get("translated_quotes", 0),
+            "made_at": now.isoformat(),
+        }
+        async with self._db.tx() as repos:
+            await self._audit(repos, result, language, post_id, article_id)
+            await repos.settings.set(state_key, state, now)
+            await repos.logs.add(
+                "route_note_translated", now, post_id=post_id, article_id=article_id,
+                copy=copy_id, note=note_id, review=reasons or None,
+            )  # fmt: skip
+        if reasons:
+            await self._ask_note_review(copy_id, note_id, text, state)
+        return state
+
+    async def _ask_note_review(
+        self, copy_id: int, note_id: int, original: str, state: dict[str, Any]
+    ) -> None:
+        async with self._db.tx() as repos:
+            copy, item, channel = await self._load(repos, copy_id)
+            label = channel_label(channel)
+            sid = short_id(item.id)
+            language = copy.language
+        reasons = "، ".join(esc(reason_text(r)) for r in state.get("review") or [])
+        # the visible text is cut before it is escaped (never the HTML): within one message
+        translated = truncate(str(state.get("text") or ""), NOTE_CARD_TEXT_CHARS)
+        card = (
+            f"🌐 ترجمهٔ یادداشت ادمین برای {esc(label)} "
+            f"({esc(self._cfg.languages.describe(language))}) — خبر <code>{sid}</code>\n"
+            f"دلیل بازبینی: {reasons}\n"
+            f"یادداشت اصلی: «{esc(truncate(original, NOTE_CARD_ORIGINAL_CHARS))}»\n— — —\n"
+            f"{esc(translated)}"
+        )
+        await self._notifier.send(card, everyone=True, keyboard=note_keyboard(copy_id, note_id))
+
+    async def decide_note(self, action: str, raw: str, admin_id: int) -> str:
+        """An admin's ✅ / ❌ on a translated note's card (``rn:a|r:<copy>.<note>``)."""
+        copy_part, _, note_part = raw.partition(".")
+        if not (copy_part.isdigit() and note_part.isdigit()):
+            return "این دکمه دیگر معتبر نیست."
+        copy_id, note_id = int(copy_part), int(note_part)
+        state_key = note_state_key(copy_id, note_id)
+        now = self._clock.now()
+        async with self._db.tx() as repos:
+            state = dict(await repos.settings.get_for_update(state_key, None) or {})
+            if state.get("status") != "review":
+                status = esc(str(state.get("status") or "-"))
+                return f"ℹ️ این یادداشت دیگر منتظر تصمیم نیست ({status})."
+            state.update(decided_by=admin_id, decided_at=now.isoformat())
+            if action == "a":
+                state["status"] = "approved"
+                event = "route_note_approved"
+                reply = "✅ ترجمهٔ یادداشت تأیید شد؛ در دور بعدیِ زمان‌بند زیر نسخهٔ کانال مسیر می‌رود."
+            else:
+                state["status"] = "rejected"
+                event = "route_note_rejected"
+                reply = "❌ رد شد؛ این یادداشت به آن کانال نمی‌رود."
+            await repos.settings.set(state_key, state, now)
+            await repos.logs.add(event, now, copy=copy_id, note=note_id, by=admin_id)
+        return reply
 
     async def _edit_rows(
         self, copy_id: int, send: dict[str, Any], rows: list[PublishedPost], plan: Plan

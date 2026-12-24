@@ -115,6 +115,11 @@ class SettingsRepo:
         rows = await self.s.scalars(sa.select(Setting).where(Setting.key.startswith(prefix)))
         return {row.key: row.value for row in rows}
 
+    async def get_for_update(self, key: str, default: Any = None) -> Any:
+        """``get`` under a row lock (PostgreSQL), for a value two admins' buttons may change."""
+        row = await self.s.scalar(sa.select(Setting).where(Setting.key == key).with_for_update())
+        return default if row is None else row.value
+
 
 class LockRepo:
     """Lease locks (core): a crashed holder's lock simply expires."""

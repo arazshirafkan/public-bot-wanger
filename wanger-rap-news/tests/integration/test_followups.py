@@ -4,6 +4,8 @@ FakeAIProvider: no network, no real AI."""
 from __future__ import annotations
 
 from collections.abc import AsyncIterator
+from datetime import timedelta
+from typing import Any
 
 import pytest
 
@@ -19,11 +21,30 @@ from tests.integration.test_intelligence import (
     rows,
     two,
 )
+from tests.integration.test_phase5 import correct, published
+from tests.integration.test_phase6 import (
+    ALBUM,
+    ROUTE_RU,
+    RU_HEADLINE,
+    RU_TEXT,
+    copies,
+    said,
+    tick,
+)
 from tests.integration.test_rap import diss_facts, star, start
 from wanger_rapnews.ai.fake import FakeAIProvider
+from wanger_rapnews.ai.provider import AIFailed, RewriteOutput, TranslateOutput
 from wanger_rapnews.config.models import AppConfig
 from wanger_rapnews.storage.db import Database
-from wanger_rapnews.storage.models import Claim, Diss, Event, EventEntity, EventMember, Evidence
+from wanger_rapnews.storage.models import (
+    Claim,
+    Diss,
+    Event,
+    EventEntity,
+    EventMember,
+    Evidence,
+    Translation,
+)
 from wanger_rapnews.storage.repositories import short_id
 
 RU_DEST = -1005555555555
@@ -232,3 +253,156 @@ async def test_a_wrong_merge_is_undone_with_split(hd: Harness, fake: FakeAIProvi
     assert [round(float(x), 6) for x in keep.centroid or []] == SAME
     assert [round(float(x), 6) for x in new.centroid or []] == OTHER
     assert len(h.destination()) == 2
+
+
+# ------------------------------------------------- D-53: a note under a translated copy
+NOTE = "تاریخ انتشار آلبوم اصلاح شد"
+RU_NOTE = "Дата выхода альбома исправлена"
+
+
+@pytest.fixture
+async def hn(db: Database, cfg: AppConfig, fake: FakeAIProvider) -> AsyncIterator[Harness]:
+    """``ready`` with AI and a Russian routed channel (@rus_route) for the Persian news."""
+    h = make_harness(db, cfg, ai=fake)
+    await h.rt.start()
+    await h.setup_channels()
+    h.tg.add_channel(ROUTE_RU, "rus_route", "Русский рэп")
+    assert said(await h.command(OWNER, "/route add @rus_route ru"), "✅")
+    assert said(await h.command(OWNER, "/route @rus_route scenes fa"), "✅")
+    fake.outputs["rewrite"] = RewriteOutput(headline=RU_HEADLINE, text=RU_TEXT)
+    fake.outputs["translate"] = lambda text: TranslateOutput(
+        text=RU_NOTE if NOTE in text else text, source_language="fa"
+    )
+    yield h
+    await h.rt.close()
+
+
+def notes_in(h: Harness) -> list[dict[str, object]]:
+    return [m for m in h.tg.sent(ROUTE_RU) if "Исправление" in str(m.get("text"))]
+
+
+async def test_an_admins_note_is_translated_under_a_translated_copy(hn: Harness) -> None:
+    h = hn
+    post = await published(h, 10, ALBUM)
+    await tick(h)
+    (copy_msg,) = h.tg.sent(ROUTE_RU)
+    assert said(await correct(h, f"{short_id(post.id)} {NOTE}"), "اصلاح خبر", "منتشر شد")
+    await tick(h)
+    (note,) = notes_in(h)
+    text = str(note.get("text"))
+    assert RU_NOTE in text and NOTE not in text  # never the Persian note in the Russian channel
+    assert "@rap_source" in text  # the attribution under it (golden rule 4)
+    assert note.get("reply_to") == copy_msg["message_id"]
+    await tick(h)  # never twice
+    assert len(notes_in(h)) == 1
+    translations = [t for t in await rows(h, Translation) if t.text == RU_NOTE]
+    assert len(translations) == 1 and translations[0].target_language == "ru"  # audited (D-24)
+
+
+async def test_a_reviewed_news_note_waits_for_an_admins_ok(hn: Harness) -> None:
+    h = hn
+    await h.deliver(h.u.post(h.source(), 10, text="جنجال تازه میان دو رپر بعد از یک مصاحبه"))
+    await h.run()
+    post = await h.post(SOURCE_ID, 10)
+    assert post.processing_status == "pending_review"
+    await h.command(OWNER, f"/approve {short_id(post.id)}")
+    await tick(h)
+    (card,) = [m for m in h.tg.sent(OWNER) if "rc:a:" in str(m.get("reply_markup"))]
+    (copy,) = await copies(h)
+    await h.click(OWNER, f"rc:a:{copy.id}", card)
+    await tick(h)
+    assert len(h.tg.sent(ROUTE_RU)) == 1  # the copy, after its own ✅
+    before = len(h.tg.sent(OWNER))
+    await correct(h, f"{short_id(post.id)} {NOTE}")
+    await tick(h)
+    assert notes_in(h) == []  # the news was reviewed: its translated note waits for a human
+    cards = [m for m in h.tg.sent(OWNER)[before:] if "ترجمهٔ یادداشت" in str(m.get("text"))]
+    assert len(cards) == 1 and RU_NOTE in cards[0]["text"] and NOTE in cards[0]["text"]
+    button = cards[0]["reply_markup"]["inline_keyboard"][0][0]["callback_data"]
+    assert button.startswith(f"rn:a:{copy.id}.")
+    assert said(await h.click(OWNER, button, cards[0]), "✅")
+    await tick(h)
+    (note,) = notes_in(h)
+    assert RU_NOTE in str(note.get("text"))
+    assert said(await h.click(OWNER, button, cards[0]), "منتظر تصمیم نیست")
+    # a second note an admin rejects never reaches the channel
+    before = len(h.tg.sent(OWNER))
+    await correct(h, f"{short_id(post.id)} {NOTE} دوباره")
+    await tick(h)
+    (second,) = [m for m in h.tg.sent(OWNER)[before:] if "ترجمهٔ یادداشت" in str(m.get("text"))]
+    reject = second["reply_markup"]["inline_keyboard"][0][1]["callback_data"]
+    assert reject.startswith("rn:r:")
+    assert said(await h.click(OWNER, reject, second), "❌")
+    await tick(h)
+    assert len(notes_in(h)) == 1
+
+
+async def test_without_ai_a_note_waits_for_it(hn: Harness, fake: FakeAIProvider) -> None:
+    h = hn
+    post = await published(h, 10, ALBUM)
+    await tick(h)
+    await h.command(OWNER, "/settings ai off")
+    await correct(h, f"{short_id(post.id)} {NOTE}")
+    asked = len(fake.calls)
+    await tick(h)
+    await tick(h)
+    assert notes_in(h) == [] and len(fake.calls) == asked
+    assert [m for m in h.tg.sent(ROUTE_RU) if NOTE in str(m.get("text"))] == []
+    await h.command(OWNER, "/settings ai on")
+    await tick(h)
+    (note,) = notes_in(h)
+    assert RU_NOTE in str(note.get("text"))
+
+
+async def test_a_note_the_ai_cannot_translate_is_given_up_and_the_admins_told(
+    hn: Harness, fake: FakeAIProvider
+) -> None:
+    h = hn
+    post = await published(h, 10, ALBUM)
+    await tick(h)
+    fake.errors["translate"] = AIFailed("bad answer")
+    await correct(h, f"{short_id(post.id)} {NOTE}")
+    routing = h.rt.cfg.pipeline.routing
+    before = len(h.tg.sent(OWNER))
+    await tick(h)
+    asked = translate_calls(fake)
+    await tick(h)
+    assert translate_calls(fake) == asked  # not again before routing.retry_minutes
+    for _ in range(routing.max_attempts):
+        h.clock.current += timedelta(minutes=routing.retry_minutes + 1)
+        await tick(h)
+    (state,) = (await note_states(h)).values()
+    assert state["status"] == "failed" and state["attempts"] == routing.max_attempts, state
+    assert notes_in(h) == []
+    told = [m for m in h.tg.sent(OWNER)[before:] if "ترجمه نشد" in str(m.get("text"))]
+    assert len(told) == 1, h.tg.sent(OWNER)[before:]
+    del fake.errors["translate"]
+    asked = translate_calls(fake)
+    h.clock.current += timedelta(minutes=routing.retry_minutes + 1)
+    await tick(h)
+    assert notes_in(h) == [] and translate_calls(fake) == asked  # given up: never again
+
+
+def translate_calls(fake: FakeAIProvider) -> int:
+    return [op for op, _ in fake.calls].count("translate")
+
+
+async def note_states(h: Harness) -> dict[str, Any]:
+    async with h.rt.db.tx() as repos:
+        return await repos.settings.many("route.note.")
+
+
+async def test_a_note_translated_too_long_is_not_sent(hn: Harness, fake: FakeAIProvider) -> None:
+    h = hn
+    post = await published(h, 10, ALBUM)
+    await tick(h)
+    fake.outputs["translate"] = lambda text: TranslateOutput(
+        text=("Очень длинная заметка. " * 300) if NOTE in text else text, source_language="fa"
+    )
+    before = len(h.tg.sent(OWNER))
+    await correct(h, f"{short_id(post.id)} {NOTE}")
+    await tick(h)
+    await tick(h)
+    assert notes_in(h) == []
+    told = [m for m in h.tg.sent(OWNER)[before:] if "سقف پیام" in str(m.get("text"))]
+    assert len(told) == 1, h.tg.sent(OWNER)[before:]

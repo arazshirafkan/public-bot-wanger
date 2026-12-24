@@ -160,7 +160,9 @@ docker compose up -d --build && curl http://127.0.0.1:8080/health
 - **A copy in another language is an AI text** (D-48): `Transformer.run(mode=SMART, analyse=False)`
   from what was published, with the post-check and the channel's quote mark; sensitive, reviewed or
   post-checked items wait for an admin (`rc:a:<id>`). Never the source's text in another language:
-  without AI the copy waits, then is skipped. Every AI text is audited (D-24).
+  without AI the copy waits, then is skipped. Every AI text is audited (D-24). An admin's note
+  under it is the admin's own words translated alone (D-53, `Transformer.translate_text`), under the
+  same review rule (`rn:a:<copy>.<note>`; its state in settings `route.note.<copy>.<note>`).
 - **The dashboard is read only** (D-49, `api/dashboard.py`): off without
   `WANGER_RAPNEWS_DASHBOARD_TOKEN`; no action buttons, no script (CSP), autoescape on, the security
   headers on every response, links only http(s). Page data comes from `observability/dashboard.py`.

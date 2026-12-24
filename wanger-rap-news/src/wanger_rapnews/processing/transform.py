@@ -205,3 +205,58 @@ class Transformer:
             postcheck=list(check.problems),
             categories=ai_categories,
         )
+
+    async def translate_text(
+        self,
+        *,
+        post_id: uuid.UUID | None,
+        text: str,
+        source_language: str | None,
+        language: str,
+        article_id: uuid.UUID | None = None,
+        glossary: str = "",
+    ) -> Transformed:
+        """D-53: a translation only (an admin's note under a translated copy) — no rewrite, no
+        headline, no verdict; the same post-check and translated-quote mark as a news text."""
+        if not text.strip():
+            return Transformed(mode_used=Mode.COPY)
+        if not self._ai.available:
+            return Transformed(mode_used=Mode.SMART, review_reasons=[AI_UNAVAILABLE])
+        source_text = text[: self._cfg.max_input_chars]
+        provider = self._ai.provider
+        calls: list[CallMeta] = []
+        try:
+            translated = await self._ai.run(
+                "translate",
+                post_id,
+                lambda: provider.translate(source_text, language, glossary=glossary),
+                article_id=article_id,
+                meta=calls,
+            )
+        except AIBudgetExhausted:
+            return Transformed(mode_used=Mode.SMART, review_reasons=[AI_BUDGET], calls=calls)
+        except AIUnavailable:
+            return Transformed(mode_used=Mode.SMART, review_reasons=[AI_UNAVAILABLE], calls=calls)
+        except AIBlocked:
+            return Transformed(mode_used=Mode.SMART, review_reasons=[AI_BLOCKED], calls=calls)
+        except AIFailed:
+            return Transformed(mode_used=Mode.SMART, review_reasons=[AI_FAILED], calls=calls)
+        check = postcheck(
+            source_text,
+            translated.text,
+            language=language,
+            source_language=source_language,
+            quote_marks=(self._languages.pack(language).quote_mark,),
+        )
+        return Transformed(
+            mode_used=Mode.SMART,
+            text=translated.text.strip(),
+            review_reasons=[f"postcheck:{p}" for p in check.problems],
+            ai_output={
+                "steps": ["translate"],
+                "text": translated.text,
+                "translated_quotes": check.translated_quotes,
+            },
+            calls=calls,
+            postcheck=list(check.problems),
+        )
