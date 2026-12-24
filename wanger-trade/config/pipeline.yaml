@@ -144,3 +144,11 @@ stories:                         # Phase 3: which reports are one event (words: 
   price_level_tolerance_percent: {crypto: 2, forex: 0.5, metals: 1, energy: 1.5, stocks: 2, indices: 1, bonds: 1, macro: 1}
   price_change_tolerance_points: {crypto: 2, forex: 0.3, metals: 0.7, energy: 1, stocks: 2, indices: 0.5, bonds: 1, macro: 0.5}
   default_tolerance: 1
+
+editions:                        # Phase 4: extra channels and languages (channels.yaml)
+  enabled: true
+  lookback_hours: 3              # posts older than this do not go to an extra channel any more
+  max_posts_per_run: 20
+  texts_per_call: 8              # items x languages in one translation request
+  max_calls_per_run: 6           # translate + check; they share the daily AI budget
+  max_growth: 1.8                # a translation may be this much longer than the Persian text

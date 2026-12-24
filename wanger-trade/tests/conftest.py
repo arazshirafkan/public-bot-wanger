@@ -211,7 +211,9 @@ def make_config(sources: list[SourceConfig] | None = None, **publish: Any) -> Ap
     real = load_config(ROOT / "config", env={})
     config = real.model_copy(
         update={
-            "sources": SourcesFile(sources=sources if sources is not None else default_sources())
+            "sources": SourcesFile(sources=sources if sources is not None else default_sources()),
+            # tests of Phase 4 switch them on themselves
+            "calendar": real.calendar.model_copy(update={"enabled": False}),
         }
     )
     return config.with_publish(min_interval_seconds=0, **publish)
@@ -235,6 +237,9 @@ class Harness:
     ai: Any = None  # tests/fake_ai.FakeAI for the Phase 2 tests
     owner_id: int | None = None
     admin_ids: frozenset[int] = frozenset()
+    edition_chats: dict[str, ChatRef] = field(default_factory=dict)
+    prices: Any = None
+    reference: Any = None
 
     def deps(self) -> Deps:
         http_cfg = self.config.pipeline.http
@@ -257,6 +262,9 @@ class Harness:
             owner_id=self.owner_id,
             admin_ids=self.admin_ids,
             sleep=no_sleep,
+            edition_chats=self.edition_chats,
+            prices=self.prices,
+            reference=self.reference,
         )
 
     def pipeline(self) -> Pipeline:

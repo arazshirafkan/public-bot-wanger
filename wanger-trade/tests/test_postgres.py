@@ -36,6 +36,8 @@ from .conftest import (
     rss,
 )
 from .fake_ai import FakeAI
+from .test_calendar import ICS_URL, MORNING, ics, only_bls
+from .test_editions import ENGLISH, RETAIL_FA, with_channels
 
 URL = os.environ.get("WANGER_TRADE_TEST_POSTGRES_URL")
 pytestmark = [
@@ -210,3 +212,26 @@ async def test_stories_on_postgres(pg_harness: Harness) -> None:
         assert claims[0].status == "confirmed"
         assert len(await repos.claims.evidence(claims[0].id)) == 2
         assert len(await repos.posts.all()) == 1
+
+
+async def test_calendar_and_editions_on_postgres(pg_harness: Harness) -> None:
+    """Dates, article-less posts and stored translations."""
+    h = pg_harness
+    h.clock = FakeClock(MORNING)
+    h.server.add(ICS_URL, ics("20270113"))
+    h.config = with_channels(h.config.model_copy(update={"calendar": only_bls()}), "en", "fa-macro")
+    h.ai = FakeAI(drafts={RETAIL: RETAIL_FA}, translations={"English": ENGLISH})
+    assert (await h.run()).calendar["post"] == "sent"
+    item = {"title": RETAIL, "link": "https://wire.example/s/1", "when": MORNING}
+    h.server.add(WIRE_URL, rss([item]))
+    h.clock.advance(minutes=15)
+    summary = await h.run()
+    assert summary.calendar["post"] == "already"
+    assert summary.editions["sent"] == {"en": 1, "fa-macro": 1}
+    count = len(h.telegram.sent())
+    h.clock.advance(minutes=15)
+    assert (await h.run()).status is RunStatus.OK
+    assert len(h.telegram.sent()) == count == 4
+    h.server.add(ICS_URL, ics("20270114"))  # the same rows are replaced
+    h.clock.advance(hours=13)
+    assert (await h.run()).calendar["read"]["bls"]["ok"]

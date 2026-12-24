@@ -19,9 +19,7 @@ as this address). `reliability_score` and `priority` are **proposals for the own
 | [U.S. Bureau of Labor Statistics — Employment](https://www.bls.gov/feed/empsit.rss) (`bls-jobs`) | bls | 100 | 100 | 12 items (12 dated), newest 2026-12-04 16:27 | public domain; cite BLS |
 | [U.S. Bureau of Labor Statistics — PPI](https://www.bls.gov/feed/ppi.rss) (`bls-ppi`) | bls | 100 | 90 | 12 items (12 dated), newest 2026-12-15 16:20 | public domain; cite BLS |
 | [U.S. Bureau of Labor Statistics — JOLTS](https://www.bls.gov/feed/jolts.rss) (`bls-jolts`) | bls | 100 | 80 | 12 items (12 dated), newest 2026-12-01 17:50 | public domain; cite BLS |
-| [Eurostat](https://ec.europa.eu/eurostat/en/search?p_p_id=estatsearchportlet_WAR_estatsearchportlet&p_p_lifecycle=2&p_p_state=maximized&p_p_mode=view&p_p_resource_id=atom&_estatsearchportlet_WAR_estatsearchportlet_collection=CAT_PREREL) (`eurostat`) | eurostat | 100 | 90 | 11 items (11 dated), newest 2026-12-18 13:30 | reuse allowed, commercial or not, when the source is acknowledged |
 | [U.S. SEC](https://www.sec.gov/news/pressreleases.rss) (`sec-press`) | sec | 100 | 85 | 25 items (25 dated), newest 2026-12-21 20:22 | public information, may be copied and distributed; at most 10 requests/s |
-| [U.S. Energy Information Administration](https://www.eia.gov/rss/press_rss.xml) (`eia-press`) | eia | 100 | 85 | 14 items (14 dated), newest 2026-12-08 20:30 | public domain; acknowledge EIA with the date |
 | [investingLive](https://investinglive.com/feed/) (`investinglive`) | finance-magnates | 78 | 80 | 25 items (25 dated), newest 2026-12-23 19:27 | public RSS page; the terms reserve all rights and name no RSS rule; only the title and a link are posted |
 | [میهن بلاکچین](https://mihanblockchain.com/feed/) (`mihanblockchain`) | mihanblockchain | 65 | 60 | 10 items (10 dated), newest 2026-12-23 18:00 | explicitly allows other sites to republish when the source is named |
 
@@ -31,7 +29,9 @@ as this address). `reliability_score` and `priority` are **proposals for the own
 |---|---|---|---|---|
 | U.S. Bureau of Economic Analysis (`bea`) | 100 | 95 | robots.txt: disallowed by robots.txt | The feed works, but robots.txt of apps.bea.gov disallows /rss/ for every bot (2026-12-23). GDP and PCE still arrive through investinglive. |
 | U.S. CFTC (`cftc`) | 100 | 80 | no rss_url | The CFTC's own RSS page says all its feeds are temporarily disabled since October 2026; no feed address exists to test. |
-| U.S. Energy Information Administration — Today in Energy (`eia-today`) | 100 | 65 | 21 items (21 dated), newest 2026-12-21 17:30 | The feed works, but it holds background articles ("Nevada relies on neighboring states …"), rarely market-moving news. The owner may switch it on. |
+| Eurostat (`eurostat`) | 100 | 90 | robots.txt: disallowed by robots.txt | Switched off on 2026-12-24: robots.txt of ec.europa.eu disallows `/eurostat/*?*p_p_id=estatsearchportlet…`. Phases 1-3 read it because Python's parser does not know wildcards. |
+| U.S. Energy Information Administration (`eia-press`) | 100 | 85 | robots.txt: disallowed by robots.txt | Switched off on 2026-12-24: robots.txt of eia.gov disallows `/rss`. Python's parser stopped at the earlier `Allow: /`. |
+| U.S. Energy Information Administration — Today in Energy (`eia-today`) | 100 | 65 | robots.txt: disallowed by robots.txt | robots.txt of eia.gov disallows `/rss` (2026-12-24); it also holds background articles. |
 | Financial Times — Markets (`ft-markets`) | 92 | 75 | 25 items (25 dated), newest 2026-12-23 18:04 | The feed works (2026-12-23), but FT's current RSS/copyright terms could not be read by machine; an old copy (2011) allows personal use only. The owner decides. |
 | MarketWatch (`marketwatch`) | 82 | 55 | 10 items (10 dated), newest 2026-12-23 20:05 | Only the "top stories" feed is alive and it is mostly personal finance; "real-time headlines" and "market pulse" stopped in 2025; the site refuses bots (HTTP 401), so its terms could not be read. |
 | CNBC (`cnbc`) | 82 | 65 | no rss_url | Every CNBC address (its RSS page, robots.txt and the feeds) answers HTTP 403 to the bot (2026-12-23). |
@@ -149,3 +149,18 @@ and none is listed. The feed of coiniran.com answered 404. Signal channels are n
 
 24 ok, 5 failed (of 29)
 ```
+
+## Phase 4: schedules and market data (checked live on 2026-12-24)
+
+| Data | Address | Result | Limit and terms | Used |
+|---|---|---|---|---|
+| BLS release schedule | `www.bls.gov/schedule/news_release/bls.ics` | 313 events, until 2026-12-30 (2027 not published yet) | public domain; cite BLS | yes |
+| BEA release dates | `apps.bea.gov/API/signup/release_dates.json` | 198 dates, until 2027-12-22 | official schedule; robots.txt allows `/API/` | yes |
+| Federal Reserve calendar | `www.federalreserve.gov/json/calendar.json` | 7,847 events; the 2027 FOMC meetings are only on its page | public domain; cite the Board | yes |
+| Eurostat calendar | `ec.europa.eu/eurostat/o/calendars/eventsIcal?theme=0&category=0` | 3,315 events, days without hours | CC BY 4.0; cite Eurostat | yes |
+| ONS release calendar | `api.beta.ons.gov.uk/v1/search/releases?…type-upcoming` | 341 confirmed releases | Open Government Licence v3.0; 200 requests a minute | yes |
+| FOMC, ECB, Bank of England, EIA weekly report | their own schedule pages | no file or API | dates copied by hand into `config/calendar.yaml` | yes |
+| ECB reference rates | `www.ecb.europa.eu/stats/eurofxref/eurofxref-daily.xml` | one file a working day, about 16:00 CET | free with the source named; for information only | `/asset` |
+| CoinGecko Demo API | `api.coingecko.com/api/v3/simple/price` | works | 10,000 calls a month, 100 a minute; attribution required; **no commercial use**. The terms page answers 403 to the bot: read from its support pages and a search | built, off |
+| FRED | `api.stlouisfed.org` | not tested | needs a key; some series carry third parties' rights | no |
+| CoinPaprika | `api.coinpaprika.com` | not tested | the terms forbid redistribution | no |

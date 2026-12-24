@@ -14,10 +14,14 @@ from pydantic import ValidationError
 
 from wanger_trade.config.models import (
     AppConfig,
+    CalendarFile,
+    ChannelsFile,
     EditorialFile,
     EventsFile,
     GlossaryFile,
     GuardFile,
+    LanguagesFile,
+    MarketDataFile,
     MarketsFile,
     PipelineConfig,
     SourcesFile,
@@ -35,6 +39,10 @@ FILES = {
     "glossary": "glossary.yaml",
     "stories": "stories.yaml",
     "pipeline": "pipeline.yaml",
+    "calendar": "calendar.yaml",
+    "market_data": "market_data.yaml",
+    "channels": "channels.yaml",
+    "languages": "languages.yaml",
 }
 
 
@@ -84,6 +92,10 @@ def load_config(config_dir: Path, env: Mapping[str, str] | None = None) -> AppCo
             glossary=GlossaryFile.model_validate(raw["glossary"]),
             stories=StoriesFile.model_validate(raw["stories"]),
             pipeline=PipelineConfig.model_validate(raw["pipeline"]),
+            calendar=CalendarFile.model_validate(raw["calendar"]),
+            market_data=MarketDataFile.model_validate(raw["market_data"]),
+            channels=ChannelsFile.model_validate(raw["channels"]),
+            languages=LanguagesFile.model_validate(raw["languages"]),
         )
     except ValidationError as exc:
         raise ConfigError(f"invalid configuration in {config_dir}:\n{exc}") from exc

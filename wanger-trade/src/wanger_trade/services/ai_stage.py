@@ -189,6 +189,10 @@ class AIStage:
         self._glossary = Glossary([])
 
     @property
+    def provider(self) -> AIProvider | None:
+        return self._provider if self.active else None
+
+    @property
     def active(self) -> bool:
         """Persian summaries are made in this run (AI on and a key configured)."""
         return self._ai.enabled and self._provider is not None
@@ -330,6 +334,20 @@ class AIStage:
         items: Sequence[Item],
         work: Callable[[], Awaitable[AIResult[T]]],
     ) -> AIResult[T]:
+        ids = [i.article.id for i in items]
+        return await self.call(repos, ctx, budget, operation, ids, work)
+
+    async def call[T: BaseModel](
+        self,
+        repos: Repositories,
+        ctx: RunContext,
+        budget: Budget,
+        operation: str,
+        article_ids: list[int],
+        work: Callable[[], Awaitable[AIResult[T]]],
+    ) -> AIResult[T]:
+        """One provider call: budget, spacing and its ``ai_runs`` row. Also used for the
+        translations (services/editions.py), so all calls share one quota and one rhythm."""
         assert self._provider is not None
         budget.take()
         if self._calls_made:
@@ -341,7 +359,7 @@ class AIStage:
             model=self._provider.model_for(operation),
             operation=operation,
             prompt_version=self._provider.prompt_version(operation),
-            article_ids=[i.article.id for i in items],
+            article_ids=article_ids,
             started_at=ctx.now(),
         )
         try:

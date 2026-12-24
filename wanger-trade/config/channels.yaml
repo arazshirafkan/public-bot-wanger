@@ -1,0 +1,33 @@
+# Extra channels, all OFF. To start one: create the channel, make the bot an admin with "Post
+# messages", put its id (@name or -100…) in the variable named in chat_env (a GitHub variable, or the
+# server's .env) and set enabled: true here.
+#
+# An item reaches an extra channel only AFTER the main edition sent it, so every check and every
+# edit of the owner is already in the text; a channel can only be stricter.
+#   language: fa = the very same Persian post; another = a translation of that checked text
+#     (languages.yaml), checked again by rules and by a second AI call, else not published there.
+#   markets: [] = all. min_importance / min_confidence: 0-100.
+# PUBLISH_MODE=test: every enabled channel posts to the TEST channel first; main: to its own chat.
+version: 1
+channels:
+  - {id: fa-crypto, name: Wanger Trade کریپتو, enabled: false, language: fa, markets: [crypto], chat_env: WANGER_TRADE_CHANNEL_FA_CRYPTO}
+  - {id: fa-forex, name: Wanger Trade فارکس, enabled: false, language: fa, markets: [forex], chat_env: WANGER_TRADE_CHANNEL_FA_FOREX}
+  - {id: fa-metals, name: Wanger Trade طلا و فلزات, enabled: false, language: fa, markets: [metals], chat_env: WANGER_TRADE_CHANNEL_FA_METALS}
+  - {id: fa-energy, name: Wanger Trade انرژی, enabled: false, language: fa, markets: [energy], chat_env: WANGER_TRADE_CHANNEL_FA_ENERGY}
+  - {id: fa-stocks, name: Wanger Trade سهام, enabled: false, language: fa, markets: [stocks], chat_env: WANGER_TRADE_CHANNEL_FA_STOCKS}
+  - {id: fa-indices, name: Wanger Trade شاخص‌ها, enabled: false, language: fa, markets: [indices], chat_env: WANGER_TRADE_CHANNEL_FA_INDICES}
+  - {id: fa-bonds, name: Wanger Trade اوراق, enabled: false, language: fa, markets: [bonds], chat_env: WANGER_TRADE_CHANNEL_FA_BONDS}
+  - {id: fa-macro, name: Wanger Trade اقتصاد کلان, enabled: false, language: fa, markets: [macro], chat_env: WANGER_TRADE_CHANNEL_FA_MACRO}
+
+  - {id: en, name: Wanger Trade English, enabled: false, language: en, min_importance: 50, chat_env: WANGER_TRADE_CHANNEL_EN}
+  - {id: ru, name: Wanger Trade Russian, enabled: false, language: ru, min_importance: 50, chat_env: WANGER_TRADE_CHANNEL_RU}
+  - {id: ar, name: Wanger Trade Arabic, enabled: false, language: ar, min_importance: 50, chat_env: WANGER_TRADE_CHANNEL_AR}
+  - {id: zh, name: Wanger Trade Chinese, enabled: false, language: zh, min_importance: 50, chat_env: WANGER_TRADE_CHANNEL_ZH}
+  - {id: uz, name: Wanger Trade Uzbek, enabled: false, language: uz, min_importance: 50, chat_env: WANGER_TRADE_CHANNEL_UZ}
+  - {id: es, name: Wanger Trade Spanish, enabled: false, language: es, min_importance: 50, chat_env: WANGER_TRADE_CHANNEL_ES}
+  - {id: uk, name: Wanger Trade Ukrainian, enabled: false, language: uk, min_importance: 50, chat_env: WANGER_TRADE_CHANNEL_UK}
+  - {id: fr, name: Wanger Trade French, enabled: false, language: fr, min_importance: 50, chat_env: WANGER_TRADE_CHANNEL_FR}
+  - {id: id, name: Wanger Trade Indonesian, enabled: false, language: id, min_importance: 50, chat_env: WANGER_TRADE_CHANNEL_ID}
+  - {id: de, name: Wanger Trade German, enabled: false, language: de, min_importance: 50, chat_env: WANGER_TRADE_CHANNEL_DE}
+  - {id: pt, name: Wanger Trade Portuguese, enabled: false, language: pt, min_importance: 50, chat_env: WANGER_TRADE_CHANNEL_PT}
+  - {id: tr, name: Wanger Trade Turkish, enabled: false, language: tr, min_importance: 50, chat_env: WANGER_TRADE_CHANNEL_TR}

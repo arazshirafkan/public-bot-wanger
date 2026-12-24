@@ -1,0 +1,131 @@
+# Economic calendar: only the institutions' own published schedules. Nothing is scraped and no
+# date or time is guessed: a source that fails, or whose schedule ends before today, is named in
+# the post. Terms and tests: docs/SOURCES_CHECK.md.
+version: 1
+enabled: true
+post_at: "07:30"          # Tehran; the daily post goes out with the first run after this …
+post_until: "11:00"       # … but not later than this
+post_when_empty: false    # a day without events: no post
+refresh_hours: 12
+retry_minutes: 60         # after a failed read
+stale_after_days: 7       # older than this: "may be incomplete" in the post
+keep_days: 60             # how far ahead events are stored
+
+# kind: ics | bea_json | fed_json | ons_json
+sources:
+  - id: bls
+    name: BLS
+    kind: ics
+    url: https://www.bls.gov/schedule/news_release/bls.ics
+    page: https://www.bls.gov/schedule/news_release/
+    timezone: America/New_York
+    terms: Public domain; cite the Bureau of Labor Statistics.
+  - id: bea
+    name: BEA
+    kind: bea_json
+    url: https://apps.bea.gov/API/signup/release_dates.json
+    page: https://www.bea.gov/news/schedule
+    timezone: America/New_York
+    terms: Official schedule of a U.S. government agency; cite BEA.
+  - id: fed
+    name: Federal Reserve
+    kind: fed_json
+    url: https://www.federalreserve.gov/json/calendar.json
+    page: https://www.federalreserve.gov/newsevents/calendar.htm
+    timezone: America/New_York
+    terms: Public domain; cite the Board.
+  - id: eurostat
+    name: Eurostat
+    kind: ics
+    url: https://ec.europa.eu/eurostat/o/calendars/eventsIcal?theme=0&category=0
+    page: https://ec.europa.eu/eurostat/news/release-calendar
+    timezone: Europe/Luxembourg
+    terms: CC BY 4.0; cite Eurostat. The file gives days, no times.
+  - id: ons
+    name: ONS
+    kind: ons_json
+    url: https://api.beta.ons.gov.uk/v1/search/releases?limit=1000&release-type=type-upcoming
+    page: https://www.ons.gov.uk/releasecalendar
+    timezone: Europe/London
+    terms: Open Government Licence v3.0; cite ONS. 200 requests a minute.
+
+# Which releases are shown (all others are left out). match: a regular expression on the official
+# name. important: shown in bold.
+events:
+  - {source: bls, match: "^Consumer Price Index$", country: US, fa: تورم مصرف‌کننده (CPI), important: true}
+  - {source: bls, match: "^Employment Situation$", country: US, fa: اشتغال غیرکشاورزی و نرخ بیکاری, important: true}
+  - {source: bls, match: "^Producer Price Index$", country: US, fa: تورم تولیدکننده (PPI)}
+  - {source: bls, match: "^Job Openings and Labor Turnover Survey$", country: US, fa: فرصت‌های شغلی (JOLTS)}
+  - {source: bls, match: "^Employment Cost Index$", country: US, fa: شاخص هزینهٔ اشتغال}
+  - {source: bls, match: "^U.S. Import and Export Price Indexes$", country: US, fa: قیمت واردات و صادرات}
+  - {source: bea, match: "^Gross Domestic Product$", country: US, fa: تولید ناخالص داخلی (GDP), important: true}
+  - {source: bea, match: "^Personal Income and Outlays$", country: US, fa: درآمد و مخارج شخصی و تورم PCE, important: true}
+  - {source: bea, match: "^U.S. International Trade in Goods and Services$", country: US, fa: تراز تجاری}
+  - {source: fed, match: "^FOMC Minutes$", country: US, fa: صورت‌جلسهٔ فدرال رزرو, important: true}
+  - {source: fed, match: "^Beige Book", country: US, fa: گزارش «کتاب بژ» فدرال رزرو}
+  - {source: fed, match: "^G.17 ", country: US, fa: تولید صنعتی}
+  - {source: eurostat, match: "^Flash estimate inflation euro area$", country: EU, fa: برآورد اولیهٔ تورم منطقهٔ یورو, important: true}
+  - {source: eurostat, match: "^Inflation \\(HICP\\)$", country: EU, fa: تورم نهایی منطقهٔ یورو (HICP)}
+  - {source: eurostat, match: "^(Preliminary flash|Flash) estimate GDP", country: EU, fa: برآورد اولیهٔ GDP منطقهٔ یورو, important: true}
+  - {source: eurostat, match: "^Unemployment$", country: EU, fa: نرخ بیکاری منطقهٔ یورو}
+  - {source: eurostat, match: "^Retail trade$", country: EU, fa: خرده‌فروشی منطقهٔ یورو}
+  - {source: eurostat, match: "^Industrial production$", country: EU, fa: تولید صنعتی منطقهٔ یورو}
+  - {source: ons, match: "^Consumer price inflation, UK: \\w+ \\d{4}$", country: GB, fa: تورم مصرف‌کننده (CPI), important: true}
+  - {source: ons, match: "^UK Labour Market: \\w+ \\d{4}$", country: GB, fa: بازار کار و نرخ بیکاری}
+  - {source: ons, match: "^GDP monthly estimate, UK: \\w+ \\d{4}$", country: GB, fa: رشد اقتصادی ماهانه (GDP)}
+  - {source: ons, match: "^Retail Sales; Great Britain: \\w+ \\d{4}$", country: GB, fa: خرده‌فروشی}
+
+# Institutions without a machine-readable schedule: copied by hand from the page. `checked` is the
+# day someone compared them; `until` is how far the page goes. Update them once a year.
+fixed:
+  - id: fomc
+    name: Federal Reserve
+    page: https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm
+    checked: 2026-12-24
+    until: 2027-12-31
+    country: US
+    timezone: America/New_York
+    time: "14:00"
+    fa: تصمیم نرخ بهرهٔ فدرال رزرو
+    important: true
+    dates: [2027-01-27, 2027-03-17, 2027-04-28, 2027-06-09, 2027-07-28, 2027-09-15, 2027-10-27, 2027-11-17]
+  - id: ecb
+    name: ECB
+    page: https://www.ecb.europa.eu/press/calendars/mgcgc/html/index.en.html
+    checked: 2026-12-24
+    until: 2028-12-31
+    country: EU
+    timezone: Europe/Berlin
+    time: "14:15"
+    fa: تصمیم نرخ بهرهٔ بانک مرکزی اروپا
+    important: true
+    dates: [2027-02-04, 2027-03-18, 2027-04-29, 2027-06-10, 2027-07-22, 2027-09-09, 2027-10-28, 2027-12-16,
+            2028-02-03, 2028-03-23, 2028-05-04, 2028-06-08, 2028-07-20, 2028-09-07, 2028-10-12, 2028-12-07]
+  - id: boe
+    name: Bank of England
+    page: https://www.bankofengland.co.uk/monetary-policy/upcoming-mpc-dates
+    checked: 2026-12-24
+    until: 2027-12-31       # the 2028 dates are still provisional
+    country: GB
+    timezone: Europe/London
+    time: "12:00"
+    fa: تصمیم نرخ بهرهٔ بانک انگلستان
+    important: true
+    dates: [2027-02-04, 2027-03-18, 2027-04-29, 2027-06-17, 2027-07-29, 2027-09-16, 2027-11-04, 2027-12-16]
+  - id: eia-weekly
+    name: EIA
+    page: https://www.eia.gov/petroleum/supply/weekly/schedule.php
+    checked: 2026-12-24
+    until: 2028-01-12
+    country: US
+    timezone: America/New_York
+    time: "10:30"
+    fa: ذخایر هفتگی نفت آمریکا
+    weekday: 2              # every Wednesday …
+    moved:                  # … except these weeks: the usual Wednesday → the announced time
+      2027-01-20: "2027-01-21 12:00"
+      2027-02-17: "2027-02-18 12:00"
+      2027-06-02: "2027-06-03 12:00"
+      2027-07-07: "2027-07-08 12:00"
+      2027-09-08: "2027-09-09 12:00"
+      2027-10-13: "2027-10-14 12:00"

@@ -27,7 +27,13 @@ from wanger_trade.ai.provider import (
     AIUnavailable,
     AIUsage,
 )
-from wanger_trade.ai.schemas import SummarizeOutput, VerifyOutput, json_schema
+from wanger_trade.ai.schemas import (
+    CheckTranslationOutput,
+    SummarizeOutput,
+    TranslateOutput,
+    VerifyOutput,
+    json_schema,
+)
 from wanger_trade.config.models import AIConfig
 
 T = TypeVar("T", bound=BaseModel)
@@ -64,7 +70,8 @@ class GeminiProvider:
         return self._prompts.get(operation, self._cfg.output_language).version
 
     def model_for(self, operation: str) -> str:
-        return self._cfg.verifier if operation == "verify" else self._cfg.model
+        checks = operation in ("verify", "check_translation")
+        return self._cfg.verifier if checks else self._cfg.model
 
     async def summarize(
         self, items: Sequence[dict[str, Any]], *, event_types: Sequence[str]
@@ -88,6 +95,14 @@ class GeminiProvider:
             SummarizeOutput,
             event_types=", ".join(event_types),
         )
+
+    async def translate(self, items: Sequence[dict[str, Any]]) -> AIResult[TranslateOutput]:
+        return await self._call("translate", list(items), TranslateOutput)
+
+    async def check_translation(
+        self, items: Sequence[dict[str, Any]]
+    ) -> AIResult[CheckTranslationOutput]:
+        return await self._call("check_translation", list(items), CheckTranslationOutput)
 
     # ---------------------------------------------------------------- transport
     async def _call(self, operation: str, data: Any, output: type[T], **values: str) -> AIResult[T]:

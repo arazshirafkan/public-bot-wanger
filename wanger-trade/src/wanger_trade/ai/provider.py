@@ -16,7 +16,12 @@ from typing import Any, Protocol
 
 from pydantic import BaseModel
 
-from wanger_trade.ai.schemas import SummarizeOutput, VerifyOutput
+from wanger_trade.ai.schemas import (
+    CheckTranslationOutput,
+    SummarizeOutput,
+    TranslateOutput,
+    VerifyOutput,
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -85,6 +90,12 @@ class AIProvider(Protocol):
     async def rewrite(
         self, items: Sequence[dict[str, Any]], *, event_types: Sequence[str]
     ) -> AIResult[SummarizeOutput]: ...
+
+    async def translate(self, items: Sequence[dict[str, Any]]) -> AIResult[TranslateOutput]: ...
+
+    async def check_translation(
+        self, items: Sequence[dict[str, Any]]
+    ) -> AIResult[CheckTranslationOutput]: ...
 
     def prompt_version(self, operation: str) -> str: ...
 

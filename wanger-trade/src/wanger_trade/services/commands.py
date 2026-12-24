@@ -4,14 +4,15 @@ Only numeric ids from WANGER_TRADE_OWNER_ID / WANGER_TRADE_ADMIN_IDS are answere
 ignored without a reply. Commands and buttons are read on the next run (getUpdates).
 
 /start /help · /panel · /status · /pending · /approve N · /publish N · /reject N · /story N ·
-/names · /name ID [نام] · /markets · /asset SYMBOL · /sources · /pause · /resume ·
-/calendar (Phase 4)
+/names · /name ID [نام] · /markets · /asset SYMBOL · /sources · /channels · /calendar ·
+/pause · /resume
 """
 
 from __future__ import annotations
 
 import contextlib
 import logging
+from collections.abc import Mapping
 from typing import Any
 
 from wanger_trade.adapters.telegram.client import TelegramError
@@ -19,14 +20,18 @@ from wanger_trade.adapters.telegram.types import CallbackQuery, Message
 from wanger_trade.config.models import AppConfig
 from wanger_trade.db.repositories import Repositories
 from wanger_trade.domain.admin_state import MARKETS_OFF_KEY, PAUSED_KEY, AdminState
+from wanger_trade.domain.chatref import ChatRef
 from wanger_trade.domain.editorial import reason_fa
 from wanger_trade.domain.enums import ArticleStatus, PublishMode, ReviewAction
 from wanger_trade.domain.stories import CLAIM_FA
 from wanger_trade.domain.text import to_persian_digits, truncate
+from wanger_trade.domain.translation import reason_fa as reason_of
 from wanger_trade.formatting.post import contradiction_lines
 from wanger_trade.formatting.telegram_html import esc, split_html
 from wanger_trade.services.ai_stage import daily_quota, quota_day_start
+from wanger_trade.services.calendar import CalendarService
 from wanger_trade.services.context import RunContext
+from wanger_trade.services.market_data import MarketDataService
 from wanger_trade.services.publish import Target
 from wanger_trade.services.review import ReviewService
 
@@ -47,13 +52,14 @@ HELP = """🤖 <b>Wanger Trade News — دستورهای ادمین</b>
 /reject N — رد خبر N
 /story N — منبع‌ها، اختلاف‌ها و ادعاهای ماجرای خبر N
 /markets — روشن/خاموش کردن هر بازار
-/asset نماد — تازه‌ترین خبرهای یک دارایی، مثل /asset BTC
+/asset نماد — تازه‌ترین خبرهای یک دارایی و نرخ آن، مثل /asset BTC یا /asset EUR/USD
 /names — نام‌های تأییدنشدهٔ واژه‌نامه
 /name ID — تأیید املای نام شمارهٔ ID
 /name ID املای درست — تأیید با املای تازه
 /sources — وضعیت منبع‌ها
 /pause و /resume — توقف و ادامهٔ انتشار
-/calendar — تقویم اقتصادی (فاز ۴)
+/calendar — رویدادهای اقتصادی امروز
+/channels — کانال‌های جدا و زبان‌ها
 
 دستورها و دکمه‌ها در اجرای بعدی ربات (چند دقیقه) خوانده می‌شوند."""
 
@@ -112,7 +118,18 @@ def fa(n: int | str) -> str:
 
 
 class CommandService:
-    def __init__(self, config: AppConfig, review: ReviewService, target: Target) -> None:
+    def __init__(
+        self,
+        config: AppConfig,
+        review: ReviewService,
+        target: Target,
+        calendar: CalendarService,
+        market_data: MarketDataService,
+        edition_chats: Mapping[str, ChatRef],
+    ) -> None:
+        self._events = calendar
+        self._market_data = market_data
+        self._chats = edition_chats
         self._cfg = config
         self._target = target
         self._review = review
@@ -145,6 +162,7 @@ class CommandService:
             "resume": self._resume,
             "asset": self._asset,
             "calendar": self._calendar,
+            "channels": self._channels,
             "panel": self._panel,
             "markets": self._markets,
         }.get(command)
@@ -420,8 +438,31 @@ class CommandService:
                 break
         if not shown:
             lines.append("خبر تازه‌ای نیست.")
-        lines.append("\nℹ️ قیمت لحظه‌ای در فاز ۴ اضافه می‌شود.")
+        if prices := await self._market_data.for_asset(repos, ctx, asset.symbol):
+            lines += ["", *prices]
         return "\n".join(lines)
 
     async def _calendar(self, repos: Repositories, ctx: RunContext, sender: int, args: str) -> str:
-        return "🗓 تقویم اقتصادی در فاز ۴ اضافه می‌شود."
+        if not self._cfg.calendar.enabled:
+            return "📅 تقویم خاموش است (config/calendar.yaml)."
+        now = ctx.now()
+        text, _ = await self._events.render(repos, now.astimezone(self._events.tz).date(), now)
+        return text
+
+    async def _channels(self, repos: Repositories, ctx: RunContext, sender: int, args: str) -> str:
+        lines = ["🌍 <b>کانال‌های جدا و زبان‌ها</b>"]
+        for channel in self._cfg.channels.channels:
+            if not channel.enabled:
+                mark, note = "▫️", "خاموش"
+            elif channel.id in self._chats:
+                mark, note = "🟢", "روشن"
+            else:
+                mark, note = "🟡", f"روشن، ولی {channel.chat_env} خالی یا نادرست است"
+            lines.append(f"{mark} {esc(channel.name)} — {esc(note)}")
+        if refused := await repos.summaries.refused_translations(5):
+            lines.append("\nآخرین ترجمه‌های ردشده:")
+            for row in refused:
+                reason = reason_of(str((row.guard or {}).get("reason") or ""))
+                lines.append(f"#{fa(row.article_id)} {row.language}: {esc(truncate(reason, 120))}")
+        lines.append("\nروشن/خاموش کردن: فایل config/channels.yaml")
+        return "\n".join(lines)

@@ -6,7 +6,7 @@ import hashlib
 import json
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from typing import Any
 
 import sqlalchemy as sa
@@ -18,6 +18,7 @@ from wanger_trade.db.tables import (
     AIRun,
     Article,
     Asset,
+    CalendarEventRow,
     Channel,
     Claim,
     Evidence,
@@ -35,6 +36,7 @@ from wanger_trade.db.tables import (
     TelegramUpdate,
 )
 from wanger_trade.domain.article import ArticleDraft
+from wanger_trade.domain.calendar import CalendarEvent
 from wanger_trade.domain.enums import (
     ArticleStatus,
     ChannelRole,
@@ -242,21 +244,28 @@ class ChannelRepo:
     def __init__(self, session: AsyncSession) -> None:
         self.s = session
 
-    async def ensure(self, chat_key: str, role: ChannelRole, name: str, now: datetime) -> Channel:
+    async def ensure(
+        self, chat_key: str, role: ChannelRole, name: str, now: datetime, language: str = "fa"
+    ) -> Channel:
         """The channel row for a chat (created on first use; role/name follow the env)."""
         stmt = _insert(self.s, Channel).values(
             telegram_chat_id=chat_key,
             name=name,
             role=role.value,
             active=True,
-            language="fa",
+            language=language,
             created_at=now,
             updated_at=now,
         )
         await self.s.execute(
             stmt.on_conflict_do_update(
                 index_elements=["telegram_chat_id"],
-                set_={"role": role.value, "name": name, "updated_at": now},
+                set_={
+                    "role": role.value,
+                    "name": name,
+                    "language": language,
+                    "updated_at": now,
+                },
             )
         )
         row = await self.s.scalar(
@@ -480,14 +489,19 @@ class PostRepo:
     async def claim(
         self,
         *,
-        article_id: int,
         channel_id: int,
         run_id: str,
         now: datetime,
         max_attempts: int,
+        article_id: int | None = None,
+        key: str | None = None,
     ) -> PublishedPost | None:
-        """Atomically take the right to send. None → someone else holds it, or it is done."""
-        key = idempotency_key(article_id, channel_id)
+        """Atomically take the right to send. None → someone else holds it, or it is done.
+        ``key``: a post without an article of its own (the calendar, an extra channel)."""
+        if key is None:
+            if article_id is None:
+                raise ValueError("a post needs an article or a key")
+            key = idempotency_key(article_id, channel_id)
         stmt = (
             _insert(self.s, PublishedPost)
             .values(
@@ -550,6 +564,28 @@ class PostRepo:
         if status is PostStatus.SENT:
             post.sent_at = now
         await self.s.flush()
+
+    async def recent_of_channel(
+        self, channel_id: int, status: PostStatus, since: datetime
+    ) -> list[int]:
+        """The articles a channel got since then, oldest first."""
+        stmt = (
+            sa.select(PublishedPost.article_id)
+            .where(
+                PublishedPost.channel_id == channel_id,
+                PublishedPost.article_id.is_not(None),
+                PublishedPost.status == status.value,
+                PublishedPost.updated_at >= since,
+            )
+            .order_by(PublishedPost.id)
+        )
+        return [int(i) for i in (await self.s.scalars(stmt)).all() if i is not None]
+
+    async def by_keys(self, keys: Sequence[str]) -> dict[str, PublishedPost]:
+        if not keys:
+            return {}
+        stmt = sa.select(PublishedPost).where(PublishedPost.idempotency_key.in_(keys))
+        return {p.idempotency_key: p for p in (await self.s.scalars(stmt)).all()}
 
     async def stale_claims(self, older_than: datetime) -> list[PublishedPost]:
         stmt = sa.select(PublishedPost).where(
@@ -804,11 +840,81 @@ class SummaryRepo:
                 Summary.source_hash == source_hash,
                 Summary.prompt_version == prompt_version,
                 Summary.valid.is_(True),
-                Summary.origin != "human",
+                Summary.origin.not_in(("human", "translation")),
             )
             .order_by(Summary.id.desc())
             .limit(1)
         )
+
+    async def translation(self, article_id: int, language: str, source_hash: str) -> Summary | None:
+        """The stored translation of exactly this Persian text, accepted or refused."""
+        return await self.s.scalar(
+            sa.select(Summary)
+            .where(
+                Summary.article_id == article_id,
+                Summary.language == language,
+                Summary.origin == "translation",
+                Summary.source_hash == source_hash,
+            )
+            .order_by(Summary.id.desc())
+            .limit(1)
+        )
+
+    async def refused_translations(self, limit: int) -> list[Summary]:
+        stmt = (
+            sa.select(Summary)
+            .where(Summary.origin == "translation", Summary.valid.is_(False))
+            .order_by(Summary.id.desc())
+            .limit(limit)
+        )
+        return list((await self.s.scalars(stmt)).all())
+
+
+class CalendarRepo:
+    def __init__(self, session: AsyncSession) -> None:
+        self.s = session
+
+    async def replace(
+        self, source_id: str, events: Sequence[CalendarEvent], first: date, now: datetime
+    ) -> None:
+        """The events of one source from ``first`` on: a moved or cancelled one disappears."""
+        await self.s.execute(
+            sa.delete(CalendarEventRow).where(
+                CalendarEventRow.source_id == source_id, CalendarEventRow.day >= first
+            )
+        )
+        for event in events:
+            if event.day >= first:
+                self.s.add(
+                    CalendarEventRow(
+                        source_id=source_id,
+                        title=event.title,
+                        name_fa=event.name_fa,
+                        country=event.country,
+                        day=event.day,
+                        starts_at=event.starts_at,
+                        important=event.important,
+                        read_at=now,
+                    )
+                )
+        await self.s.flush()
+
+    async def purge(self, sources: Sequence[str], before: date) -> None:
+        """Past events, and those of a source that is no longer in the file."""
+        await self.s.execute(
+            sa.delete(CalendarEventRow).where(
+                sa.or_(CalendarEventRow.day < before, CalendarEventRow.source_id.not_in(sources))
+            )
+        )
+
+    async def between(self, first: date, last: date) -> list[CalendarEvent]:
+        stmt = sa.select(CalendarEventRow).where(CalendarEventRow.day.between(first, last))
+        return [
+            CalendarEvent(
+                r.source_id, r.title, r.name_fa, r.country, r.day, r.starts_at, r.important
+            )
+            for r in (await self.s.scalars(stmt)).all()
+        ]
 
 
 class ReviewRepo:
@@ -1130,6 +1236,7 @@ class Repositories:
         self.logs = LogRepo(session)
         self.ai_runs = AIRunRepo(session)
         self.summaries = SummaryRepo(session)
+        self.calendar = CalendarRepo(session)
         self.reviews = ReviewRepo(session)
         self.glossary = GlossaryRepo(session)
         self.updates = UpdateRepo(session)

@@ -173,6 +173,8 @@ sources:
     default_event: economic_data
     reliability_score: 100
     priority: 90
+    active: false
+    inactive_reason: "The feed works, but robots.txt of ec.europa.eu disallows this path (Disallow: /eurostat/*?*p_p_id=estatsearchportlet…, read by RFC 9309, 2026-12-24). The release dates come from the calendar file, which is allowed."
     rss_url: https://ec.europa.eu/eurostat/en/search?p_p_id=estatsearchportlet_WAR_estatsearchportlet&p_p_lifecycle=2&p_p_state=maximized&p_p_mode=view&p_p_resource_id=atom&_estatsearchportlet_WAR_estatsearchportlet_collection=CAT_PREREL
     terms: reuse allowed, commercial or not, when the source is acknowledged
   - id: sec-press
@@ -209,6 +211,8 @@ sources:
     market: energy
     reliability_score: 100
     priority: 85
+    active: false
+    inactive_reason: "The feed works, but robots.txt of eia.gov disallows /rss (read by RFC 9309, 2026-12-24)."
     rss_url: https://www.eia.gov/rss/press_rss.xml
     terms: public domain; acknowledge EIA with the date
   - id: eia-today
@@ -222,7 +226,7 @@ sources:
     reliability_score: 100
     priority: 65
     active: false
-    inactive_reason: The feed works, but it holds background articles ("Nevada relies on neighboring states …"), rarely market-moving news. The owner may switch it on.
+    inactive_reason: robots.txt of eia.gov disallows /rss (2026-12-24); it also holds background articles, rarely market-moving news.
     rss_url: https://www.eia.gov/rss/todayinenergy.xml
     terms: public domain; acknowledge EIA with the date
 

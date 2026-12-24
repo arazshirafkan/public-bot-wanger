@@ -364,7 +364,7 @@ async def test_the_other_commands_answer(h: Harness) -> None:
     await step(h)
     answers = [p["text"] for p in to_owner(h)[before:]]
     assert len(answers) == 8
-    assert "/markets" in answers[0] and "کانال تست" in answers[2] and "فاز ۴" in answers[6]
+    assert "/markets" in answers[0] and "کانال تست" in answers[2] and "تقویم" in answers[6]
     assert "Example Wire" in answers[4] and "BTC" in answers[5] and "شناخته نشد" in answers[7]
 
 

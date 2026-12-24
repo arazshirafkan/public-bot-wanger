@@ -6,13 +6,13 @@
 |---|---|---|
 | 1 | Skeleton, database, tested sources, normalization, classification, screening, dedup, the **test** channel, CLI, workflow, tests | ✅ built (2026-12-23), approved |
 | 2 | AI (Gemini free tier), Persian summary, hallucination guard and financial guard, human review cards and admin commands, financial glossary | ✅ built (2026-12-23), approved |
-| 3 | Story clustering, multi-source verification, contradictions, claim/evidence, comparing numbers between sources | ✅ built (2026-12-23), waiting for the owner's review |
-| 4 | Economic calendar, market data from a free API whose terms allow it, separate channels and other languages | ⏳ |
+| 3 | Story clustering, multi-source verification, contradictions, claim/evidence, comparing numbers between sources | ✅ built (2026-12-23), approved |
+| 4 | Economic calendar, market data from a free API whose terms allow it, separate channels and other languages | ✅ built (2026-12-24), waiting for the owner's review |
 | 5 | Breaking, trending, daily and weekly digests, editorial rules, analytics, read-only dashboard, the server switched on, mother bot | ⏳ |
 
 ## Phase 1 — what is built
 
-- **Config:** 29 sources (15 active), 8 markets, 42 assets, 20 event types, editorial word lists.
+- **Config:** 29 sources (13 active since Phase 4), 8 markets, 42 assets, 20 event types, editorial word lists.
 - **Database:** Alembic `0001`, written for this bot: `markets`, `assets`, `sources`,
   `source_health`, `channels`, `articles`, `published_posts`, `processing_jobs`, `system_logs`,
   `settings`.
@@ -56,7 +56,28 @@
 - **Claims and evidence:** reported / confirmed / denied / unverified; `/story N` shows them.
 - **Database:** Alembic `0003`: `story_clusters`, `claims`, `evidence`, two columns of `articles`.
 
+## Phase 4 — what is built
+
+- **Economic calendar** (`config/calendar.yaml`, `services/calendar.py`): official schedules of BLS,
+  BEA, the Fed, Eurostat and ONS, and hand-copied dates of the FOMC, ECB, Bank of England and EIA.
+  «📅 رویدادهای امروز» once a Tehran day between 07:30 and 11:00; `/calendar`; `calendar [day]` in
+  the CLI. Summer time by the institution's own zone.
+- **Market data** (`config/market_data.yaml`): CoinGecko in crypto posts (**off**: the owner decides),
+  ECB reference rates in `/asset EUR/USD`.
+- **Channels and languages** (`config/channels.yaml`, `languages.yaml`, `services/editions.py`): 8
+  Persian market channels and 12 languages, all off. Rules + one AI check for every translation.
+- **robots.txt by RFC 9309** (`domain/robots.py`); two sources had to be switched off.
+- **Database:** Alembic `0004`: `calendar_events`.
+
 ## Known limits
+
+- The hand-copied dates need a yearly look (`checked` / `until` in `calendar.yaml`; the bot tells the
+  owner when a schedule has ended). BLS had not published its 2027 dates on 2026-12-24.
+- Eurostat gives days without hours. The calendar has no forecasts and no results: they are news.
+- The calendar post is Persian and goes to the main target only.
+- The rules for translations catch figures, units, clean reversals, lost doubt and signal wording;
+  the AI check does the rest. Have a speaker read each language in the test channel first.
+- A story with contradicting reports is not translated.
 
 - With the active sources (one English outlet, one Persian crypto outlet, institutions) two
   independent reports of one event will be rare; most posts stay «گزارش اولیه» or «رسمی».
@@ -80,15 +101,15 @@
 
 - Dedup still reads numbers with `domain/text.normalize_numbers` (English and Persian notation): move
   it to `domain/quantities.py` when a source in another language is switched on.
-- Phase 4: official release calendars or FRED, CoinGecko — report limits and publishing terms before
-  building; US/EU daylight saving; `config/channels.yaml` (13 languages, off); `/calendar`; a fixed
-  disclaimer per language.
 - Phase 5: the dashboard on `127.0.0.1:8084`; the server's memory and the database's free limits
   before switching on.
 - When the shared core of Wanger News Phase 8 is in `main`, replace the copied core.
 
 ## Waiting for the owner
 
+- Is the channel non-commercial (no ads, paid posts, referral)? Only then may the free CoinGecko plan
+  be switched on (`market_data.yaml`).
+- Which extra channels or languages to start.
 - Check the terms in `config/glossary.yaml` (or with `/names` in the bot).
 - When to switch to the main channel.
 - Doubtful sources stay off (owner's decision, 2026-12-23) unless a written permission arrives.

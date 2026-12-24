@@ -27,7 +27,7 @@ _SIGNS = str.maketrans({"٫": ".", "٬": ",", "٪": "%", "−": "-", "﹣": "-",
 _NOTATION: dict[str, tuple[str, str]] = {
     **dict.fromkeys(("en", "fa", "ar", "zh", "ja", "ko", "hi", "ur", "he"), (",", ".")),
     **dict.fromkeys(("de", "es", "pt", "it", "tr", "id", "nl"), (".", ",")),
-    **dict.fromkeys(("ru", "uk", "fr", "pl"), (" ", ",")),
+    **dict.fromkeys(("ru", "uk", "fr", "pl", "uz"), (" ", ",")),
 }
 LANGUAGES = frozenset(_NOTATION)
 
@@ -48,13 +48,17 @@ _SCALES: dict[str, dict[str, int]] = {
     "fr": {"mille": 3, "million": 6, "millions": 6, "milliard": 9, "milliards": 9, "md": 9,
            "mds": 9, "billion": 12, "billions": 12},
     "tr": {"bin": 3, "milyon": 6, "mn": 6, "milyar": 9, "trilyon": 12},
-    "id": {"ribu": 3, "juta": 6, "miliar": 9, "triliun": 12},
+    "id": {"ribu": 3, "juta": 6, "miliar": 9, "milyar": 9, "triliun": 12},
     "nl": {"duizend": 3, "miljoen": 6, "miljard": 9, "biljoen": 12},
     "pl": {"tys.": 3, "mln": 6, "mld": 9, "bln": 12},
     "ru": {"тыс.": 3, "тысяч": 3, "тысячи": 3, "тысяча": 3, "млн": 6, "миллион": 6,
            "миллиона": 6, "миллионов": 6, "млрд": 9, "миллиард": 9, "миллиарда": 9,
            "миллиардов": 9, "трлн": 12, "триллион": 12, "триллиона": 12, "триллионов": 12},
-    "uk": {"тис.": 3, "млн": 6, "млрд": 9, "трлн": 12},
+    "uk": {"тис.": 3, "тисяч": 3, "тисячі": 3, "тисяча": 3, "млн": 6, "мільйон": 6, "мільйони": 6,
+           "мільйонів": 6, "млрд": 9, "мільярд": 9, "мільярди": 9, "мільярдів": 9, "трлн": 12,
+           "трильйон": 12, "трильйони": 12, "трильйонів": 12},
+    "uz": {"ming": 3, "mln": 6, "million": 6, "mlrd": 9, "milliard": 9, "trln": 12,
+           "trillion": 12},
     "zh": {"千": 3, "万": 4, "萬": 4, "亿": 8, "億": 8, "万亿": 12, "萬億": 12, "兆": 12},
     "ja": {"千": 3, "万": 4, "億": 8, "兆": 12},
     "ko": {"천": 3, "만": 4, "억": 8, "조": 12},
@@ -68,23 +72,32 @@ _NO_SPACE_SCRIPTS = frozenset({"zh", "ja", "ko"})
 # unit → patterns on normalized text (lower case, ZWNJ → space, Arabic letters → Persian ones).
 # Order matters: "percentage point" before "percent", «واحد درصد» before «واحد».
 _SUFFIX_UNITS: list[tuple[str, str]] = [
-    (POINTS, r"percentage[ -]?points?|ppts?|pp|واحد درصد\w*|prozentpunkte?n?|puntos porcentuales|"
+    (POINTS, r"percentage[ -]?points?|ppts?|pp|واحد درصد\w*|prozentpunkte?n?|"
+             r"puntos? porcentual(?:es)?|pontos? percentua(?:l|is)|poin persentase|"
+             r"foiz(?:li)? punkt\w*|відсотков\w+ пункт\w*|"
              r"points? de pourcentage|yüzde puan|puan|процентн\w+ пункт\w*|п\.\s?п\.|"
              r"نقطه میویه|نقاط میویه|个百分点|個百分點"),
-    (BPS, r"basis[ -]?points?|bps?|واحد پایه|نقطه پایه|پوینت پایه|basispunkte?n?|puntos básicos|"
+    (BPS, r"basis[ -]?points?|bps?|واحد پایه|نقطه پایه|پوینت پایه|basispunkte?n?|puntos? básicos?|"
+          r"pontos?[ -]base|basis poin|bazis punkt\w*|"
           r"points? de base|baz puan|базисн\w+ пункт\w*|б\.\s?п\.|نقطه اساس|نقاط اساس|"
           r"个基点|個基點|ベーシスポイント"),
     (PERCENT, r"%|percent|per cent|pct|pc|درصدی?|prozent|por ciento|pour ?cent|процент\w*|"
+              r"відсот\w+|por cento|persen|foiz\w*|"
               r"بالمیه|بالمایه|فی المیه|فی المایه|パーセント"),
     ("AUD", r"australian dollars?|aud|دلار استرالیا"),
     ("CAD", r"canadian dollars?|cad|دلار کانادا"),
     ("NZD", r"new zealand dollars?|nzd|دلار نیوزیلند"),
     ("HKD", r"hong kong dollars?|hkd|دلار هنگ کنگ"),
-    ("USD", r"(?:us |u\.s\. )?dollars?|usd|دلاری?|доллар\w*|dólares|dolar|美元|دولار|\$"),
-    ("EUR", r"euros?|eur|یورو(?:یی)?|евро|欧元|€"),
-    ("GBP", r"pounds?(?: sterling)?|sterling|gbp|پوندی?|英镑|£"),
-    ("JPY", r"yen|jpy|ینی?|日元|円"),
-    ("CNY", r"yuan|renminbi|rmb|cny|یوانی?|人民币|元"),
+    ("USD", r"(?:us |u\.s\. )?dollars?|usd|دلاری?|доллар\w*|долл|долар\w*|dólar(?:es)?|"
+            r"dolar[ıi]?|dollar\w*|美元|دولار|\$"),
+    ("EUR", r"euros?|eur|یورو(?:یی)?|евро|欧元|€|"
+            r"євро|yevro|avro"),
+    ("GBP", r"pounds?(?: sterling)?|sterling|gbp|پوندی?|英镑|£|"
+            r"фунт\w*|جنیه استرلینی|libras?|livres?|pfund|sterlin|funt"),
+    ("JPY", r"yen|jpy|ینی?|日元|円|"
+            r"иен\w*|йен\w*|єн\w*|yenes|yens|ienes?|iyena|ین یابانی"),
+    ("CNY", r"yuan|renminbi|rmb|cny|یوانی?|人民币|元|"
+            r"юан\w*|yuanes|yuans|iuanes?"),
     ("CHF", r"(?:swiss )?francs?|chf|فرانک(?: سوییس)?"),
     ("KRW", r"won|krw|وون"),
     ("INR", r"rupees?|inr|روپیه"),
@@ -96,7 +109,8 @@ _SUFFIX_UNITS: list[tuple[str, str]] = [
     ("BTC", r"bitcoins?|btc|بیت ?کوین"),
     ("ETH", r"ether|ethereum|eth|اتریوم|اتر"),
     ("USDT", r"usdt|tether|تتر"),
-    ("barrel", r"barrels?|b/d|bpd|بشکه|баррел\w*"),
+    ("barrel", r"barrels?|b/d|bpd|بشکه|баррел\w*|барел\w*|barriles|barril|barils?|"
+               r"barris|varil\w*|barel\w*|بر?میل|桶"),
     ("ounce", r"(?:troy )?ounces?|oz|اونس|انس"),
     ("tonne", r"(?:metric )?tonn?e?s?|تن"),
     ("point", r"points?|واحد|پوینت"),
@@ -150,6 +164,13 @@ _YEAR_BEFORE = re.compile(r"(?:\bin|\bsince|\bby|\bof|\buntil|سال|در|تا|�
 
 class UnknownNotation(ValueError):
     """The number notation of this language is not known: nothing can be verified."""
+
+
+def notation(language: str) -> tuple[str, str]:
+    """(thousands separator, decimal separator)"""
+    if language not in _NOTATION:
+        raise UnknownNotation(language)
+    return _NOTATION[language]
 
 
 @dataclass(frozen=True, slots=True)
