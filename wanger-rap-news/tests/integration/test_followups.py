@@ -3,6 +3,7 @@ FakeAIProvider: no network, no real AI."""
 
 from __future__ import annotations
 
+import re
 from collections.abc import AsyncIterator
 from datetime import timedelta
 from typing import Any
@@ -566,3 +567,22 @@ async def test_status_does_not_count_its_own_request(hf: Harness) -> None:
     h = hf
     replies = await h.command(OWNER, "/status")
     assert replies and all("به‌روزرسانی پردازش‌نشده" not in r for r in replies), replies
+
+
+# ------------------------------------------------- a long translation's review card
+async def test_a_long_translations_card_is_cut_by_what_telegram_counts(
+    hn: Harness, fake: FakeAIProvider
+) -> None:
+    """Telegram counts a message after its entities are parsed: «&amp;» is one character. The
+    card is cut only past that limit, and never inside an entity or a tag."""
+    h = hn
+    signs = "&" * 3500  # 17 500 characters of HTML, 3 500 that Telegram counts
+    fake.outputs["rewrite"] = RewriteOutput(headline=RU_HEADLINE, text=signs)
+    await h.deliver(h.u.post(h.source(), 10, text="جنجال تازه میان دو رپر بعد از یک مصاحبه"))
+    await h.run()
+    post = await h.post(SOURCE_ID, 10)
+    await h.command(OWNER, f"/approve {short_id(post.id)}")
+    await tick(h)
+    (card,) = [m for m in h.tg.sent(OWNER) if "rc:a:" in str(m.get("reply_markup"))]
+    assert signs in card["text"]  # whole: within Telegram's limit
+    assert re.search(r"&(?!amp;|lt;|gt;|quot;)", str(card["html"])) is None

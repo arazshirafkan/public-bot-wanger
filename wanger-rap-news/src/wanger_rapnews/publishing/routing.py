@@ -78,7 +78,7 @@ from wanger_rapnews.publishing.compose import (
     status_label,
 )
 from wanger_rapnews.publishing.edits import NOT_MODIFIED, EditService, post_text
-from wanger_rapnews.publishing.fit import visible_len
+from wanger_rapnews.publishing.fit import truncate_html, visible_len
 from wanger_rapnews.publishing.planner import Plan, PlanInput, build_plan
 from wanger_rapnews.publishing.publisher import PAUSED_KEY, Executed, PublishService
 from wanger_rapnews.publishing.render import Renderer, plain_to_html
@@ -465,8 +465,8 @@ class RouteService:
             + (f"🎤 <b>{esc(headline)}</b>\n" if headline else "")
             + f"{esc(str(draft.get('text') or ''))}\n📌 {esc(status)}"
         )
-        if len(card) > 3900:
-            card = card[:3890] + "…"
+        if visible_len(card) > 3900:  # what Telegram counts; tags and entities stay whole
+            card = truncate_html(card, 3890)
         await self._notifier.send(card, everyone=True, keyboard=copy_keyboard(copy_id))
         return "review"
 
