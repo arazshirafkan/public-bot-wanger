@@ -160,7 +160,39 @@ calendar:                        # upcoming releases (source igdb; needs the own
   weekly_min_games: 3
   weekly_priority: 60
 
+breaking:                        # the red light: fresh, important, never a rumour, rare
+  enabled: true                  # /settings breaking off
+  min_importance: 82
+  event_thresholds: {acquisition: 78, cancellation: 78, delay: 78, server_shutdown: 78, release_date: 80,
+                     layoffs: 78, security_breach: 78}   # these two only after your approval
+  max_age_hours: 3
+  max_per_hour: 2
+  max_per_day: 6
+
+trends:                          # distinct stories of a day (or week) against the usual rate
+  enabled: true
+  baseline_days: 14
+  min_history_windows: 2         # nothing is a trend before two earlier days (weeks) are known
+  min_stories: 4
+  min_ratio: 3
+  usual_floor: 0.5
+  max_shown: 5
+
+digest:                          # per language, hours of its own time zone, no AI
+  daily: true                    # /settings digest off switches both off
+  daily_hour: 21
+  daily_items: 7
+  daily_min_items: 4
+  weekly: true                   # Sunday; that day has no daily digest
+  weekly_weekday: 7
+  weekly_hour: 19
+  weekly_items: 10
+  weekly_min_items: 6
+  min_importance: 0
+
 publish:
+  quiet_from: 23                 # local hours without sound (null = never); breaking news is loud
+  quiet_to: 8
   max_posts_per_run: 5           # items per language and run; env WANGER_GAMING_MAX_POSTS_PER_RUN overrides
   max_article_age_hours: 6       # env WANGER_GAMING_MAX_ARTICLE_AGE_HOURS overrides
   min_interval_seconds: 3        # between two posts in one channel (Telegram: ~20/min/channel)
@@ -180,6 +212,7 @@ worker:                          # the always-on server (`serve`, deploy/)
   interval_seconds: 60
   heartbeat_seconds: 60
   fallback_after_minutes: 5      # scheduled Actions runs stand by while the server is alive
+  dashboard: true                # served only with WANGER_GAMING_DASHBOARD_TOKEN
 
 retention:                       # once a day; keeps the free database small
   log_days: 14

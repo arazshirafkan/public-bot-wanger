@@ -332,7 +332,9 @@ class PublishService:
         report.sent += 1
         return False
 
-    async def send(self, chat: ChatRef, text: str, *, reply_to: int | None = None) -> list[int]:
+    async def send(
+        self, chat: ChatRef, text: str, *, reply_to: int | None = None, silent: bool = False
+    ) -> list[int]:
         assert self._bot is not None
         ids: list[int] = []
         for chunk in split_html(text, self._cfg.pipeline.publish.message_limit):
@@ -344,6 +346,8 @@ class PublishService:
                     "is_disabled": not self._cfg.pipeline.publish.link_preview
                 },
             }
+            if silent:
+                payload["disable_notification"] = True
             if ids:
                 payload["reply_parameters"] = {"message_id": ids[0]}
             elif reply_to is not None:  # the story's post may have been deleted since

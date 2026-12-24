@@ -127,7 +127,7 @@ services:
       - path: "${WANGER_ENV_DIR:-/opt/wanger/env}/wanger-gaming.env"
         required: false
     ports:
-      - "127.0.0.1:8083:8080"   # reserved for the read-only dashboard (Phase 5); unused until then
+      - "127.0.0.1:8083:8080"   # the read-only dashboard, with WANGER_GAMING_DASHBOARD_TOKEN
     depends_on:
       wanger-gaming-migrate:
         condition: service_completed_successfully

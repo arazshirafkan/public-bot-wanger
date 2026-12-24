@@ -9,6 +9,7 @@ from datetime import timedelta
 from pathlib import Path
 
 import pytest
+from pydantic import SecretStr
 
 from wanger_gaming.db.engine import create_all, create_engine
 from wanger_gaming.domain.enums import RunStatus
@@ -87,3 +88,23 @@ async def test_serve_runs_beats_and_clears_the_heartbeat_when_stopped(
     async with harness.repos() as repos:
         assert await read_heartbeat(repos) is None
     await harness.engine.dispose()
+
+
+async def test_the_dashboard_is_optional_and_never_stops_the_server(harness: Harness) -> None:
+    def dashboard(token: str | None) -> object:
+        secret = SecretStr(token) if token else None
+        server = Server(
+            harness.config,
+            lambda: None,  # type: ignore[arg-type, return-value]
+            harness.engine,
+            clock=harness.clock,
+            out=harness.output.append,
+            dashboard_token=secret,
+        )
+        return server._dashboard(harness.engine)
+
+    assert dashboard(None) is None and dashboard("short") is None
+    assert "dashboard off" in harness.output[-1]
+    loop = dashboard("a-long-enough-token")
+    assert loop is not None
+    loop.close()  # type: ignore[attr-defined]

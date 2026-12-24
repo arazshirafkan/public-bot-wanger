@@ -11,7 +11,7 @@ RUN useradd --create-home --uid 10001 app
 
 COPY pyproject.toml README.md ./
 COPY src ./src
-RUN pip install .
+RUN pip install ".[api]"
 
 COPY alembic.ini ./
 COPY migrations ./migrations

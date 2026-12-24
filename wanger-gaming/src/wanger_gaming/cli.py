@@ -150,6 +150,8 @@ async def _serve(settings: Settings, _args: argparse.Namespace) -> int:
         factory_for(settings, config, _out),
         settings.database_url.get_secret_value(),
         out=_out,
+        dashboard_token=settings.dashboard_token,
+        mode=settings.publish_mode.value,
     )
     task = asyncio.current_task()
     if task is not None and sys.platform != "win32":  # docker stop (SIGTERM) → a clean stop

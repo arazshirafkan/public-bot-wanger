@@ -14,6 +14,7 @@ from wanger_gaming.db.repositories import Repositories
 from wanger_gaming.db.tables import Article
 from wanger_gaming.domain.enums import ArticleStatus, EventType, Stage
 from wanger_gaming.services.context import RunContext
+from wanger_gaming.services.editorial import verdict
 
 BATCH = 200
 
@@ -64,12 +65,19 @@ class QueueService:
         for article in batch:
             now = ctx.now()
             reason = str((article.classification or {}).get("reason") or "")
+            ruled = verdict(self._cfg, article, EventType(article.event_type))
+            if ruled.action == "skip":
+                await repos.articles.set_status(
+                    article, ArticleStatus.FILTERED, now, f"rule:{ruled.rule}"
+                )
+                continue
             if ai:
                 await repos.articles.set_status(article, ArticleStatus.AI_PENDING, now, "queued")
                 await repos.jobs.enqueue(
                     article.id, Stage.AI, now, self._ai_priority(article), reset=True
                 )
-            elif reason.startswith("sensitive:"):
+            elif reason.startswith("sensitive:") or ruled.action:
+                reason = reason if reason.startswith("sensitive:") else f"rule:{ruled.rule}"
                 await repos.articles.set_status(article, ArticleStatus.HELD, now, reason)
                 continue
             else:

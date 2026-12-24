@@ -79,6 +79,8 @@ def roundtrip(url: str) -> None:
     command.upgrade(cfg, "head")
     assert tables(url) == TABLES
     assert drift(url) == []
+    command.downgrade(cfg, "0004")
+    assert tables(url) == TABLES
     command.downgrade(cfg, "0003")
     assert tables(url) == PHASE3_TABLES
     command.downgrade(cfg, "0002")

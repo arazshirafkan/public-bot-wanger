@@ -36,3 +36,11 @@ event_weights:
   trailer: 40
   review_roundup: 40
   esports: 40
+# At most this many items of a kind in 24 hours; an important one (breaking.min_importance) always passes
+daily_limits: {update_patch: 10, trailer: 8}
+# Your own rules. All conditions of `when` must hold; within one, any value is enough. Conditions:
+# events, sources, series and publishers (ids of gaming.yaml), words (of the title).
+# action: skip (left out) | hold (waits in /pending) | review (a card); and/or importance: -50 to 50.
+# No rule can publish anything or switch off a safety check. Example:
+#   - {id: no-mobile-patches, when: {events: [update_patch], words: [mobile]}, action: skip}
+rules: []
