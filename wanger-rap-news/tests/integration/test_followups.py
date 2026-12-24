@@ -33,7 +33,12 @@ from tests.integration.test_phase6 import (
 )
 from tests.integration.test_rap import diss_facts, star, start
 from wanger_rapnews.ai.fake import FakeAIProvider
-from wanger_rapnews.ai.provider import AIFailed, RewriteOutput, TranslateOutput
+from wanger_rapnews.ai.provider import (
+    AIFailed,
+    RewriteOutput,
+    SensitiveOutput,
+    TranslateOutput,
+)
 from wanger_rapnews.config.models import AppConfig
 from wanger_rapnews.storage.db import Database
 from wanger_rapnews.storage.models import (
@@ -43,6 +48,7 @@ from wanger_rapnews.storage.models import (
     EventEntity,
     EventMember,
     Evidence,
+    SystemLog,
     Translation,
 )
 from wanger_rapnews.storage.repositories import short_id
@@ -406,3 +412,139 @@ async def test_a_note_translated_too_long_is_not_sent(hn: Harness, fake: FakeAIP
     assert notes_in(h) == []
     told = [m for m in h.tg.sent(OWNER)[before:] if "سقف پیام" in str(m.get("text"))]
     assert len(told) == 1, h.tg.sent(OWNER)[before:]
+
+
+# ------------------------------------------------- D-54: the AI's look at a non-Persian post
+RU_NEWS = "Рэпер дал большое интервью о новом альбоме."
+RU_EDIT = "Рэпер дал большое интервью о новом альбоме и о своём прошлом."
+
+
+@pytest.fixture
+async def hs(hf: Harness) -> Harness:
+    """``hf`` with the Russian source and channel registered."""
+    await hf.command(OWNER, "/setdestination @rus_rap ru")
+    await hf.command(OWNER, "/addsourcechannel @ru_source ru")
+    return hf
+
+
+def looks(fake: FakeAIProvider) -> list[str]:
+    return [text for op, text in fake.calls if op == "detect_sensitive_content"]
+
+
+def review_cards(h: Harness) -> list[dict[str, Any]]:
+    return [
+        m
+        for m in h.tg.sent(OWNER)
+        if str(m.get("text", "")).startswith(("🕵️ پست منتظر تأیید", "✏️ ویرایش حساس"))
+    ]
+
+
+async def test_a_russian_post_the_ai_calls_sensitive_waits_for_a_human(
+    hs: Harness, fake: FakeAIProvider
+) -> None:
+    h = hs
+    fake.outputs["detect_sensitive_content"] = SensitiveOutput(
+        sensitive=True, topics=["legal"], reason="a court case"
+    )
+    await h.deliver(h.u.post(h.tg.chats[RU_SOURCE], 5, text=RU_NEWS))
+    await h.run()
+    post = await h.post(RU_SOURCE, 5)
+    assert post.processing_status == "pending_review", post.status_reason
+    assert "sensitive_ai" in (post.review or {}).get("reasons", [])
+    assert (post.ai_output or {}).get("sensitive_check", {}).get("topics") == ["legal"]
+    assert h.tg.sent(RU_DEST) == []
+    (card,) = review_cards(h)
+    assert "هوش مصنوعی آن را خبر حساس دانست" in card["text"]
+    await h.command(OWNER, f"/approve {short_id(post.id)}")
+    await h.run()
+    assert len(h.tg.sent(RU_DEST)) == 1  # a human looked: it goes out
+
+
+async def test_a_russian_post_the_ai_finds_harmless_goes_out_after_one_look(
+    hs: Harness, fake: FakeAIProvider
+) -> None:
+    h = hs
+    await h.deliver(h.u.post(h.tg.chats[RU_SOURCE], 5, text=RU_NEWS))
+    await h.run()
+    post = await h.post(RU_SOURCE, 5)
+    assert post.processing_status == "published"
+    assert looks(fake) == [RU_NEWS]
+    assert (post.ai_output or {}).get("sensitive_check", {}).get("sensitive") is False
+    checked = [e for e in await rows(h, SystemLog) if e.event == "sensitive_checked"]
+    assert len(checked) == 1 and checked[0].telegram_post_id == post.id  # in /post <id>
+    # a Persian post: the keyword lists cover it, the AI is not asked
+    await h.deliver(h.u.post(h.source(), 6, text="آلبوم تازهٔ یک رپر فردا منتشر می‌شود"))
+    await h.run()
+    assert (await h.post(SOURCE_ID, 6)).processing_status == "published"
+    assert looks(fake) == [RU_NEWS]
+
+
+async def test_unanswered_a_russian_post_waits_for_a_human(
+    hs: Harness, fake: FakeAIProvider
+) -> None:
+    h = hs
+    await h.command(OWNER, "/settings ai off")
+    await h.deliver(h.u.post(h.tg.chats[RU_SOURCE], 5, text=RU_NEWS))
+    await h.run()
+    post = await h.post(RU_SOURCE, 5)
+    assert post.processing_status == "pending_review"
+    assert "sensitive_unchecked" in (post.review or {}).get("reasons", [])
+    assert looks(fake) == [] and h.tg.sent(RU_DEST) == []
+    # an AI that fails is no answer either
+    await h.command(OWNER, "/settings ai on")
+    fake.errors["detect_sensitive_content"] = AIFailed("bad answer")
+    await h.deliver(h.u.post(h.tg.chats[RU_SOURCE], 6, text="Новый трек выйдет завтра."))
+    await h.run()
+    post = await h.post(RU_SOURCE, 6)
+    assert post.processing_status == "pending_review"
+    assert "sensitive_unchecked" in (post.review or {}).get("reasons", [])
+    assert h.tg.sent(RU_DEST) == []
+
+
+async def test_a_bot_without_ai_keeps_the_keyword_lists(db: Database, cfg: AppConfig) -> None:
+    h = make_harness(db, cfg)  # no AI provider (D-07)
+    await h.rt.start()
+    try:
+        await h.setup_channels()
+        h.tg.add_channel(RU_DEST, "rus_rap", "Русский рэп")
+        h.tg.add_channel(RU_SOURCE, "ru_source", "Rap Source RU")
+        await h.command(OWNER, "/setdestination @rus_rap ru")
+        await h.command(OWNER, "/addsourcechannel @ru_source ru")
+        await h.deliver(h.u.post(h.tg.chats[RU_SOURCE], 5, text=RU_NEWS))
+        await h.run()
+        assert (await h.post(RU_SOURCE, 5)).processing_status == "published"
+        # the Russian keyword list still holds a sensitive post
+        await h.deliver(h.u.post(h.tg.chats[RU_SOURCE], 6, text="Рэпер арестован в Москве."))
+        await h.run()
+        assert (await h.post(RU_SOURCE, 6)).processing_status == "pending_review"
+    finally:
+        await h.rt.close()
+
+
+async def test_a_russian_edit_the_ai_calls_sensitive_waits_for_a_human(
+    hs: Harness, fake: FakeAIProvider
+) -> None:
+    h = hs
+    fake.outputs["detect_sensitive_content"] = lambda text: SensitiveOutput(
+        sensitive="прошлом" in text, topics=["personal"] if "прошлом" in text else []
+    )
+    await h.deliver(h.u.post(h.tg.chats[RU_SOURCE], 5, text=RU_NEWS))
+    await h.run()
+    assert (await h.post(RU_SOURCE, 5)).processing_status == "published"
+    await h.deliver(h.u.post(h.tg.chats[RU_SOURCE], 5, text=RU_EDIT, edit=True))
+    await h.run()
+    assert "editMessageText" not in h.tg.methods(RU_DEST)
+    post = await h.post(RU_SOURCE, 5)
+    assert (post.pending_edit or {}).get("reasons") == ["sensitive_ai"], post.pending_edit
+    cards = [m for m in review_cards(h) if "ویرایش حساس" in m["text"]]
+    assert len(cards) == 1
+    approve = next(
+        b["callback_data"]
+        for row in cards[0]["reply_markup"]["inline_keyboard"]
+        for b in row
+        if b["callback_data"].startswith("ed:a:")
+    )
+    await h.click(OWNER, approve, cards[0])
+    await h.run()
+    assert RU_EDIT in h.tg.sent(RU_DEST)[0]["text"]  # a human looked: the edit goes out
+    assert looks(fake) == [RU_NEWS, RU_EDIT]  # the approved edit is not asked again

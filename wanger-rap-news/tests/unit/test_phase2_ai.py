@@ -25,6 +25,8 @@ from wanger_rapnews.ai.provider import (
     AIFailed,
     AIUnavailable,
     ClassifyOutput,
+    NoAIProvider,
+    SensitiveOutput,
     SummaryOutput,
     VerifyOutput,
 )
@@ -40,7 +42,13 @@ from wanger_rapnews.config.models import (
 from wanger_rapnews.enums import Mode, Reliability, SourceScope, Verification
 from wanger_rapnews.processing.classify import Classification, Classifier
 from wanger_rapnews.processing.relevance import RelevanceFilter
-from wanger_rapnews.processing.transform import AI_BLOCKED, AI_BUDGET, Transformer
+from wanger_rapnews.processing.transform import (
+    AI_BLOCKED,
+    AI_BUDGET,
+    SENSITIVE_AI,
+    SENSITIVE_UNCHECKED,
+    Transformer,
+)
 from wanger_rapnews.processing.verification import cap_for, decide
 from wanger_rapnews.storage.db import Database
 from wanger_rapnews.storage.models import AIRun
@@ -533,3 +541,68 @@ async def test_admin_terms_override_and_switch_off(sqlite_db: Database, cfg: App
 )
 def test_postcheck_translations(source: str, output: str, problems: list[str]) -> None:
     assert postcheck(source, output).problems == problems
+
+
+# ------------------------------------------------------------------ D-54: the AI's look at a post
+
+
+async def test_which_posts_the_ai_looks_at(sqlite_db: Database) -> None:
+    service = AIService(FakeAIProvider(), AIConfig(), sqlite_db, FakeClock(), sleep=no_sleep)
+    default = Transformer(service, AIConfig())  # ai.sensitive_check: non_persian
+    assert default.needs_sensitive_check("ru", "Новый трек") is True
+    assert default.needs_sensitive_check(None, "Новый трек") is True  # not known as Persian
+    assert default.needs_sensitive_check("fa", "آلبوم تازه") is False  # the keyword lists
+    assert default.needs_sensitive_check("ru", "  ") is False  # nothing to look at
+    always = Transformer(service, AIConfig(sensitive_check="always"))
+    assert always.needs_sensitive_check("fa", "آلبوم تازه") is True
+    off = Transformer(service, AIConfig(sensitive_check="off"))
+    assert off.needs_sensitive_check("ru", "Новый трек") is False
+    none = AIService(NoAIProvider(), AIConfig(), sqlite_db, FakeClock(), sleep=no_sleep)
+    assert Transformer(none, AIConfig()).needs_sensitive_check("ru", "Новый трек") is False
+
+
+async def test_the_ais_look_says_sensitive_or_not(sqlite_db: Database) -> None:
+    fake = FakeAIProvider()
+    service = AIService(fake, AIConfig(), sqlite_db, FakeClock(), sleep=no_sleep)
+    transformer = Transformer(service, AIConfig())
+    assert await transformer.sensitive_check(post_id=None, text="Новый трек") == (
+        [],
+        {"sensitive": False, "topics": [], "reason": ""},
+    )
+    fake.outputs["detect_sensitive_content"] = SensitiveOutput(
+        sensitive=True, topics=["a" * 60] * 9, reason="r" * 300
+    )
+    reasons, info = await transformer.sensitive_check(post_id=None, text="Новый трек")
+    assert reasons == [SENSITIVE_AI]
+    assert info["topics"] == ["a" * 40] * 5 and len(info["reason"]) == 200  # bounded record
+    async with sqlite_db.tx() as repos:
+        runs = (await repos.session.scalars(sa.select(AIRun))).all()
+    assert [r.operation for r in runs] == ["detect_sensitive_content"] * 2  # audited (D-24)
+
+
+@pytest.mark.parametrize(
+    ("error", "why"),
+    [
+        (AIFailed("bad answer"), "failed"),
+        (AIBlocked("safety"), "blocked"),
+        (AIUnavailable("down"), "unavailable"),
+    ],
+)
+async def test_an_unanswered_look_is_a_human_look(
+    sqlite_db: Database, error: Exception, why: str
+) -> None:
+    fake = FakeAIProvider(errors={"detect_sensitive_content": error})
+    service = AIService(fake, AIConfig(), sqlite_db, FakeClock(), sleep=no_sleep)
+    reasons, info = await Transformer(service, AIConfig()).sensitive_check(
+        post_id=None, text="Новый трек"
+    )
+    assert reasons == [SENSITIVE_UNCHECKED] and info == {"unchecked": why}
+
+
+async def test_no_budget_left_is_a_human_look(sqlite_db: Database) -> None:
+    fake = FakeAIProvider()
+    cfg = AIConfig(max_calls_per_day=0)
+    service = AIService(fake, cfg, sqlite_db, FakeClock(), sleep=no_sleep)
+    reasons, info = await Transformer(service, cfg).sensitive_check(post_id=None, text="Трек")
+    assert reasons == [SENSITIVE_UNCHECKED] and info == {"unchecked": "budget"}
+    assert fake.calls == []

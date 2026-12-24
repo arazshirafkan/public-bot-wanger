@@ -130,6 +130,23 @@ class EditService:
                     reasons=post.pending_edit["reasons"],
                 )
                 return "pending_review"
+        if not approved and self._transformer.needs_sensitive_check(classification.language, text):
+            # D-54: an edit the keyword lists may not cover (not in Persian): the AI looks too
+            found, info = await self._transformer.sensitive_check(post_id=post_id, text=text)
+            if found:
+                async with self._db.tx() as repos:
+                    post = await repos.posts.get_for_update(post_id)
+                    if post is None or post.content_version != version:
+                        return "stale"
+                    post.pending_edit = {
+                        "version": version,
+                        "reasons": found,
+                        "created_at": now.isoformat(),
+                        "sensitive_check": info,
+                    }
+                    post.updated_at = now
+                    await repos.logs.add("edit_pending_review", now, post_id=post_id, reasons=found)
+                return "pending_review"
         if mode.uses_ai:
             result = await self._transformer.run(
                 post_id=post_id,

@@ -21,6 +21,7 @@ Telegram ──getUpdates (polling) or POST /telegram/webhook (secret_token)─�
                                                                          ▼
      process job: normalize → exact / near dedup → rule classification → transform by mode
                   (COPY: no AI) → review gate ──(sensitive, require_review, AI failed …)──▶ admins
+                  (a post not in Persian: also the AI's sensitivity look, D-54)
                                                                          ▼
      publish job: plan (sendMessage / send<Media> / sendMediaGroup by file_id) → pacing → claim →
                   send → record (published_posts, bot_messages, system_logs)

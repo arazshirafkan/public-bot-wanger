@@ -62,7 +62,9 @@ docker compose up -d --build && curl http://127.0.0.1:8080/health
 - Telegram HTML only through `core/telegram_html.py` / `publishing/`; limits counted in UTF-16
   after entity parsing; attribution and CTA always whole (`publishing/fit.py`).
 - Sensitive topics: a minimum list is built into `processing/classify.py` (YAML can add, never
-  remove). A sensitive post or edit always waits for a human.
+  remove). A sensitive post or edit always waits for a human. A post or edit not in Persian also
+  gets the AI's look (D-54, `Transformer.sensitive_check`, `ai.sensitive_check`): «sensitive» or no
+  answer → a human; without an AI provider the keyword lists alone, as before.
 - AI: only through `AIProvider`; Pydantic-validated output; versioned prompt files; every call an
   `ai_runs` row; the deterministic post-check sends invented facts to review. No AI text in COPY (D-31:
   embeddings and facts are analysis and read COPY posts too; what is published is the source's text).

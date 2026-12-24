@@ -212,6 +212,13 @@ class Pipeline:
             classification=classification,
             transformed=transformed,
         )
+        ai_sensitive: dict[str, Any] | None = None
+        if not reasons and self._transformer.needs_sensitive_check(classification.language, text):
+            # D-54: a post the keyword lists may not cover (not in Persian): the AI looks too
+            found, ai_sensitive = await self._transformer.sensitive_check(
+                post_id=post_id, text=text
+            )
+            reasons.extend(found)
         now = self._clock.now()
         async with self._db.tx() as repos:
             post = await repos.posts.get_for_update(post_id)
@@ -225,6 +232,15 @@ class Pipeline:
             post.mode_used = (transformed.mode_used if transformed.text else Mode.COPY).value
             post.verification = transformed.verification.value if transformed.verification else None
             post.ai_output = transformed.ai_output
+            if ai_sensitive is not None:  # D-54: what the AI's look found, for the record
+                post.ai_output = {**(transformed.ai_output or {}), "sensitive_check": ai_sensitive}
+                await repos.logs.add(
+                    "sensitive_checked",
+                    now,
+                    post_id=post.id,
+                    sensitive=ai_sensitive.get("sensitive"),
+                    unchecked=ai_sensitive.get("unchecked"),
+                )
             post.scores = transformed.scores
             post.processed_at = now
             post.updated_at = now

@@ -235,7 +235,8 @@ class AIConfig(_Strict):
     #: an article that met an exhausted budget is looked at again after this long
     budget_retry_minutes: float = Field(30, gt=0)
     #: AI check for sensitive topics (golden rule 8) besides the keyword rules: for sources that
-    #: are not in Persian (the keyword lists are mostly Persian), always, or never
+    #: are not in Persian (the keyword lists are mostly Persian), always, or never — site
+    #: articles (D-25), channel posts and their edits (D-54)
     sensitive_check: Literal["non_persian", "always", "off"] = "non_persian"
     #: planning only (the free tier costs nothing): USD per million tokens
     price_input_per_million: float = Field(0.30, ge=0)
