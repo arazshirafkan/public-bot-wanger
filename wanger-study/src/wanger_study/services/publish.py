@@ -38,10 +38,16 @@ from wanger_study.domain.enums import (
     PublishMode,
     Stage,
 )
-from wanger_study.domain.freshness import too_old
+from wanger_study.domain.opportunities import Relation
 from wanger_study.ports import BotApi, RateLimiter
 from wanger_study.services.context import RunContext
-from wanger_study.services.ingest import deadline_passed
+from wanger_study.services.opportunities import (
+    OpportunityService,
+    closed_as,
+    corrects_itself,
+    is_correction,
+    over,
+)
 from wanger_study.services.posts import PostBuilder
 
 PREVIEW_CHAT = "preview"
@@ -126,11 +132,19 @@ class PublishReport:
 
 
 class PublishService:
-    def __init__(self, config: AppConfig, bot: BotApi | None, limiter: RateLimiter) -> None:
+    def __init__(
+        self,
+        config: AppConfig,
+        bot: BotApi | None,
+        limiter: RateLimiter,
+        posts: PostBuilder,
+        opportunities: OpportunityService,
+    ) -> None:
         self._cfg = config
         self._bot = bot
         self._limiter = limiter
-        self._posts = PostBuilder(config)
+        self._posts = posts
+        self._opportunities = opportunities
 
     # ---------------------------------------------------------------- setup checks
     async def check_channel(self, target: Target) -> None:
@@ -188,20 +202,23 @@ class PublishService:
                 await repos.commit()
                 continue
             deadlines = await repos.deadlines.current(article.id)
-            blocked = self._blocked(article, deadlines, ctx.now())
+            blocked = self._blocked(article, deadlines, ctx.now()) or await self._disputed(
+                repos, article
+            )
             if blocked is not None:
                 status, reason = blocked
+                if status is ArticleStatus.EXPIRED:
+                    status = closed_as(article, status)
                 await repos.articles.set_status(article, status, ctx.now(), reason)
                 await repos.jobs.finish(job, JobStatus.SKIPPED, ctx.now(), error=reason)
                 await repos.commit()
-                if status is ArticleStatus.EXPIRED:
-                    report.expired += 1
-                else:
+                if status is ArticleStatus.HELD:
                     report.held += 1
+                else:
+                    report.expired += 1
                 continue
             handled += 1
-            summary = await repos.summaries.get(article.summary_id)
-            text = self._posts.render(article, deadlines, summary, ctx.now())
+            text = await self._posts.of(repos, article, ctx.now())
             if target.mode is PublishMode.DRY_RUN:
                 await self._preview(repos, ctx, job, article, channel, text, report)
                 continue
@@ -218,12 +235,13 @@ class PublishService:
         pipeline = self._cfg.pipeline
         approved = article.approved_by is not None
         limit = (
-            pipeline.review.max_wait_hours if approved else pipeline.publish.max_article_age_hours
+            pipeline.review.max_wait_hours
+            if approved or is_correction(article)
+            else pipeline.publish.max_article_age_hours
         )
-        if too_old(article.effective_at, now, limit):
-            return ArticleStatus.EXPIRED, "too old to publish"
-        if deadline_passed(article.category, deadlines, now):
-            return ArticleStatus.EXPIRED, "the deadline has passed"
+        reason = over(article, deadlines, now, limit)
+        if reason is not None:
+            return ArticleStatus.EXPIRED, reason
         if approved:
             return None
         category = self._cfg.categories.get(article.category)
@@ -234,6 +252,17 @@ class PublishService:
             return ArticleStatus.HELD, "unofficial_source"
         if deadlines.unclear:
             return ArticleStatus.HELD, "unclear deadline"
+        return None
+
+    async def _disputed(
+        self, repos: Repositories, article: Article
+    ) -> tuple[ArticleStatus, str] | None:
+        """Another official source, still waiting for the owner, names another deadline."""
+        if article.approved_by is not None or corrects_itself(article):
+            return None
+        for other in await self._opportunities.evidence(repos, article):
+            if other.waiting and other.source.is_official and other.relation is Relation.DIFFERENT:
+                return ArticleStatus.HELD, f"deadline_conflict:#{other.article_id}"
         return None
 
     async def _preview(
@@ -247,9 +276,18 @@ class PublishService:
         report: PublishReport,
     ) -> None:
         now = ctx.now()
+        if corrects_itself(article):  # shown only: the real one must still go out
+            await repos.jobs.finish(
+                job, JobStatus.PENDING, now, retry_at=now + timedelta(minutes=1)
+            )
+            await repos.commit()
+            ctx.out(f"=== [dry-run] correction of #{article.id}\n{text}\n")
+            report.previewed += 1
+            return
         post = await repos.posts.claim(
             article_id=article.id,
             channel_id=channel.id,
+            revision=article.revision,
             run_id=ctx.run_id,
             now=now,
             max_attempts=self._cfg.pipeline.publish.max_attempts,
@@ -276,7 +314,7 @@ class PublishService:
         channel: Channel,
     ) -> None:
         """The slot is taken (sent, uncertain, previewed or claimed elsewhere): never resend."""
-        existing = await repos.posts.get(idempotency_key(article.id, channel.id))
+        existing = await repos.posts.get(idempotency_key(article.id, channel.id, article.revision))
         status = {
             PostStatus.SENT.value: ArticleStatus.PUBLISHED,
             PostStatus.UNCERTAIN.value: ArticleStatus.UNCERTAIN,
@@ -304,6 +342,7 @@ class PublishService:
         post = await repos.posts.claim(
             article_id=article.id,
             channel_id=channel.id,
+            revision=article.revision,
             run_id=ctx.run_id,
             now=ctx.now(),
             max_attempts=cfg.max_attempts,
@@ -311,11 +350,15 @@ class PublishService:
         if post is None:
             await self._already(repos, ctx, job, article, channel)
             return False
+        reply_to = None
+        if article.reply_to_id is not None:
+            earlier = await repos.posts.last_shown(article.reply_to_id, channel.id)
+            reply_to = earlier.message_ids[0] if earlier and earlier.message_ids else None
         await repos.commit()  # the claim is durable BEFORE anything is sent
 
         try:
             await self._limiter.wait(f"chat:{target.key}")
-            message_ids = await self._send(target, text)
+            message_ids = await self._send(target, text, reply_to)
         except TelegramRateLimited as exc:
             await self._failed(repos, ctx, post, job, article, exc, count_attempt=False)
             report.errors.append(f"rate limited {exc.retry_after}s")
@@ -357,7 +400,7 @@ class PublishService:
         report.sent += 1
         return False
 
-    async def _send(self, target: Target, text: str) -> list[int]:
+    async def _send(self, target: Target, text: str, reply_to: int | None) -> list[int]:
         assert self._bot is not None
         assert target.chat is not None
         ids: list[int] = []
@@ -372,6 +415,11 @@ class PublishService:
             }
             if ids:
                 payload["reply_parameters"] = {"message_id": ids[0]}
+            elif reply_to is not None:  # a deleted post must not stop its correction
+                payload["reply_parameters"] = {
+                    "message_id": reply_to,
+                    "allow_sending_without_reply": True,
+                }
             try:
                 result = await self._bot.call("sendMessage", payload)
             except TelegramNotSent as exc:

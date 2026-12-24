@@ -2,7 +2,7 @@
 
 taxonomy_terms, sources, source_health, channels, articles, deadlines, published_posts,
 processing_jobs, system_logs, settings (Phase 1); ai_runs, summaries, review_requests,
-telegram_updates (Phase 2). Later phases (opportunities, reminders, users …) add
+telegram_updates (Phase 2); opportunities (Phase 3). Later phases (reminders, users …) add
 their own tables and columns in their own migrations (PLAN.md), never before they are used.
 """
 
@@ -139,11 +139,29 @@ class Article(Base):
     #: the owner (or an admin) released exactly this version of the item
     approved_by: Mapped[int | None] = mapped_column(sa.BigInteger)
     approved_at: Mapped[datetime | None] = mapped_column()
+    opportunity_id: Mapped[int | None] = mapped_column(sa.BigInteger, index=True)
+    #: the item whose post this one answers; its own id: a correction of its own post
+    reply_to_id: Mapped[int | None] = mapped_column(sa.BigInteger)
+    reply_kind: Mapped[str | None] = mapped_column(sa.String(16))
+    #: when the source changed the deadline: the age of a correction counts from here
+    changed_at: Mapped[datetime | None] = mapped_column()
+    #: 0: the post itself; 1, 2 …: its corrections
+    revision: Mapped[int] = mapped_column(sa.Integer, server_default="0")
     duplicate_of_id: Mapped[int | None] = mapped_column(sa.BigInteger, index=True)
     dedup_level: Mapped[str | None] = mapped_column(sa.String(8))
     dedup_score: Mapped[float | None] = mapped_column(sa.Float)
     created_at: Mapped[datetime] = mapped_column(server_default=_now)
     updated_at: Mapped[datetime] = mapped_column(server_default=_now)
+
+
+class Opportunity(Base):
+    """One scholarship or call; every item about it points here (``articles.opportunity_id``)."""
+
+    __tablename__ = "opportunities"
+    id: Mapped[int] = mapped_column(BigId, primary_key=True, autoincrement=True)
+    name: Mapped[str] = mapped_column(sa.Text)  # the first item's headline
+    category: Mapped[str] = mapped_column(sa.String(32))
+    created_at: Mapped[datetime] = mapped_column()
 
 
 class ArticleDeadline(Base):
@@ -176,17 +194,18 @@ class ArticleDeadline(Base):
 
 
 class PublishedPost(Base):
-    """One row per (article, channel): the unique keys make a double post impossible."""
+    """One row per (article, channel, revision): the unique keys make a double post impossible."""
 
     __tablename__ = "published_posts"
     __table_args__ = (
-        sa.UniqueConstraint("article_id", "channel_id"),
+        sa.UniqueConstraint("article_id", "channel_id", "revision"),
         sa.Index("ix_published_posts_status_claimed_at", "status", "claimed_at"),
     )
     id: Mapped[int] = mapped_column(BigId, primary_key=True, autoincrement=True)
     idempotency_key: Mapped[str] = mapped_column(sa.String(200), unique=True)
     article_id: Mapped[int | None] = mapped_column(sa.BigInteger, sa.ForeignKey("articles.id"))
     channel_id: Mapped[int] = mapped_column(sa.BigInteger, sa.ForeignKey("channels.id"))
+    revision: Mapped[int] = mapped_column(sa.Integer, server_default="0")
     status: Mapped[str] = mapped_column(sa.String(16))
     message_ids: Mapped[list[int]] = mapped_column(JSONType, default=list)
     text: Mapped[str | None] = mapped_column(sa.Text)

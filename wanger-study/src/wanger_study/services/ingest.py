@@ -21,14 +21,15 @@ from wanger_study.db.tables import Article, SourceHealth
 from wanger_study.domain.article import ArticleDraft, Rejected, check_draft
 from wanger_study.domain.classify import Classification, StudyClassifier, Texts
 from wanger_study.domain.deadlines import DeadlineReader, DeadlineSet
-from wanger_study.domain.enums import VISA_CATEGORY, ArticleStatus, JobStatus, Stage, Transport
-from wanger_study.domain.freshness import on_ingest
+from wanger_study.domain.enums import ArticleStatus, JobStatus, Stage, Transport
+from wanger_study.domain.freshness import deadline_passed, on_ingest
 from wanger_study.domain.normalize import entry_to_draft, url_policy
 from wanger_study.domain.screening import Screener, Screening, Verdict
 from wanger_study.ports import FeedFetcher
 from wanger_study.services.context import RunContext
 from wanger_study.services.dedup import DedupService
 from wanger_study.services.health import may_attempt, record_failure, record_success
+from wanger_study.services.opportunities import Decision, OpportunityService
 
 log = logging.getLogger("wanger_study.ingest")
 
@@ -94,11 +95,6 @@ VERDICT_STATUS = {
 }
 
 
-def deadline_passed(category: str | None, deadlines: DeadlineSet, now: datetime) -> bool:
-    """An opportunity whose every deadline is over. A visa rule is news after its date as well."""
-    return category != VISA_CATEGORY and deadlines.expired(now)
-
-
 class IngestService:
     def __init__(
         self,
@@ -106,11 +102,13 @@ class IngestService:
         fetcher: FeedFetcher,
         robots: RobotsChecker | None,
         dedup: DedupService,
+        opportunities: OpportunityService,
     ) -> None:
         self._cfg = config
         self._fetcher = fetcher
         self._robots = robots
         self._dedup = dedup
+        self._opportunities = opportunities
         self._policy = url_policy(config.pipeline.dedup)
         self.classifier = StudyClassifier(config)
         self.deadlines = DeadlineReader(config.deadlines)
@@ -321,22 +319,23 @@ class IngestService:
         for draft in sorted(unique.values(), key=lambda d: d.effective_time):
             status, reason = statuses[draft.external_id]
             found = assessed[draft.external_id]
-            key = found.deadlines.signature
             hit = await self._dedup.check(repos, draft)
-            changed: int | None = None
-            if status in (ArticleStatus.NEW, ArticleStatus.HELD):
-                if hit is not None and key and key != hit.deadline_key:
-                    changed, hit = hit.original_id, None
-                elif hit is None:
-                    changed = self._dedup.other_deadline(draft, key)
-            if changed is not None:  # never a second post, never silently dropped: the owner
-                status, reason = (
-                    ArticleStatus.HELD,
-                    _reasons(f"deadline_changed:#{changed}", reason),
-                )
-            article = await repos.articles.insert(draft, status, now, reason=_cut(reason))
+            lead = hit.original_id if hit is not None else None
+            if lead is None and status in (ArticleStatus.NEW, ArticleStatus.HELD):
+                lead = self._dedup.other_deadline(draft, found.deadlines.signature)
+            decision = await self._opportunities.decide(
+                repos,
+                source,
+                Decision(status, reason, hit),
+                self._opportunities.identity(draft.title_key, found.cls),
+                found.deadlines,
+                lead,
+            )
+            status, hit = decision.status, decision.hit
+            article = await repos.articles.insert(draft, status, now, reason=_cut(decision.reason))
             found.apply(article)
             await repos.deadlines.replace(article, found.deadlines, now)
+            await self._opportunities.apply(repos, article, decision, now)
             if hit is not None:
                 await repos.articles.mark_duplicate(
                     article, hit.original_id, hit.level, hit.kind, now, hit.score
@@ -367,9 +366,8 @@ class IngestService:
     ) -> None:
         """The source edited an entry we know. Only a changed deadline matters.
 
-        Waiting (or expired) items go to the owner: an earlier approval, Persian text or card was
-        for the old version and no longer counts. A post that is already out stays as it is and
-        the change is recorded; the correction reply is Phase 3.
+        A waiting item goes to the owner: an earlier approval, Persian text or card was for the old
+        version. A post that is out gets a correction in reply (services/opportunities.py).
         """
         if draft.content_hash == article.hash:
             return
@@ -386,21 +384,10 @@ class IngestService:
         article.simhash = draft.simhash
         article.token_count = draft.token_count
         article.title_key = draft.title_key
-        status = ArticleStatus(article.status)
-        if status in WAITING:
-            article.summary_id = None
-            article.approved_by = article.approved_at = None
-            await repos.jobs.drop(article.id, [Stage.AI, Stage.PUBLISH])
-            await repos.articles.set_status(
-                article,
-                ArticleStatus.HELD,
-                now,
-                _reasons("deadline_changed", found.screening.text),
-            )
-        elif status in ON_CHANNEL:
-            await repos.articles.set_status(
-                article, status, now, "deadline_changed after posting: correction due"
-            )
+        status = article.status
+        done = await self._opportunities.changed(
+            repos, article, source, found.deadlines, found.screening.text or None, now
+        )
         report.counts["deadline_changed"] = report.counts.get("deadline_changed", 0) + 1
         await ctx.event(
             repos,
@@ -408,28 +395,11 @@ class IngestService:
             "deadline_changed",
             source=source.id,
             article=article.id,
-            status=status.value,
+            status=status,
+            done=done,
             before=before[:200],
             after=found.deadlines.signature[:200],
         )
-
-
-#: a changed deadline sends these to the owner
-WAITING = frozenset(
-    {
-        ArticleStatus.NEW,
-        ArticleStatus.AI_PENDING,
-        ArticleStatus.QUEUED,
-        ArticleStatus.HELD,
-        ArticleStatus.EXPIRED,
-    }
-)
-#: people have seen (or may have seen) the old deadline
-ON_CHANNEL = frozenset({ArticleStatus.PUBLISHED, ArticleStatus.UNCERTAIN})
-
-
-def _reasons(first: str, rest: str | None) -> str:
-    return "; ".join(part for part in (first, rest) if part)
 
 
 def _cut(reason: str | None) -> str | None:

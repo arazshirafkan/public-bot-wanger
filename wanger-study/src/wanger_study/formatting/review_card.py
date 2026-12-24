@@ -28,6 +28,7 @@ class ReviewCard:
     original_title: str
     original_url: str
     deadlines: Sequence[str]  # the source's own sentences about the deadline
+    others: Sequence[str] = ()  # what other sources say about the same opportunity
 
 
 def _strip_tags(markup: str) -> str:
@@ -46,6 +47,9 @@ def render_review_card(card: ReviewCard) -> str:
     if card.deadlines:
         lines = "\n".join(f"«{esc(truncate(d, 160))}»" for d in card.deadlines[:MAX_DATES])
         blocks.append(f"⏰ <b>جملهٔ منبع دربارهٔ ددلاین</b>\n{lines}")
+    if card.others:
+        lines = "\n".join(f"• {esc(truncate(o, 160))}" for o in card.others[:MAX_DATES])
+        blocks.append(f"🔎 <b>منابع دیگرِ همین فرصت</b>\n{lines}")
     preview = card.preview
     if utf16_len(preview) > PREVIEW_CHARS:
         preview = esc(truncate(_strip_tags(preview), PREVIEW_CHARS))

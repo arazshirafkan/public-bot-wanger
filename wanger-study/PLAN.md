@@ -5,8 +5,8 @@
 | Phase | Scope | Status |
 |---|---|---|
 | 1 | Skeleton, database, tested sources, normalization, classification, deadlines by rules, dedup, the **test** channel, CLI, workflow with the database gate, deploy files (profile off), tests | ✅ built (2026-12-24) |
-| 2 | Gemini free tier with a daily budget, Persian summary, guard for numbers, dates and conditions, review cards and the owner's panel | ✅ built (2026-12-24), waiting for the owner's review |
-| 3 | One opportunity from several items, several sources, contradictions, changed deadlines, correction posts | ⏳ |
+| 2 | Gemini free tier with a daily budget, Persian summary, guard for numbers, dates and conditions, review cards and the owner's panel | ✅ built (2026-12-24) |
+| 3 | One opportunity from several items, several sources, contradictions, changed deadlines, correction posts | ✅ built (2026-12-24), waiting for the owner's review |
 | 4 | Deadline calendar, reminders 30, 7 and 1 days before in the channel, weekly report | ⏳ |
 | 5 | Users in private chat: search by country, level and field, saved opportunities, personal reminders, full deletion of a user's data; mandatory membership (at most 10 channels, managed only by the owner in private) and broadcast | ⏳ |
 | 6 | More languages, the mother bot, the shared core if it is ready | ⏳ |
@@ -29,6 +29,21 @@
 - **Owner:** cards (approve, publish now, edit, reject), `/panel` and commands, pause and resume.
 - **Database:** Alembic `0002`: `ai_runs`, `summaries`, `review_requests`, `telegram_updates`.
 
+## Phase 3 — what is built
+
+- **One opportunity:** `opportunities` and `articles.opportunity_id`, matched by name, kind, year, country and level.
+- **Several sources:** official replaces or confirms a report; «تأییدشده» when an official source states the
+  same dates; contradictions reach the owner with what each source says.
+- **Corrections:** short posts written by the bot, in reply to the post they correct; one per change.
+- **Database:** Alembic `0003`: `opportunities`, reply and revision columns.
+
+## Known limits of Phase 3
+
+- Matching reads headlines only. A call without a name of its own ("Applications are open") or with a
+  translated name is not joined to others; it is then a second card or post, never a wrong merge.
+- An item is re-read only while it stays in the feed: a change made later on the page is not seen.
+- Few official sources overlap today, so contradictions will be rare until more sources are active.
+
 ## Known limits of Phase 2
 
 - **Not yet run with a real Gemini key or a real bot:** the tests use fakes. `ai-check` and the first days in
@@ -45,7 +60,6 @@
 - **No active official source for the Netherlands, Türkiye, Australia, IELTS, TOEFL, PTE and GRE:** no feed,
   or refused (`docs/SOURCES_CHECK.md`). DAAD is unavailable since an incident on 17 December 2026.
 - Only the feed's text is read, not the page: «در منبع ذکر نشده» means "not in the feed".
-- A changed deadline is recorded but not corrected in public.
 - An institution's news gets the institution's country (ADR-S11): a German university's scholarship for a
   stay in a third country would be shown under Germany.
 - The rules read words, not meaning: some items are held or dropped without need, and an unforeseen
@@ -54,7 +68,7 @@
 ## TODO
 
 - Main channel: opens on the owner's order; then a checked Persian text becomes mandatory (ADR-S20).
-- Phase 3: use `deadlines.superseded_at` and "correction due" for the reply; `owner_group` = one source.
+- Phase 4: the calendar reads `opportunities` and the current `deadlines`.
 - Next sources: DAAD when it is back; public pages or APIs for NL, TR, AU and the tests (transport
   `page`: terms and robots.txt first).
 - When the shared core is in `main`, replace `core/`.

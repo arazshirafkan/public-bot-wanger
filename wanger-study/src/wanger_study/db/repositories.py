@@ -19,6 +19,7 @@ from wanger_study.db.tables import (
     Article,
     ArticleDeadline,
     Channel,
+    Opportunity,
     ProcessingJob,
     PublishedPost,
     ReviewRequest,
@@ -39,6 +40,7 @@ from wanger_study.domain.enums import (
     DedupLevel,
     JobStatus,
     PostStatus,
+    ReplyKind,
     Stage,
 )
 
@@ -433,6 +435,8 @@ class ArticleRepo:
             .where(
                 Article.status == ArticleStatus.HELD.value,
                 Article.summary_id.is_(None),
+                # the bot writes a correction itself
+                Article.reply_kind.is_distinct_from(ReplyKind.DEADLINE.value),
                 ~job.exists(),
             )
             .order_by(Article.id)
@@ -466,6 +470,15 @@ class ArticleRepo:
             now,
             f"{level.value}/{kind} duplicate of #{original_id}",
         )
+
+    async def supersede(self, article: Article, by_id: int, now: datetime) -> None:
+        """An official item takes the place of this one, and of its copies: chains never form."""
+        await self.s.execute(
+            sa.update(Article)
+            .where(Article.duplicate_of_id == article.id)
+            .values(duplicate_of_id=by_id)
+        )
+        await self.mark_duplicate(article, by_id, DedupLevel.EVENT, "official", now)
 
     async def status_counts(self) -> dict[str, int]:
         stmt = sa.select(Article.status, sa.func.count()).group_by(Article.status)
@@ -520,7 +533,20 @@ class DeadlineRepo:
         return list((await self.s.scalars(stmt)).all())
 
     async def current(self, article_id: int) -> DeadlineSet:
-        rows = [r for r in await self.history(article_id) if r.superseded_at is None]
+        return self._set([r for r in await self.history(article_id) if r.superseded_at is None])
+
+    async def at(self, article_id: int, moment: datetime) -> DeadlineSet:
+        """What the item said at that moment (what a post told its readers)."""
+        return self._set(
+            [
+                r
+                for r in await self.history(article_id)
+                if r.created_at <= moment and (r.superseded_at is None or r.superseded_at > moment)
+            ]
+        )
+
+    @staticmethod
+    def _set(rows: list[ArticleDeadline]) -> DeadlineSet:
         return DeadlineSet(
             [
                 Deadline(
@@ -541,8 +567,38 @@ class DeadlineRepo:
         )
 
 
-def idempotency_key(article_id: int, channel_id: int) -> str:
-    return f"article:{article_id}:channel:{channel_id}"
+def idempotency_key(article_id: int, channel_id: int, revision: int = 0) -> str:
+    key = f"article:{article_id}:channel:{channel_id}"
+    return f"{key}:revision:{revision}" if revision else key
+
+
+class OpportunityRepo:
+    def __init__(self, session: AsyncSession) -> None:
+        self.s = session
+
+    async def add(self, name: str, category: str, now: datetime) -> Opportunity:
+        row = Opportunity(name=name, category=category, created_at=now)
+        self.s.add(row)
+        await self.s.flush()
+        return row
+
+    async def candidates(self, since: datetime, limit: int) -> list[Article]:
+        """Recent items that belong to an opportunity, newest first."""
+        stmt = (
+            sa.select(Article)
+            .where(Article.opportunity_id.is_not(None), Article.fetched_at >= since)
+            .order_by(Article.id.desc())
+            .limit(limit)
+        )
+        return list((await self.s.scalars(stmt)).all())
+
+    async def members(self, opportunity_id: int | None) -> list[Article]:
+        if opportunity_id is None:
+            return []
+        stmt = (
+            sa.select(Article).where(Article.opportunity_id == opportunity_id).order_by(Article.id)
+        )
+        return list((await self.s.scalars(stmt)).all())
 
 
 class PostRepo:
@@ -556,23 +612,45 @@ class PostRepo:
             .execution_options(populate_existing=True)
         )
 
+    async def last_shown(
+        self, article_id: int, channel_id: int | None = None
+    ) -> PublishedPost | None:
+        """The newest post of an item that people saw, or may have seen."""
+        stmt = sa.select(PublishedPost).where(
+            PublishedPost.article_id == article_id,
+            PublishedPost.status.in_([PostStatus.SENT.value, PostStatus.UNCERTAIN.value]),
+        )
+        if channel_id is not None:
+            stmt = stmt.where(PublishedPost.channel_id == channel_id)
+        return await self.s.scalar(stmt.order_by(PublishedPost.id.desc()).limit(1))
+
+    async def next_revision(self, article_id: int) -> int:
+        last = await self.s.scalar(
+            sa.select(sa.func.max(PublishedPost.revision)).where(
+                PublishedPost.article_id == article_id
+            )
+        )
+        return 0 if last is None else int(last) + 1
+
     async def claim(
         self,
         *,
         article_id: int,
         channel_id: int,
+        revision: int = 0,
         run_id: str,
         now: datetime,
         max_attempts: int,
     ) -> PublishedPost | None:
         """Atomically take the right to send. None → someone else holds it, or it is done."""
-        key = idempotency_key(article_id, channel_id)
+        key = idempotency_key(article_id, channel_id, revision)
         stmt = (
             _insert(self.s, PublishedPost)
             .values(
                 idempotency_key=key,
                 article_id=article_id,
                 channel_id=channel_id,
+                revision=revision,
                 status=PostStatus.CLAIMED.value,
                 message_ids=[],
                 attempts=1,
@@ -992,6 +1070,7 @@ class Repositories:
         self.channels = ChannelRepo(session)
         self.articles = ArticleRepo(session)
         self.deadlines = DeadlineRepo(session)
+        self.opportunities = OpportunityRepo(session)
         self.posts = PostRepo(session)
         self.jobs = JobRepo(session)
         self.logs = LogRepo(session)

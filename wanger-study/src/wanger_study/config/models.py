@@ -313,6 +313,20 @@ class GuardFile(StrictModel):
 
 
 # --------------------------------------------------------------------------------------------
+# opportunities.yaml
+# --------------------------------------------------------------------------------------------
+
+
+class OpportunitiesFile(StrictModel):
+    version: int = 1
+    kinds: dict[str, list[str]]
+    generic: Words
+    window_days: int = Field(default=200, ge=1)
+    max_candidates: int = Field(default=5000, ge=10)
+    max_round_gap_days: int = Field(default=150, ge=1)
+
+
+# --------------------------------------------------------------------------------------------
 # pipeline.yaml
 # --------------------------------------------------------------------------------------------
 
@@ -424,6 +438,7 @@ class AppConfig(StrictModel):
     facts: FactsFile
     editorial: EditorialFile
     guard: GuardFile
+    opportunities: OpportunitiesFile
     pipeline: PipelineConfig
 
     @model_validator(mode="after")

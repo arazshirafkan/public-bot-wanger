@@ -24,7 +24,7 @@ Article statuses: `baseline`, `stale`, `throttled`, `duplicate`, `rejected`, `he
 
 `deadlines` keeps every deadline as the source states it: verbatim words, the sentence, year/month/day,
 time, zone as written, offset, and the exact UTC moment when all of that is clear. A replaced deadline
-stays with `superseded_at`: Phase 3's correction reply needs what the old post said.
+stays with `superseded_at`: the correction shows what the old post said.
 
 ## Decisions
 
@@ -51,7 +51,7 @@ stays with `superseded_at`: Phase 3's correction reply needs what the old post s
   Iranians or Afghans first. The feed's own summary is shown only when the licence allows it (`excerpt`).
 - **ADR-S08 — A changed deadline.** The same entry with a new deadline, or the same headline (dates
   aside) with another one, is held. If the old one is already posted, the change is logged and marked
-  "correction due"; the reply itself is Phase 3.
+  corrected in reply (ADR-S23).
 - **ADR-S09 — Visa words anywhere.** Not only visa news: a scholarship whose text mentions a visa is
   held as well. It costs some false holds. The rule is checked in the configuration (the category must
   exist, come first and need approval), at screening and at the last gate.
@@ -81,3 +81,17 @@ stays with `superseded_at`: Phase 3's correction reply needs what the old post s
 - **ADR-S20 — The main channel stays refused by the code.** Phase 2 has not seen real traffic yet. Opening
   it is the owner's order and a code change; from then on a checked Persian text is required.
 - **ADR-S21 — A stranger's message is not kept.** Only that an update arrived is stored, never its content.
+- **ADR-S22 — Opportunities are matched by rules, and only by equal names.** The name is the headline without
+  generic words, dates, countries and levels. Kind, year, country and level must not contradict, and deadlines
+  more than 150 days apart are two rounds. A name that merely contains the other is a hint for the owner when
+  the deadlines are equal. A missed match costs a card; a wrong one would hide news or correct the wrong post.
+- **ADR-S23 — What is corrected without the owner.** Only this: the same entry of the same official source
+  states a new, clear deadline, nothing else in it needs the owner, and the post is out. Everything else
+  (another entry, another source, visa news, an unclear date) waits. The text is the bot's own (before, now,
+  source), without an AI. It is sent even when the new deadline has passed: it offers nothing, it takes back a
+  wrong date.
+- **ADR-S24 — A correction is a revision.** `published_posts` is unique per (article, channel, revision), so the
+  protection against double posts covers corrections too. "Before" is what was stated when the post was
+  claimed. A refused correction leaves its item published.
+- **ADR-S25 — «تأییدشده» is computed when the post is made,** from what official sources of the same
+  opportunity state then. A confirmed report still waits for the owner: only its dates are confirmed.
