@@ -4,7 +4,8 @@ run-once [--dry-run]   one full pass: fetch → process → publish (the GitHub 
 sources list           the sources of config/sources.yaml (+ health from the database, if any)
 sources test [ids]     live-test feeds: robots.txt, fetch, parse, classify a sample (no database)
 seed                   write the taxonomy files and config/sources.yaml into the database
-held [--limit N]       what waits for the owner, and why (read-only; the review cards are Phase 2)
+held [--limit N]       what waits for the owner, and why (read-only; you decide in the bot)
+ai-check               one real Gemini call on a made-up item (key, model, quota)
 validate-config        load and validate config/*.yaml
 migrate [upgrade|downgrade] [revision]   alembic (same as `alembic upgrade head`)
 serve                  the always-on server: regular runs + heartbeat (deploy/)
@@ -303,7 +304,7 @@ async def _seed(settings: Settings, _args: argparse.Namespace) -> int:
 
 
 async def _held(settings: Settings, args: argparse.Namespace) -> int:
-    """The owner's queue, newest first. Nothing here can be approved before Phase 2."""
+    """The owner's queue, newest first. Decisions are made in the bot's private chat."""
     from wanger_study.core.db_engine import create_engine, session_factory
     from wanger_study.db.repositories import Repositories
     from wanger_study.domain.enums import ArticleStatus
@@ -344,6 +345,52 @@ def _validate_config(settings: Settings, _args: argparse.Namespace) -> int:
         f"{len(config.active_sources)}/{len(config.sources.sources)} sources active; "
         f"publish mode {settings.publish_mode.value}"
     )
+    return EXIT_OK
+
+
+AI_CHECK_ITEM = {
+    "id": "check",
+    "language": "en",
+    "source_text": "Example University opens applications for its master's scholarship\n\n"
+    "The scholarship covers full tuition and pays 900 euros per month. "
+    "Applicants need a bachelor's degree and at least IELTS 6.5.",
+}
+
+
+async def _ai_check(settings: Settings, _args: argparse.Namespace) -> int:
+    """One real ``summarize`` call on a made-up item, and the guard on its answer: do the key, the
+    model and the quota work? Nothing is stored or published. The key is never printed."""
+    import httpx
+
+    from wanger_study.ai.schemas import DraftsOutput
+    from wanger_study.core.ai.gemini import GeminiProvider
+    from wanger_study.core.ai.prompts import PromptLibrary
+    from wanger_study.core.ai.provider import AIError
+    from wanger_study.domain.guard import StudyGuard, describe
+
+    config = _load(settings)
+    if settings.gemini_api_key is None:
+        _out("✖ WANGER_STUDY_GEMINI_API_KEY is not set")
+        return EXIT_SETUP
+    ai = config.pipeline.ai
+    async with httpx.AsyncClient(timeout=ai.timeout_seconds) as http:
+        prompts = PromptLibrary.load(settings.prompts_dir)
+        provider = GeminiProvider(settings.gemini_api_key, http, ai, prompts)
+        try:
+            result = await provider.generate("summarize", [AI_CHECK_ITEM], DraftsOutput)
+        except AIError as exc:
+            _out(f"✖ AI check failed ({exc.status}): {str(exc)[:300]}")
+            return EXIT_SETUP
+    usage = result.usage
+    _out(
+        f"✔ AI works: model {usage.model}, "
+        f"{usage.input_tokens} in / {usage.output_tokens} out tokens"
+    )
+    for item in result.data.items[:1]:
+        draft = item.cleaned()
+        _out(draft.as_lines())
+        found = StudyGuard(config).check(draft, AI_CHECK_ITEM["source_text"], "en")
+        _out("guard: passed" if found.passed else "guard: " + " | ".join(describe(found)))
     return EXIT_OK
 
 
@@ -400,6 +447,7 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser("serve", help="always-on server: regular runs + heartbeat")
     sub.add_parser("health", help="is the always-on server's heartbeat fresh? (exit 0/1)")
     sub.add_parser("validate-config", help="load and validate config/*.yaml")
+    sub.add_parser("ai-check", help="one real Gemini call on a made-up item")
     sub.add_parser("db-check", help="is the database at the latest migration?")
     mig = sub.add_parser("migrate", help="alembic upgrade (default) or downgrade")
     mig.add_argument("direction", nargs="?", choices=["upgrade", "downgrade"], default="upgrade")
@@ -432,6 +480,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             return _run(_health(settings, args))
         if args.command == "validate-config":
             return _validate_config(settings, args)
+        if args.command == "ai-check":
+            return _run(_ai_check(settings, args))
         if args.command == "db-check":
             return _run(_db_check(settings, args))
         if args.command == "migrate":

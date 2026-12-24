@@ -2,8 +2,8 @@
 
 What gives way when a post is too long, in this order: the summary, the conditions, the funding,
 then the headline. The deadline, the status, the source, its link and the closing sentence never do.
-Phase 1 shows the source's own words (headline, summary, quoted funding and conditions); Phase 2
-replaces them with the checked Persian text.
+With a checked Persian text the headline, summary, funding and conditions are Persian; without one
+they are the source's own words, in quotation marks. Everything else is written by the bot.
 """
 
 from __future__ import annotations
@@ -27,7 +27,7 @@ MAX_SUMMARY_CHARS = 700
 #: fixed texts, never written or translated by an AI
 CLOSING = "ℹ️ پیش از اقدام، شرایط را در سایت رسمی بررسی کنید."
 NOT_STATED = "در منبع ذکر نشده"
-SEE_SOURCE = "در منبع آمده است (متن طولانی؛ لینک را ببینید)"
+SEE_SOURCE = "در منبع آمده است؛ لینک را ببینید"
 STATUS_OFFICIAL = "رسمی"
 STATUS_CONFIRMED = "تأییدشده"  # an unofficial report confirmed by an official source: Phase 3
 STATUS_EARLY = "گزارش اولیه"
@@ -48,6 +48,7 @@ class PostContent:
     source_name: str
     url: str
     hashtags: Sequence[str] = field(default_factory=list)
+    quoted: bool = True  # the source's own words; False: a Persian text
 
 
 def hashtag(tag: str) -> str:
@@ -114,9 +115,9 @@ def _deadline_block(deadlines: DeadlineSet, now: datetime) -> list[str]:
     return ["⏰ ددلاین‌ها:", *(f"• {line}" for line in lines)]
 
 
-def _quoted(values: Sequence[str], long: bool) -> str:
+def _facts(values: Sequence[str], long: bool, quoted: bool) -> str:
     if values:
-        return " / ".join(f"«{esc(v)}»" for v in values)
+        return " / ".join(f"«{esc(v)}»" if quoted else esc(v.rstrip(".")) for v in values)
     return SEE_SOURCE if long else NOT_STATED
 
 
@@ -132,9 +133,11 @@ def _build(post: PostContent, now: datetime) -> str:
         head.append(f"📝 {esc(post.summary)}")
     facts: list[str] = []
     if post.opportunity:
+        money = _facts(post.facts.funding, post.facts.funding_long, post.quoted)
+        rules = _facts(post.facts.conditions, post.facts.conditions_long, post.quoted)
         facts += [
-            f"💰 پوشش مالی: {_quoted(post.facts.funding, post.facts.funding_long)}",
-            f"✅ شرایط اصلی: {_quoted(post.facts.conditions, post.facts.conditions_long)}",
+            f"💰 پوشش مالی: {money}",
+            f"✅ شرایط اصلی: {rules}",
         ]
     if post.opportunity or post.deadlines.items:
         facts += _deadline_block(post.deadlines, now)

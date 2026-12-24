@@ -2,7 +2,9 @@
 
 ```
 feeds → fetch (SSRF guard, robots, 304) → parse → normalize → classify → read deadlines → screen → dedup → articles
-articles(new) → queue → publish: gate (approval, expiry) → claim → send → record → Telegram test channel
+articles(new, held) → queue → AI: summarize → guard → verify → (one rewrite) → queued | held
+held → card to the owner → approve | publish now | edit | reject (read by getUpdates at the next run)
+articles(queued) → publish: gate (approval, expiry) → claim → send → record → Telegram test channel
 ```
 
 All state is in PostgreSQL; a run is stateless and holds a lease lock, so it may be started by GitHub's
@@ -10,14 +12,15 @@ schedule, cron-job.org, a person or `serve`.
 
 | Layer | Contents |
 |---|---|
-| `core/` | copied and bot-independent: HTTP, robots, feeds, Telegram client, text, URLs, fingerprints, DB engine, heartbeat |
-| `domain/`, `formatting/` | pure study rules: categories, countries, deadlines, Jalali, facts, screening, duplicates, the post |
-| `services/` | ingest, dedup, queue, publish, coordination (lock), health, server heartbeat |
+| `core/` | copied and bot-independent: HTTP, robots, feeds, Gemini, prompts, daily quota, Telegram client, text, URLs, fingerprints, DB engine, heartbeat |
+| `domain/`, `formatting/` | pure study rules: categories, countries, deadlines, Jalali, facts, screening, duplicates, the Persian draft, the guard, the post, the card |
+| `ai/` | the answers each AI operation must give |
+| `services/` | inbox, commands, ingest, dedup, queue, AI stage, review, posts, publish, coordination (lock), health, server heartbeat |
 | `db/` | tables, repositories (the only SQL) |
 | `runtime.py`, `cli.py`, `serve.py` | composition root and entrypoints |
 
 Article statuses: `baseline`, `stale`, `throttled`, `duplicate`, `rejected`, `held`, `expired`, `new`,
-`queued`, `published`, `previewed`, `uncertain`, `failed`, `skipped`.
+`ai_pending`, `queued`, `published`, `previewed`, `uncertain`, `failed`, `skipped`.
 
 `deadlines` keeps every deadline as the source states it: verbatim words, the sentence, year/month/day,
 time, zone as written, offset, and the exact UTC moment when all of that is clear. A replaced deadline
@@ -62,3 +65,19 @@ stays with `superseded_at`: Phase 3's correction reply needs what the old post s
   (Phase 2), «تأییدشده» for a report an official source confirms (Phase 3).
 - **ADR-S14 — Age limit of 72 hours, duplicate window of 30 days.** Calls stay valid for weeks and are
   repeated for weeks, unlike market or sports news.
+- **ADR-S15 — Every statement carries its evidence.** The AI returns no free text: title, summary, funding
+  and conditions each name the source's words. The guard needs those words in the source, one after
+  another, and then checks against the whole sentences around them, so a cut cannot hide a "not".
+- **ADR-S16 — The AI may only add doubts.** Its flags (visa, doubtful, too thin) and a failed guard hold an
+  item; nothing it answers releases one. It never writes the deadline, country, status, source or link.
+  Funding or conditions the rules found but the AI left out read «در منبع آمده است؛ لینک را ببینید».
+- **ADR-S17 — One waiting state.** `held` is everything that waits for the owner; held items get a Persian
+  text too, so the card shows the exact post.
+- **ADR-S18 — Approval is for one version.** The card's buttons carry the text's id and a hash of the
+  deadline. A new text or deadline voids them. Approval skips the hold rules, never the expiry check.
+  The owner's own text is compared with the source too; the result is shown, not enforced.
+- **ADR-S19 — A daily cap below the free quota.** Counted in `ai_runs`, spread over Google's quota day,
+  lowered when a 429 names a smaller limit. Used up or down: items wait, nothing is lost.
+- **ADR-S20 — The main channel stays refused by the code.** Phase 2 has not seen real traffic yet. Opening
+  it is the owner's order and a code change; from then on a checked Persian text is required.
+- **ADR-S21 — A stranger's message is not kept.** Only that an update arrived is stored, never its content.

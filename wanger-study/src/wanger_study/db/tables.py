@@ -1,7 +1,8 @@
-"""Phase 1 tables. ALL state lives here (GitHub Actions runs are stateless).
+"""All tables. ALL state lives here (GitHub Actions runs are stateless).
 
 taxonomy_terms, sources, source_health, channels, articles, deadlines, published_posts,
-processing_jobs, system_logs, settings. Later phases (summaries, review, stories, users …) add
+processing_jobs, system_logs, settings (Phase 1); ai_runs, summaries, review_requests,
+telegram_updates (Phase 2). Later phases (opportunities, reminders, users …) add
 their own tables and columns in their own migrations (PLAN.md), never before they are used.
 """
 
@@ -83,7 +84,7 @@ class SourceHealth(Base):
 
 
 class Channel(Base):
-    """A target channel. Phase 1 posts to the test one only."""
+    """A target channel; so far only the test one."""
 
     __tablename__ = "channels"
     id: Mapped[int] = mapped_column(BigId, primary_key=True, autoincrement=True)
@@ -125,7 +126,7 @@ class Article(Base):
     #: DeadlineSet.signature: a different value means the source changed the deadline
     deadline_key: Mapped[str] = mapped_column(sa.Text, server_default="")
     tags: Mapped[list[str]] = mapped_column(JSONType, default=list)
-    image_url: Mapped[str | None] = mapped_column(sa.Text)  # stored, never posted in Phase 1
+    image_url: Mapped[str | None] = mapped_column(sa.Text)  # stored, never posted
     hash: Mapped[str | None] = mapped_column(sa.String(80), index=True)  # content hash
     simhash: Mapped[int | None] = mapped_column(sa.BigInteger)
     token_count: Mapped[int] = mapped_column(sa.Integer, server_default="0")
@@ -133,6 +134,11 @@ class Article(Base):
     classification: Mapped[dict[str, Any] | None] = mapped_column(JSONType)
     status: Mapped[str] = mapped_column(sa.String(16))
     status_reason: Mapped[str | None] = mapped_column(sa.String(300))
+    #: the current Persian text; None: the post keeps the source's own words
+    summary_id: Mapped[int | None] = mapped_column(sa.BigInteger)
+    #: the owner (or an admin) released exactly this version of the item
+    approved_by: Mapped[int | None] = mapped_column(sa.BigInteger)
+    approved_at: Mapped[datetime | None] = mapped_column()
     duplicate_of_id: Mapped[int | None] = mapped_column(sa.BigInteger, index=True)
     dedup_level: Mapped[str | None] = mapped_column(sa.String(8))
     dedup_score: Mapped[float | None] = mapped_column(sa.Float)
@@ -237,9 +243,87 @@ class SystemLog(Base):
 
 
 class Setting(Base):
-    """Key/value state: the run lease (``lock:<name>``), later the admin's settings."""
+    """Key/value state: the run lease (``lock:<name>``), Telegram's offset, the owner's switches."""
 
     __tablename__ = "settings"
     key: Mapped[str] = mapped_column(sa.String(100), primary_key=True)
     value: Mapped[Any] = mapped_column(JSONType)
     updated_at: Mapped[datetime] = mapped_column(server_default=_now)
+
+
+# ------------------------------------------------------------------------------ Phase 2
+
+
+class AIRun(Base):
+    """Every AI call: items, model, prompt version, tokens, result, error."""
+
+    __tablename__ = "ai_runs"
+    id: Mapped[int] = mapped_column(BigId, primary_key=True, autoincrement=True)
+    run_id: Mapped[str | None] = mapped_column(sa.String(64), index=True)
+    provider: Mapped[str] = mapped_column(sa.String(32))
+    model: Mapped[str] = mapped_column(sa.String(64))
+    operation: Mapped[str] = mapped_column(sa.String(32))  # summarize | verify | rewrite
+    prompt_version: Mapped[str] = mapped_column(sa.String(64))
+    article_ids: Mapped[list[int]] = mapped_column(JSONType, default=list)
+    status: Mapped[str] = mapped_column(sa.String(24))
+    started_at: Mapped[datetime] = mapped_column(index=True)
+    finished_at: Mapped[datetime | None] = mapped_column()
+    input_tokens: Mapped[int] = mapped_column(sa.Integer, server_default="0")
+    output_tokens: Mapped[int] = mapped_column(sa.Integer, server_default="0")
+    thinking_tokens: Mapped[int] = mapped_column(sa.Integer, server_default="0")
+    error: Mapped[str | None] = mapped_column(sa.Text)
+    response_excerpt: Mapped[str | None] = mapped_column(sa.Text)
+
+
+class Summary(Base):
+    """A Persian text of an article (AI, rewrite or a human edit) and its guard report."""
+
+    __tablename__ = "summaries"
+    id: Mapped[int] = mapped_column(BigId, primary_key=True, autoincrement=True)
+    article_id: Mapped[int] = mapped_column(
+        sa.BigInteger, sa.ForeignKey("articles.id", ondelete="CASCADE"), index=True
+    )
+    language: Mapped[str] = mapped_column(sa.String(8))
+    origin: Mapped[str] = mapped_column(sa.String(16))  # ai | rewrite | human
+    prompt_version: Mapped[str] = mapped_column(sa.String(64))
+    model: Mapped[str | None] = mapped_column(sa.String(64))
+    #: domain.draft.Draft: every statement with the source's words it comes from
+    draft: Mapped[dict[str, Any]] = mapped_column(JSONType)
+    guard: Mapped[dict[str, Any]] = mapped_column(JSONType)
+    valid: Mapped[bool] = mapped_column(sa.Boolean)
+    created_by: Mapped[int | None] = mapped_column(sa.BigInteger)
+    created_at: Mapped[datetime] = mapped_column()
+
+
+class ReviewRequest(Base):
+    """A review card (or an edit prompt) sent to an admin's private chat."""
+
+    __tablename__ = "review_requests"
+    __table_args__ = (sa.Index("ix_review_requests_status_kind", "status", "kind"),)
+    id: Mapped[int] = mapped_column(BigId, primary_key=True, autoincrement=True)
+    article_id: Mapped[int] = mapped_column(
+        sa.BigInteger, sa.ForeignKey("articles.id", ondelete="CASCADE"), index=True
+    )
+    kind: Mapped[str] = mapped_column(sa.String(16))  # card | edit_prompt
+    chat_id: Mapped[int] = mapped_column(sa.BigInteger)
+    message_id: Mapped[int] = mapped_column(sa.BigInteger)
+    #: the version of the item that was shown: another version needs another look
+    version: Mapped[str] = mapped_column(sa.String(24))
+    status: Mapped[str] = mapped_column(sa.String(16))  # open | closed
+    outcome: Mapped[str | None] = mapped_column(sa.String(32))
+    closed_by: Mapped[int | None] = mapped_column(sa.BigInteger)
+    created_at: Mapped[datetime] = mapped_column()
+    closed_at: Mapped[datetime | None] = mapped_column()
+
+
+class TelegramUpdate(Base):
+    """Inbox of getUpdates results; stored before the offset is confirmed to Telegram."""
+
+    __tablename__ = "telegram_updates"
+    update_id: Mapped[int] = mapped_column(sa.BigInteger, primary_key=True, autoincrement=False)
+    kind: Mapped[str] = mapped_column(sa.String(24))
+    #: only updates of the owner and the admins keep their content
+    payload: Mapped[dict[str, Any] | None] = mapped_column(JSONType)
+    received_at: Mapped[datetime] = mapped_column()
+    processed_at: Mapped[datetime | None] = mapped_column(index=True)
+    outcome: Mapped[str | None] = mapped_column(sa.String(64))

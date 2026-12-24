@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import AfterValidator, Field, field_validator, model_validator
 
-from wanger_study.core.config import HttpConfig, StrictModel
+from wanger_study.core.config import AIConfig, HttpConfig, StrictModel
 from wanger_study.domain.enums import VISA_CATEGORY, SourceType, Transport
 
 # --------------------------------------------------------------------------------------------
@@ -272,6 +272,47 @@ class EditorialFile(StrictModel):
 
 
 # --------------------------------------------------------------------------------------------
+# guard.yaml
+# --------------------------------------------------------------------------------------------
+
+
+class WordPair(StrictModel):
+    """The source's words and the Persian ones that mean the same."""
+
+    source: list[str] = Field(min_length=1)
+    fa: list[str] = Field(min_length=1)
+
+
+class KeptRule(WordPair):
+    label: str
+    title: bool = False
+    with_number: bool = False
+    ignore: list[str] = []
+
+
+class GuardFile(StrictModel):
+    version: int = 1
+    units: dict[str, WordPair]
+    money: list[str]
+    scales: dict[int, list[str]]
+    number_words: dict[int, list[str]]
+    not_numbers: list[str]
+    scores: dict[str, WordPair]
+    grounded: list[WordPair]
+    kept: list[KeptRule]
+    forbidden: list[str] = Field(min_length=1)
+
+    @model_validator(mode="after")
+    def _check(self) -> GuardFile:
+        if unknown := set(self.money) - set(self.units):
+            raise ValueError(f"money: unknown units {sorted(unknown)}")
+        texts = " ".join(word for pair in self.grounded for word in pair.fa)
+        if not self.kept or "ایران" not in texts or "افغان" not in texts:
+            raise ValueError("the checks of negations, Iranians and Afghans cannot be removed")
+        return self
+
+
+# --------------------------------------------------------------------------------------------
 # pipeline.yaml
 # --------------------------------------------------------------------------------------------
 
@@ -343,6 +384,20 @@ class WorkerConfig(StrictModel):
     fallback_after_minutes: float = Field(default=20, gt=0)
 
 
+class GuardLimits(StrictModel):
+    max_title_chars: int = Field(default=160, ge=40)
+    max_statement_chars: int = Field(default=350, ge=100)
+
+
+class ReviewConfig(StrictModel):
+    """The owner's cards. What needs the owner is decided in the code, not here."""
+
+    max_cards_per_run: int = Field(default=5, ge=0, le=50)
+    send_to: Literal["owner", "all_admins"] = "owner"
+    #: an item may wait this long for the owner (an open deadline is checked anyway)
+    max_wait_hours: float = Field(default=168, gt=0)
+
+
 class PipelineConfig(StrictModel):
     timezone: str = "Asia/Tehran"
     http: HttpConfig = HttpConfig()
@@ -354,6 +409,9 @@ class PipelineConfig(StrictModel):
     locks: LockConfig = LockConfig()
     telegram: TelegramConfig = TelegramConfig()
     worker: WorkerConfig = WorkerConfig()
+    ai: AIConfig = AIConfig()
+    guard: GuardLimits = GuardLimits()
+    review: ReviewConfig = ReviewConfig()
 
 
 class AppConfig(StrictModel):
@@ -365,6 +423,7 @@ class AppConfig(StrictModel):
     deadlines: DeadlinesFile
     facts: FactsFile
     editorial: EditorialFile
+    guard: GuardFile
     pipeline: PipelineConfig
 
     @model_validator(mode="after")

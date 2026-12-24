@@ -160,6 +160,19 @@ class DeadlineSet:
 
 
 @dataclass(frozen=True, slots=True)
+class DateMention:
+    """Any date in a text, whatever it is for (the guard compares these)."""
+
+    start: int
+    end: int
+    raw: str
+    clear: bool  # one reading; the year may be missing
+    year: int | None
+    month: int | None
+    day: int | None
+
+
+@dataclass(frozen=True, slots=True)
 class _Found:
     start: int
     end: int
@@ -241,6 +254,25 @@ class DeadlineReader:
                 _merge(items, item)
             unassigned.update(dict.fromkeys(loose))
         return DeadlineSet(items, list(unassigned))
+
+    def mentions(self, text: str) -> list[DateMention]:
+        """Every date of a text with its position, without deciding what it is."""
+        folded = to_ascii_digits(text).translate(_FOLD)
+        clear = (DeadlineStatus.EXACT, DeadlineStatus.NO_YEAR, DeadlineStatus.NO_DAY)
+        return [
+            DateMention(
+                d.start, d.end, text[d.start : d.end], d.status in clear, d.year, d.month, d.day
+            )
+            for d in self._dates(folded)
+            # «۳ می‌شود»: a verb, not the month of May
+            if not (text[: d.end].endswith("می") and text[d.end : d.end + 1] == "\u200c")
+        ]
+
+    def names_month(self, text: str, month: int) -> bool:
+        """The text names this month, with or without a day."""
+        folded = to_ascii_digits(text).translate(_FOLD).casefold()
+        names = [name for name, number in self._months.items() if number == month]
+        return re.search(rf"(?<!\w)(?:{_alternation(names)})(?!\w)", folded) is not None
 
     # ------------------------------------------------------------------------- dates
     def _dates(self, text: str) -> list[_Found]:
@@ -438,6 +470,18 @@ def _clock_time(match: re.Match[str] | None) -> time | None:
     if hour > 23 or minute > 59:
         return None
     return time(hour, minute)
+
+
+def clock_times(text: str) -> tuple[set[time], list[Span]]:
+    """The times a text names and where they stand ("5 pm", "23:59", "noon")."""
+    times: set[time] = set()
+    spans: list[Span] = []
+    for match in _TIME.finditer(to_ascii_digits(text).translate(_FOLD)):
+        moment = _clock_time(match)
+        if moment is not None:
+            times.add(moment)
+            spans.append(match.span())
+    return times, spans
 
 
 def _merge(items: list[Deadline], new: Deadline) -> None:

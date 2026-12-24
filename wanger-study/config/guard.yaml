@@ -1,0 +1,144 @@
+# Words of the guard (domain/guard.py): the check, without AI, of every Persian text against the source.
+# Matching: whole words, ignoring case; a trailing * matches any ending. A miss or a word that is too
+# broad only costs the owner a look. Nothing here can publish what the screening held.
+version: 1
+
+# The unit of a number, read right before or right after it. "dollar" is a bare "$" or "dollars": it may
+# not become «دلار آمریکا», and Canadian or Australian dollars may not become a bare «دلار».
+units:
+  percent: {source: ["%", percent, "per cent", prozent, percento, procent, yüzde, درصد], fa: ["%", درصد]}
+  usd: {source: ["us$", usd, "u.s. dollar*", "us dollar*", "american dollar*"], fa: ["دلار آمریکا"]}
+  cad: {source: ["ca$", "c$", "cdn$", "cad$", cad, "canadian dollar*"], fa: ["دلار کانادا"]}
+  aud: {source: ["a$", "au$", "aud$", aud, "australian dollar*"], fa: ["دلار استرالیا"]}
+  dollar: {source: ["$", dollar, dollars, دلار], fa: [دلار, دلاری]}
+  eur: {source: ["€", eur, euro, euros, یورو], fa: [یورو, یورویی]}
+  gbp: {source: ["£", gbp, pound, pounds, "pounds sterling", پوند], fa: [پوند, پوندی, "پوند استرلینگ"]}
+  try: {source: ["₺", try, tl, "turkish lira*", lira, لیر], fa: [لیر, "لیر ترکیه"]}
+  year: {source: [year, years, yr, yrs, jahr, jahre, jahren, anno, anni, jaar, yıl, سال, ساله], fa: [سال, ساله]}
+  month: {source: [month, months, monat, monate, monaten, mese, mesi, maand, maanden, ay, ماه, ماهه], fa: [ماه, ماهه]}
+  week: {source: [week, weeks, woche, wochen, settimana, settimane, weken, hafta, هفته], fa: [هفته, "هفته ای"]}
+  day: {source: [day, days, "working day*", "calendar day*", tag, tage, tagen, giorni, dagen, gün, روز, روزه], fa: [روز, روزه, "روز کاری"]}
+  hour: {source: [hour, hours, stunden, ore, uur, saat, ساعت], fa: [ساعت]}
+#: these may not lose their unit either
+money: [percent, usd, cad, aud, dollar, eur, gbp, try]
+
+scales:
+  1000: [thousand, k, tausend, mila, duizend, bin, هزار]
+  1000000: [million, millions, mio, millionen, milioni, miljoen, milyon, میلیون]
+  1000000000: [billion, billions, bn, milliarde, milliarden, miliardi, miljard, milyar, میلیارد]
+number_words:
+  2: [two, zwei, twee, iki, دو]
+  3: [three, drei, tre, drie, üç, سه]
+  4: [four, vier, quattro, dört, چهار]
+  5: [five, fünf, cinque, vijf, beş, پنج]
+  6: [six, sechs, sei, zes, altı, شش]
+  7: [seven, sieben, sette, zeven, yedi, هفت]
+  8: [eight, acht, otto, sekiz, هشت]
+  9: [nine, neun, nove, negen, dokuz]
+  10: [ten, zehn, dieci, tien, ده]
+  11: [eleven, elf, undici, یازده]
+  12: [twelve, zwölf, dodici, twaalf, دوازده]
+  15: [fifteen, پانزده]
+  20: [twenty, zwanzig, venti, twintig, yirmi, بیست]
+  30: [thirty, dreißig, trenta, dertig, otuz, سی]
+  50: [fifty, fünfzig, cinquanta, vijftig, elli, پنجاه]
+  100: [hundred, hundert, cento, honderd, yüz, صد]
+not_numbers: ["هر دو", "یک دو", "صد در صد"]      # these words are not a count
+
+# A score belongs to its test: the number nearest to the name must be the same one as in the source.
+scores:
+  ielts: {source: [ielts, آیلتس], fa: [آیلتس, ielts]}
+  toefl: {source: [toefl, تافل], fa: [تافل, toefl]}
+  pte: {source: [pte], fa: [pte, "پی تی ای"]}
+  duolingo: {source: [duolingo, det], fa: [دولینگو, duolingo]}
+  gre: {source: [gre], fa: [gre, "جی آر ای"]}
+  gmat: {source: [gmat], fa: [gmat, "جی مت"]}
+  lsat: {source: [lsat], fa: [lsat, "ال ست"]}
+  gpa: {source: [gpa, "grade point average", cgpa, "grade average", معدل], fa: [معدل, gpa]}
+
+# The Persian text may say this only when the source's own sentence says it.
+grounded:
+  - {fa: [ماهانه, ماهیانه, "در ماه", "هر ماه"], source: [monthly, "per month", "a month", "each month", "every month", "/month", pcm, monatlich, "pro monat", mensile, mensili, "al mese", "per maand", maandelijks, aylık, ماهانه, ماهیانه, "در ماه"]}
+  - {fa: [سالانه, سالیانه, "در سال", "هر سال"], source: [annual, annually, yearly, "per year", "a year", "each year", "every year", "/year", "per annum", "p.a.", jährlich, "pro jahr", annuale, annuali, "all'anno", "per jaar", jaarlijks, yıllık, سالانه, "در سال"]}
+  - {fa: [هفتگی, "در هفته"], source: [weekly, "per week", "a week", "each week", "/week", wöchentlich, "pro woche", settimanali, "per week", haftalık, هفتگی, "در هفته"]}
+  - {fa: ["تمام هزینه*", "همه هزینه*", "کل هزینه*", "فول فاند", "تامین مالی کامل", "پوشش کامل", "کاملا تامین"], source: ["fully funded", "fully-funded", "full funding", "full scholarship*", "covers all", "all costs", "all expenses", "full cost*", "vollfinanziert", "تمام هزینه*", "فول فاند"]}
+  - {fa: [شهریه], source: [tuition, fee, fees, studiengebühr*, tasse, retta, collegegeld, harç, öğrenim, شهریه]}
+  - {fa: ["شهریه کامل", "تمام شهریه", "کل شهریه"], source: ["full tuition", "all tuition", "full fee*", "fully funded", "fully-funded", "tuition in full", "full scholarship*", "tuition-free", "tuition free", "100%", "100 percent", "tuition waiver*", "شهریه کامل"]}
+  - {fa: [رایگان, مجانی], source: [free, "no cost", "without charge", "no charge", kostenlos, gratuit*, gratis, ücretsiz, رایگان]}
+  - {fa: ["بدون هزینه", "معاف از هزینه", "معافیت از شهریه"], source: [free, "no fee", "no application fee*", waiv*, exempt*, "without a fee", "no cost", kostenlos, esenzione, esonero, معاف, "بدون هزینه"]}
+  - {fa: [مقرری, "کمک هزینه", "کمک هزینه زندگی", "کمک‌هزینه"], source: [stipend*, allowance*, bursar*, grant*, contribution*, living, subsistence, maintenance, stipendium, borsa, beurs, burs, "کمک هزینه", مقرری, award*, support, scholarship*, fellowship*]}
+  - {fa: ["هزینه زندگی", "هزینه های زندگی", "مخارج زندگی"], source: [living, subsistence, maintenance, "cost of living", lebenshaltung*, vitto, levensonderhoud, yaşam, "هزینه زندگی", "هزینه های زندگی"]}
+  - {fa: [بیمه], source: [insurance, insured, "health surcharge", versicherung*, assicurazione, verzekering, sigorta*, بیمه]}
+  - {fa: [سفر, "بلیت", "هزینه سفر", "رفت و آمد"], source: [travel*, flight*, airfare*, transport*, trip*, reise*, viaggio, reis*, seyahat, سفر, بلیت]}
+  - {fa: [خوابگاه, مسکن, "محل اقامت"], source: [accommodation, housing, dormitor*, residence*, hall, halls, lodging, room, board, wohnheim*, unterkunft, alloggio, huisvesting, yurt, konaklama, خوابگاه, مسکن]}
+  - {fa: ["همه ملیت*", "تمام ملیت*", "هر ملیتی", "همه کشورها", "تمام کشورها", "سراسر جهان"], source: ["all nationalit*", "any nationalit*", "all countries", "any country", "all over the world", "around the world", worldwide, "every country", "regardless of nationality", "regardless of citizenship", "alle nationalitäten", "tutte le nazionalità", "همه ملیت*", "تمام کشورها"]}
+  - {fa: ["دانشجویان بین المللی", "متقاضیان بین المللی", "داوطلبان بین المللی", "دانشجویان خارجی", "متقاضیان خارجی", "اتباع خارجی"], source: [international*, foreign*, overseas, "non-eu*", "non-uk", "non-us", ausländisch*, internazional*, stranier*, internationale, buitenlandse, uluslararası, yabancı, "بین المللی", خارجی]}
+  - {fa: [ایرانی*, ایران], source: [iran, iranian*, iraner*, iraniani, ایران, ایرانی*]}
+  - {fa: [افغان*], source: [afghan*, افغان*]}
+  - {fa: [ویزا, ویزای, روادید, مهاجرت, مهاجرتی, "اجازه اقامت", "اجازه کار", "مجوز کار"], source: [visa, visas, immigration, immigrant*, migration, "residence permit*", "study permit*", "work permit*", "right to work", "leave to remain", "graduate route", visum, aufenthalt*, visto, visti, permesso, verblijf*, vize*, ikamet, ویزا, ویزای, مهاجرت, permit*]}
+  - {fa: [تمدید, "تمدید شد*"], source: [extend*, extension*, renew*, prolong*, verlänger*, proroga*, verleng*, uzat*, تمدید]}
+  - {fa: ["افزایش*"], source: [increas*, rise, rises, rising, risen, rose, rais*, higher, grow*, erhöh*, steig*, aument*, verhog*, stijg*, artır*, افزایش*]}
+  - {fa: ["کاهش*"], source: [decreas*, reduc*, lower*, cut, cuts, fall*, fell, fewer, senk*, sink*, riduz*, dimin*, verlaag*, azal*, discount*, کاهش*]}
+  - {fa: [لغو, "لغو شد*", تعلیق, "به حالت تعلیق"], source: [cancel*, abolish*, suspend*, suspension, revok*, withdraw*, withdrawn, paus*, clos*, scrap*, end, ends, ended, ausgesetzt, sospes*, annull*, opgeschort, iptal, لغو, تعلیق]}
+  - {fa: [اجباری, الزامی], source: [must, mandatory, compulsory, required, requires, require, requirement*, need, needs, "have to", obligat*, pflicht, verpflichtend, erforderlich, verplicht, zorunlu, اجباری, الزامی]}
+  - {fa: [اختیاری], source: [optional, voluntar*, "not required", freiwillig, facoltativ*, optioneel, isteğe, اختیاری]}
+
+# When the source's own sentence says this, the Persian statement must keep it.
+# title: also checked in the headline. with_number: only when the statement has a number.
+kept:
+  - label: نفی
+    title: true
+    source: [not, "no", cannot, "can't", "don't", "doesn't", "won't", "isn't", "aren't", never, without, ineligible, neither, nor, nicht, kein, keine, keinen, non, niet, geen, değil, نیست, نمی, ندارد]
+    ignore: ["not only", "no later than", "not later than", "not less than", "no less than", "no fewer than", "whether or not", "do not hesitate", "why not", "non eu", "non uk", "non degree", "notwithstanding", "nicht später", "non oltre"]
+    fa: [نمی*, نیست*, نباید, ندار*, نشد*, نشو*, نخواه*, نکرد*, نکن*, نبو*, نباش*, نه, بدون, "فاقد", غیر, غیرمجاز, ممنوع, معاف, لغو, "به جز", "به غیر", محروم, رد]
+  - label: استثنا
+    source: [except, excepting, excluding, excludes, exclude, excluded, unless, "other than", "apart from", "with the exception", ausgenommen, außer, "ad eccezione", "tranne", eccetto, behalve, uitgezonderd, hariç, "به جز", مگر]
+    fa: ["به جز", بجز, جز, مگر, "به استثنای", استثنا*, "غیر از", شامل نمی*, نمی*, نیست*, "به غیر"]
+  - label: فقط
+    source: [only, solely, exclusively, "limited to", "restricted to", nur, ausschließlich, solo, soltanto, esclusivamente, alleen, uitsluitend, yalnızca, sadece, فقط, تنها]
+    ignore: ["not only", "nicht nur", "non solo"]
+    fa: [فقط, تنها, صرفا, منحصر*, محدود, انحصاری, مختص]
+  - label: حداقل
+    with_number: true
+    source: ["at least", minimum, "min.", "no less than", "not less than", "or above", "or higher", "or more", mindestens, almeno, minimo, minstens, "ten minste", "en az", حداقل, دست‌کم]
+    fa: [حداقل, "دست کم", کمینه, "به بالا", "یا بالاتر", "یا بیشتر", "کمتر از"]
+  - label: حداکثر
+    with_number: true
+    source: ["up to", maximum, "max.", "at most", "no more than", "not more than", "or less", "or below", "or under", bis zu, höchstens, "fino a", massimo, "tot en met", hoogstens, "en fazla", حداکثر, "تا سقف"]
+    fa: [حداکثر, تا, "تا سقف", "بیشتر از", "یا کمتر", زیر, بیشینه]
+  - label: قطعی نیست
+    title: true
+    source: [may, might, could, propos*, plan, plans, planned, planning, consider*, expected, expects, likely, intends, draft, consultation, subject, provisional*, reportedly, könnte*, geplant, vorschlag, potrebbe, previsto, voorstel, verwacht, olabilir, "ممکن است", احتمال*, پیشنهاد*]
+    ignore: ["may not", "considered for", "will be considered", "be considered", "planning to study", "plan to study", "plans to study", "plan your", "study plan", "subject area*", "subject to change", "subjects"]
+    fa: ["ممکن است", احتمال*, محتمل, شاید, پیشنهاد*, برنامه, قصد, "در نظر دارد", "در نظر گرفته", بررسی, انتظار, "پیش بینی*", "می توان*", "می تواند", می‌توانند, پیش‌نویس, مشروط, "به شرط", نظرخواهی, موقت, موقتی, بسته, موضوع]
+
+# Never in a post, whoever wrote it: promises, advice, pressure, advertising.
+forbidden:
+  - تضمین*
+  - "صد در صد"
+  - "بدون شک"
+  - "قطعا قبول*"
+  - "حتما قبول*"
+  - "شانس بالا"
+  - "شانس بالایی"
+  - "فرصت طلایی"
+  - "فرصت بی نظیر"
+  - "فرصت استثنایی"
+  - "از دست ندهید"
+  - "عجله کنید"
+  - "همین حالا"
+  - "همین الان"
+  - "توصیه می کنیم"
+  - "پیشنهاد می کنیم"
+  - "بهتر است"
+  - "بهترین گزینه"
+  - "به راحتی"
+  - "به آسانی"
+  - "ویزای آسان"
+  - "تماس بگیرید"
+  - "مشاوره رایگان"
+  - "مشاوره مهاجرتی"
+  - "وکیل مهاجرت"
+  - "کد معرف"
+  - "کد تخفیف"
+  - "کلیک کنید"

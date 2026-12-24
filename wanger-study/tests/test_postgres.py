@@ -12,16 +12,18 @@ import pytest
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
+from tests.fake_ai import FakeAI
 from wanger_study.core.db_base import Base
 from wanger_study.core.db_engine import create_engine
 from wanger_study.db.repositories import Repositories
-from wanger_study.db.tables import Article, PublishedPost
+from wanger_study.db.tables import Article, PublishedPost, TelegramUpdate
 from wanger_study.domain.enums import ChannelRole, RunStatus, Stage
 
 from .conftest import (
     FUND_URL,
     NOW,
     PUBLISHABLE,
+    VISA,
     FakeClock,
     FakeTelegram,
     FeedServer,
@@ -157,3 +159,24 @@ async def test_only_one_of_many_concurrent_post_claims_wins(pg_harness: Harness)
 
     results = await asyncio.gather(*(claim(i) for i in range(8)))
     assert sum(results) == 1
+
+
+async def test_texts_cards_and_approval_on_postgres(pg_harness: Harness) -> None:
+    h = pg_harness
+    h.ai, h.owner_id, h.admin_ids = FakeAI(), 111, frozenset({111})
+    await h.run()
+    h.server.add(FUND_URL, rss([i for i in later_items() if i["title"] == VISA]))
+    h.telegram.write("hello", 999)
+    h.clock.advance(minutes=30)
+    assert (await h.run()).errors == []
+    assert h.telegram.sent() == []
+    (card,) = h.telegram.private()
+    approve = card["reply_markup"]["inline_keyboard"][0][0]["callback_data"]
+    h.telegram.tap(approve, 111)
+    h.telegram.tap(approve, 111)
+    h.clock.advance(minutes=30)
+    assert (await h.run()).errors == []
+    assert len(h.telegram.sent()) == 1
+    async with h.repos() as repos:
+        payloads = (await repos.session.scalars(sa.select(TelegramUpdate.payload))).all()
+    assert payloads.count(None) == 1  # the stranger's message is not kept

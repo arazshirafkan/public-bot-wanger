@@ -29,14 +29,13 @@ class Transport(StrEnum):
 
 class ArticleStatus(StrEnum):
     NEW = "new"  # stored, waiting for classification
+    AI_PENDING = "ai_pending"  # waiting for its Persian text
     QUEUED = "queued"  # classified, waiting for its publish job
     PUBLISHED = "published"  # sent to a channel
     PREVIEWED = "previewed"  # a dry run showed it instead of sending it (never sent later)
     BASELINE = "baseline"  # first fetch of a source: stored and marked seen, never published
     DUPLICATE = "duplicate"
-    HELD = (
-        "held"  # needs the owner: visa news, unofficial news, an unclear deadline (cards: Phase 2)
-    )
+    HELD = "held"  # only the owner may release it: visa, unofficial, unclear, a failed guard
     REJECTED = "rejected"  # promotion, upfront fee, not study news, not an opportunity
     THROTTLED = "throttled"  # the source produced an abnormal burst
     STALE = "stale"  # older than MAX_ARTICLE_AGE_HOURS when first seen
@@ -77,7 +76,7 @@ class PublishMode(StrEnum):
 
     DRY_RUN = "dry_run"  # default: everything but the send; posts are printed
     TEST = "test"  # send to WANGER_STUDY_TELEGRAM_TEST_CHANNEL_ID only
-    MAIN = "main"  # refused until the Persian texts (Phase 2) and the owner's go
+    MAIN = "main"  # refused by the code until the owner orders it (ADR-S20)
 
 
 class JobStatus(StrEnum):
@@ -90,8 +89,22 @@ class JobStatus(StrEnum):
 
 class Stage(StrEnum):
     INGEST = "ingest"
-    CLASSIFY = "classify"
+    AI = "ai"
+    REVIEW = "review"
     PUBLISH = "publish"
+
+
+class SummaryOrigin(StrEnum):
+    AI = "ai"
+    REWRITE = "rewrite"  # the AI's second try, after the guard refused the first
+    HUMAN = "human"
+
+
+class ReviewAction(StrEnum):
+    APPROVE = "approve"
+    PUBLISH = "publish"
+    EDIT = "edit"
+    REJECT = "reject"
 
 
 class RunStatus(StrEnum):

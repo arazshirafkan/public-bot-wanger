@@ -17,6 +17,7 @@ import httpx
 import pytest
 from sqlalchemy.ext.asyncio import AsyncEngine
 
+from tests.fake_ai import FakeAI
 from wanger_study.config.loader import load_config
 from wanger_study.config.models import AppConfig, SourceConfig, SourcesFile
 from wanger_study.core.chatref import ChatRef
@@ -124,8 +125,10 @@ class FakeTelegram:
     calls: list[tuple[str, dict[str, Any]]] = field(default_factory=list)
     failures: dict[str, list[Exception]] = field(default_factory=dict)
     next_id: int = 1000
+    update_id: int = 0
     member_status: str = "administrator"
     can_post: bool = True
+    updates: list[dict[str, Any]] = field(default_factory=list)
 
     async def call(
         self, method: str, payload: dict[str, Any] | None = None, *, idempotent: bool = False
@@ -138,6 +141,12 @@ class FakeTelegram:
         if method == "sendMessage":
             self.next_id += 1
             return {"message_id": self.next_id}
+        if method == "getUpdates":
+            offset = payload.get("offset", 0)
+            self.updates = [u for u in self.updates if u["update_id"] >= offset]
+            return self.updates[: payload.get("limit", 100)]
+        if method in ("editMessageReplyMarkup", "answerCallbackQuery"):
+            return True
         if method == "getMe":
             return {"id": 42, "username": "wanger_study_bot"}
         if method == "getChatMember":
@@ -145,10 +154,44 @@ class FakeTelegram:
         raise AssertionError(f"unexpected method {method}")
 
     def sent(self) -> list[dict[str, Any]]:
+        """Posts in the channel."""
+        return [p for p in self._messages() if not _private(p)]
+
+    def private(self) -> list[dict[str, Any]]:
+        """Messages to people (cards, answers of the panel)."""
+        return [p for p in self._messages() if _private(p)]
+
+    def _messages(self) -> list[dict[str, Any]]:
         return [p for m, p in self.calls if m == "sendMessage"]
+
+    def tap(self, data: str, user: int) -> None:
+        self._update(
+            callback_query={"id": "q", "from": {"id": user, "is_bot": False}, "data": data}
+        )
+
+    def write(self, text: str, user: int, reply_to: int | None = None) -> None:
+        chat = {"id": user, "type": "private"}
+        message: dict[str, Any] = {
+            "message_id": 5,
+            "date": 0,
+            "chat": chat,
+            "from": {"id": user, "is_bot": False},
+            "text": text,
+        }
+        if reply_to is not None:
+            message["reply_to_message"] = {"message_id": reply_to, "date": 0, "chat": chat}
+        self._update(message=message)
+
+    def _update(self, **content: Any) -> None:
+        self.update_id += 1
+        self.updates.append({"update_id": self.update_id, **content})
 
     def fail(self, method: str, exc: Exception) -> None:
         self.failures.setdefault(method, []).append(exc)
+
+
+def _private(payload: dict[str, Any]) -> bool:
+    return isinstance(payload["chat_id"], int) and payload["chat_id"] > 0
 
 
 def not_sent(code: int = 400, description: str = "Bad Request") -> TelegramNotSent:
@@ -225,6 +268,9 @@ class Harness:
     mode: PublishMode = PublishMode.TEST
     output: list[str] = field(default_factory=list)
     robots: bool = False
+    ai: FakeAI | None = None
+    owner_id: int | None = None
+    admin_ids: frozenset[int] = frozenset()
 
     def deps(self) -> Deps:
         http_cfg = self.config.pipeline.http
@@ -243,6 +289,10 @@ class Harness:
             lock=DbRunLock(self.engine, self.clock),
             limiter=IntervalRateLimiter(0, sleep=no_sleep),
             out=self.output.append,
+            ai=self.ai,
+            owner_id=self.owner_id,
+            admin_ids=self.admin_ids,
+            sleep=no_sleep,
         )
 
     def pipeline(self) -> Pipeline:

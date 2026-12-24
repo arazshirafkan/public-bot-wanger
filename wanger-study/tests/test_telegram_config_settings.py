@@ -207,11 +207,11 @@ def test_owner_is_not_hard_coded(monkeypatch: pytest.MonkeyPatch) -> None:
     assert Settings(_env_file=None).owner_id is None  # type: ignore[call-arg]
 
 
-def test_main_channel_is_refused_in_phase_one() -> None:
+def test_main_channel_is_refused() -> None:
     from wanger_study.core.chatref import ChatRef
 
     test, main = ChatRef.parse("-1001111111111"), ChatRef.parse("-1002222222222")
-    with pytest.raises(PublishSetupError, match="Phase 1"):
+    with pytest.raises(PublishSetupError, match="owner's order"):
         resolve_target(PublishMode.MAIN, test, main, dry_run=False)
     with pytest.raises(PublishSetupError, match="TEST_CHANNEL_ID"):
         resolve_target(PublishMode.TEST, None, main, dry_run=False)
