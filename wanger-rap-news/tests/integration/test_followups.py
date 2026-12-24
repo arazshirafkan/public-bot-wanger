@@ -8,9 +8,12 @@ from collections.abc import AsyncIterator
 import pytest
 
 from tests.conftest import OWNER, Harness, make_harness
+from tests.integration.test_intelligence import OTHER, SAME, rewrite_both, rows, two
+from tests.integration.test_rap import diss_facts, star, start
 from wanger_rapnews.ai.fake import FakeAIProvider
 from wanger_rapnews.config.models import AppConfig
 from wanger_rapnews.storage.db import Database
+from wanger_rapnews.storage.models import Claim, Diss, Event
 
 RU_DEST = -1005555555555
 RU_SOURCE = -1007777777777
@@ -72,3 +75,38 @@ async def test_a_post_that_waited_too_long_is_never_published(hf: Harness) -> No
     await h.deliver(h.u.post(h.tg.chats[RU_SOURCE], 7, text="Свежая новость."))
     await h.run()
     assert len(h.tg.sent(RU_DEST)) == 1
+
+
+# ------------------------------------------------- an event with a diss can be merged
+@pytest.fixture
+async def hd(db: Database, cfg: AppConfig, fake: FakeAIProvider) -> AsyncIterator[Harness]:
+    """Two Persian source channels (@rap_source, @rap_two), @rap_dest, the fake AI."""
+    h = await start(db, cfg, fake)
+    yield h
+    await h.rt.close()
+
+
+async def test_an_event_with_a_diss_can_be_merged(hd: Harness, fake: FakeAIProvider) -> None:
+    """The merged event's diss follows it with its claim (PostgreSQL refused the merge: the
+    merged event's claims were deleted while its diss still pointed at one)."""
+    h = hd
+    await rewrite_both(h)
+    await star(h)
+    await star(h, "یاس", 60)
+    d1 = "هیچ‌کس در ترک تازه‌اش یاس را دیس کرد"
+    fake.vectors = {"دیس": SAME, "کنسرت": OTHER}
+    fake.outputs["extract_facts"] = diss_facts(d1)
+    await h.deliver(h.u.post(h.source(), 1, text=d1))
+    await h.run()
+    await h.deliver(h.u.post(two(h), 2, text="کنسرت بزرگ رپ فارسی ماه آینده در تهران"))
+    await h.run()
+    await h.collect()
+    (diss,) = await rows(h, Diss)
+    first, second = await rows(h, Event)
+    assert diss.event_id == first.id and diss.claim_id is not None
+    reply = (await h.command(OWNER, f"/event {second.id} merge {first.id}"))[0]
+    assert "✅" in reply, reply
+    (diss,) = await rows(h, Diss)
+    claims = {c.id: c for c in await rows(h, Claim)}
+    assert diss.event_id == second.id
+    assert diss.claim_id in claims and claims[diss.claim_id].event_id == second.id

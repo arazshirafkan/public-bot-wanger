@@ -486,6 +486,10 @@ class EventRepo:
                     "versions": [], "created_at": now, "updated_at": now,
                 },
             )  # fmt: skip
+            # a diss standing on this claim stands on the kept one (the claims are deleted below)
+            await self.s.execute(
+                sa.update(Diss).where(Diss.claim_id == claim.id).values(claim_id=target)
+            )
             rows = (
                 await self.s.scalars(sa.select(Evidence).where(Evidence.claim_id == claim.id))
             ).all()
