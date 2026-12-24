@@ -47,7 +47,7 @@ HELP = """🤖 <b>Wanger Study Abroad — دستورهای مالک</b>
 /channels، /addchannel، /removechannel — عضویت اجباری
 /broadcast — پیام همگانی (در پاسخ به پیامی که می‌خواهید فرستاده شود)
 
-<b>بخش کاربران</b>: /search، /saved، /settings، /privacy
+<b>بخش کاربران</b>: /search، /saved، /settings، /language، /privacy
 
 بدون سرور همیشه‌روشن، پیام‌ها و دکمه‌ها در اجرای بعدی خوانده می‌شوند (تا حدود ۳۰ دقیقه)."""
 STATUS_FA = {

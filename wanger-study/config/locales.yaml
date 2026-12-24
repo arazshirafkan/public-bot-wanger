@@ -33,6 +33,7 @@ languages:
       btn_delete: 🗑 حذف کامل داده‌های من
       btn_delete_yes: بله، همه را حذف کن
       btn_new_search: 🔎 جست‌وجوی تازه
+      choose_language: 🌐 زبان را انتخاب کنید
       choose_country: 🌍 کدام کشور؟
       choose_level: 🎓 کدام مقطع؟
       choose_field: 📚 کدام رشته؟
@@ -63,6 +64,12 @@ languages:
       deadline: "📅 ددلاین: {text}"
       status: "📌 وضعیت: {text}"
       source: "🔗 منبع: {text}"
+      country: "🌍 کشور: {text}"
+      level: "مقطع: {text}"
+      funding: "💰 پوشش مالی: {text}"
+      conditions: "✅ شرایط اصلی: {text}"
+      see_source: در منبع آمده است؛ لینک را ببینید
+      untitled: "فراخوان {source}"
       status_official: رسمی
       status_confirmed: تأییدشده
       status_early: گزارش اولیه
@@ -74,3 +81,163 @@ languages:
       time: "ساعت {text}"
       zone: "به وقت {text}"
       closing: "ℹ️ پیش از اقدام، شرایط را در سایت رسمی بررسی کنید."
+
+  en:
+    name: English
+    months: [January, February, March, April, May, June, July, August, September, October, November, December]
+    countries: {GB: United Kingdom, DE: Germany, IT: Italy, CA: Canada, AU: Australia, US: United States, NL: Netherlands, TR: Türkiye}
+    levels: {bachelor: Bachelor's, master: Master's, phd: PhD, postdoc: Postdoc, language_course: Language course}
+    fields: {engineering: Engineering, computer_science: Computer science, medicine: Medicine and health, business: Business and management, law: Law,
+             natural_sciences: Natural sciences, social_sciences: Social sciences, arts: Arts and humanities, education: Education}
+    texts:
+      welcome: |-
+        🎓 <b>Wanger Study Abroad</b>
+
+        Search the scholarships and admission calls published in the channel, save one, and get a reminder before its deadline.
+
+        You can also type a country, level or field, for example: <i>Germany master engineering</i>
+
+        This bot only reports news. It gives no immigration advice and does not guarantee admission or a visa.
+      menu: "What would you like to do?"
+      btn_search: 🔎 Search
+      btn_saved: ⭐ Saved
+      btn_settings: ⏰ Reminders
+      btn_privacy: 🔒 My data
+      btn_menu: 🏠 Menu
+      btn_back: ⬅️ Back
+      btn_any: Any
+      btn_save: ⭐ Save and remind me
+      btn_unsave: 🗑 Remove from saved
+      btn_channel: 📣 Post in the channel
+      btn_joined: ✅ I have joined
+      btn_delete: 🗑 Delete all my data
+      btn_delete_yes: Yes, delete everything
+      btn_new_search: 🔎 New search
+      choose_language: 🌐 Choose a language
+      choose_country: 🌍 Which country?
+      choose_level: 🎓 Which level?
+      choose_field: 📚 Which field?
+      results: "🔎 <b>{query}</b>\nOpen calls: {count}"
+      results_unstated: "❔ means the source does not state the country, level or field. Please check it yourself."
+      nothing: "The channel has no open call like this. Look again later, or search more broadly."
+      not_understood: "I found no country, level or field in your message. Please use the buttons."
+      gone: "This call is no longer open."
+      saved_title: "⭐ <b>Your saved calls</b>"
+      saved_none: "You have not saved anything yet."
+      saved_ok: "Saved"
+      unsaved_ok: "Removed"
+      saved_full: "You can save up to {count} calls. Remove one first."
+      settings: "⏰ <b>Reminders for saved calls</b>\nHow long before the deadline?"
+      day_option: "Days left: {days}"
+      privacy: |-
+        🔒 <b>Your data</b>
+
+        The bot keeps only this: your numeric Telegram id, your language, when you last used the bot, your saved calls, your reminder days, and which reminders or announcements were sent to you. Your name, username and message texts are not kept after the answer.
+
+        The button below deletes all of it for good.
+      delete_confirm: "Delete all your data (saved calls and reminders)? This cannot be undone."
+      deleted: "✅ All your data has been deleted. Send /start to begin again."
+      join: "To use the bot, please join these channels first, then tap “I have joined”:"
+      join_missing: "You have not joined every channel yet."
+      reminder: "⏰ <b>Reminder for a saved call: {left}</b>"
+      changed: "🔄 <b>The deadline of a saved call has changed</b>"
+      deadline: "📅 Deadline: {text}"
+      status: "📌 Status: {text}"
+      source: "🔗 Source: {text}"
+      country: "🌍 Country: {text}"
+      level: "Level: {text}"
+      funding: "💰 Funding: {text}"
+      conditions: "✅ Main conditions: {text}"
+      see_source: stated in the source; see the link
+      untitled: "Call from {source}"
+      status_official: official
+      status_confirmed: confirmed
+      status_early: early report
+      days_left: "days left: {days}"
+      last_day: today is the last day
+      over: the deadline has passed
+      rolling: rolling admission (no fixed deadline)
+      not_stated: not stated in the source
+      time: "Time: {text}"
+      zone: "({text})"
+      closing: "ℹ️ Check the conditions on the official website before you act."
+
+  ar:
+    name: العربية
+    months: [يناير, فبراير, مارس, أبريل, مايو, يونيو, يوليو, أغسطس, سبتمبر, أكتوبر, نوفمبر, ديسمبر]
+    countries: {GB: المملكة المتحدة, DE: ألمانيا, IT: إيطاليا, CA: كندا, AU: أستراليا, US: الولايات المتحدة, NL: هولندا, TR: تركيا}
+    levels: {bachelor: البكالوريوس, master: الماجستير, phd: الدكتوراه, postdoc: ما بعد الدكتوراه, language_course: دورة لغة}
+    fields: {engineering: الهندسة, computer_science: علوم الحاسوب, medicine: الطب والصحة, business: الإدارة والأعمال, law: القانون,
+             natural_sciences: العلوم الطبيعية, social_sciences: العلوم الاجتماعية, arts: الفنون والعلوم الإنسانية, education: التربية}
+    texts:
+      welcome: |-
+        🎓 <b>Wanger Study Abroad</b>
+
+        ابحث في المنح الدراسية وإعلانات القبول المنشورة في القناة، واحفظ ما يهمك، واحصل على تذكير قبل الموعد النهائي.
+
+        يمكنك أيضًا كتابة الدولة أو المرحلة أو التخصص بالإنجليزية، مثل: <i>Germany master engineering</i>
+
+        هذا البوت ينقل الأخبار فقط؛ لا يقدم استشارات هجرة ولا يضمن القبول أو التأشيرة.
+      menu: "ماذا تريد أن تفعل؟"
+      btn_search: 🔎 بحث
+      btn_saved: ⭐ المحفوظات
+      btn_settings: ⏰ التذكيرات
+      btn_privacy: 🔒 بياناتي
+      btn_menu: 🏠 القائمة
+      btn_back: ⬅️ رجوع
+      btn_any: الكل
+      btn_save: ⭐ حفظ وتذكير
+      btn_unsave: 🗑 إزالة من المحفوظات
+      btn_channel: 📣 المنشور في القناة
+      btn_joined: ✅ انضممت
+      btn_delete: 🗑 حذف كل بياناتي
+      btn_delete_yes: نعم، احذف كل شيء
+      btn_new_search: 🔎 بحث جديد
+      choose_language: 🌐 اختر اللغة
+      choose_country: 🌍 أي دولة؟
+      choose_level: 🎓 أي مرحلة؟
+      choose_field: 📚 أي تخصص؟
+      results: "🔎 <b>{query}</b>\nالفرص المفتوحة: {count}"
+      results_unstated: "❔ تعني أن المصدر لم يذكر الدولة أو المرحلة أو التخصص؛ يرجى التحقق بنفسك."
+      nothing: "لا توجد في القناة فرصة مفتوحة بهذه المواصفات. حاول لاحقًا أو وسّع البحث."
+      not_understood: "لم أجد في رسالتك دولة أو مرحلة أو تخصصًا. استخدم الأزرار من فضلك."
+      gone: "هذه الفرصة لم تعد مفتوحة."
+      saved_title: "⭐ <b>محفوظاتك</b>"
+      saved_none: "لم تحفظ أي فرصة بعد."
+      saved_ok: "تم الحفظ"
+      unsaved_ok: "تمت الإزالة"
+      saved_full: "الحد الأقصى للمحفوظات: {count}. أزل واحدة أولًا."
+      settings: "⏰ <b>التذكير بالفرص المحفوظة</b>\nقبل الموعد النهائي بكم يوم؟"
+      day_option: "الأيام المتبقية: {days}"
+      privacy: |-
+        🔒 <b>بياناتك</b>
+
+        يحتفظ البوت بهذا فقط: معرّفك الرقمي في تيليجرام، ولغتك، ووقت آخر استخدام، والفرص المحفوظة، وأيام التذكير، وأي تذكير أو إعلان أُرسل إليك. لا يُحتفظ باسمك ولا باسم المستخدم ولا بنص رسائلك بعد الرد.
+
+        الزر أدناه يحذف كل ذلك نهائيًا.
+      delete_confirm: "هل تريد حذف كل بياناتك (المحفوظات والتذكيرات)؟ لا يمكن التراجع عن ذلك."
+      deleted: "✅ حُذفت كل بياناتك. أرسل /start للبدء من جديد."
+      join: "لاستخدام البوت، انضم أولًا إلى هذه القنوات، ثم اضغط «انضممت»:"
+      join_missing: "لم تنضم إلى كل القنوات بعد."
+      reminder: "⏰ <b>تذكير بفرصة محفوظة: {left}</b>"
+      changed: "🔄 <b>تغيّر الموعد النهائي لفرصة محفوظة</b>"
+      deadline: "📅 الموعد النهائي: {text}"
+      status: "📌 الحالة: {text}"
+      source: "🔗 المصدر: {text}"
+      country: "🌍 الدولة: {text}"
+      level: "المرحلة: {text}"
+      funding: "💰 التمويل: {text}"
+      conditions: "✅ الشروط الأساسية: {text}"
+      see_source: مذكور في المصدر؛ انظر الرابط
+      untitled: "إعلان من {source}"
+      status_official: رسمي
+      status_confirmed: مؤكد
+      status_early: تقرير أولي
+      days_left: "الأيام المتبقية: {days}"
+      last_day: اليوم هو آخر يوم
+      over: انتهى الموعد النهائي
+      rolling: قبول مستمر (بلا موعد نهائي ثابت)
+      not_stated: غير مذكور في المصدر
+      time: "الساعة: {text}"
+      zone: "({text})"
+      closing: "ℹ️ تحقق من الشروط على الموقع الرسمي قبل أي خطوة."

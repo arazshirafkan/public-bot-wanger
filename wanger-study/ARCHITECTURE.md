@@ -13,7 +13,7 @@ schedule, cron-job.org, a person or `serve`.
 
 | Layer | Contents |
 |---|---|
-| `core/` | copied and bot-independent: HTTP, robots, feeds, Gemini, prompts, daily quota, Telegram client, text, URLs, fingerprints, DB engine, heartbeat |
+| `core/` | copied and bot-independent: HTTP, robots, feeds, Gemini, prompts, daily quota, Telegram client, mother bot webhook, text, URLs, fingerprints, DB engine, heartbeat |
 | `domain/`, `formatting/` | pure study rules: categories, countries, deadlines, Jalali, facts, screening, duplicates, the Persian draft, the guard, the post, the card |
 | `ai/` | the answers each AI operation must give |
 | `services/` | inbox, commands, ingest, dedup, queue, AI stage, review, posts, publish, coordination (lock), health, server heartbeat |
@@ -114,3 +114,9 @@ stays with `superseded_at`: the correction shows what the old post said.
   confirmation takes over, and its new deadline is told once.
 - **ADR-S32 — A broadcast fixes its recipients at the confirmation** and claims each person before the copy: an unknown
   outcome is counted as not arrived and never repeated.
+- **ADR-S33 — Other languages quote, they do not translate.** The guard checks Persian texts only, so a translation
+  would be unchecked. Names, dates and status are localised; the rest is the source's own sentence.
+- **ADR-S34 — Events to the mother bot are at least once.** The cursor moves after a 2xx only; every event has a
+  stable `id`. Only what the channel shows is sent, never a held item or anything about users. Both settings or
+  neither; the address is treated as a secret.
+- **ADR-S35 — The shared core is not used yet.** It is not in `main`; building one is a separate job of the owner.

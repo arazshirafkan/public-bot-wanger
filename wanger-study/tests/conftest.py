@@ -25,6 +25,7 @@ from wanger_study.core.db_engine import MEMORY_URL, create_all, create_engine, s
 from wanger_study.core.http.fetcher import SafeFetcher
 from wanger_study.core.http.robots import RobotsChecker
 from wanger_study.core.http.ssrf import StaticResolver, UrlGuard
+from wanger_study.core.mother import MotherBot
 from wanger_study.core.telegram.client import TelegramNotSent, TelegramUncertain
 from wanger_study.db.repositories import Repositories
 from wanger_study.domain.enums import PublishMode
@@ -287,6 +288,7 @@ class Harness:
     output: list[str] = field(default_factory=list)
     robots: bool = False
     ai: FakeAI | None = None
+    mother: MotherBot | None = None
     owner_id: int | None = None
     admin_ids: frozenset[int] = frozenset()
 
@@ -308,6 +310,7 @@ class Harness:
             limiter=IntervalRateLimiter(0, sleep=no_sleep),
             out=self.output.append,
             ai=self.ai,
+            mother=self.mother,
             owner_id=self.owner_id,
             admin_ids=self.admin_ids,
             sleep=no_sleep,

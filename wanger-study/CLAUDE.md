@@ -72,6 +72,7 @@ python -m wanger_study serve | health       # the always-on server (deploy/), he
   what makes it unique.
 - Users (`services/users.py`): store nothing new about a person without adding it to `UserRepo.delete`, the
   `privacy` text of every language and the deletion test. Never log a user id with what they did.
+- Events to the mother bot carry only what the channel shows.
 - Texts for users live in `config/locales.yaml`, the same keys in every language.
 - An approval counts only for the version on the card (`services/posts.py: version_of`).
 - A changed prompt is a new file version (`prompts/<name>.<lang>.vN.md`).

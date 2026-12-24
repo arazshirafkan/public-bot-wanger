@@ -373,3 +373,53 @@ async def test_users_can_be_switched_off(h: Harness) -> None:
     h.telegram.write("UK", SARA)
     await later(h)
     assert screens(h, SARA) == [] and await rows(h, User) == []
+
+
+# ------------------------------------------------------------------------------ languages
+
+
+def test_every_language_names_every_country_level_and_field() -> None:
+    config = make_config()
+    for code, language in config.locales.languages.items():
+        if code == config.locales.default:
+            continue
+        assert set(language.countries) == {c.id for c in config.countries.countries}, code
+        assert set(language.levels) == {t.id for t in config.levels.levels}, code
+        assert set(language.fields) == {t.id for t in config.fields_of_study.fields}, code
+
+
+@pytest.mark.parametrize("code", ["en", "ar"])
+async def test_another_language_shows_the_sources_own_words(h: Harness, code: str) -> None:
+    texts = h.config.locales.languages[code].texts
+    await write(h, "/start")
+    assert texts["welcome"] in await tap(h, f"u:lang:{code}")
+    listing = await write(h, "UK")
+    assert UK.replace("'", "&#x27;") in listing or UK in listing
+    detail = await tap(h, buttons(h)["1"])
+    assert texts["closing"] in detail and texts["status_official"] in detail
+    assert texts["not_stated"] in detail and "2027" in detail
+    if code == "en":
+        assert not any("\u0600" <= c <= "\u06ff" for c in detail)
+        assert "31 January 2027" in detail
+
+
+async def test_the_apps_language_is_the_first_choice(h: Harness) -> None:
+    person = {"id": SARA, "is_bot": False, "language_code": "en-US"}
+    chat = {"id": SARA, "type": "private"}
+    h.telegram._update(
+        message={"message_id": 1, "date": 0, "chat": chat, "from": person, "text": "/start"}
+    )
+    await later(h)
+    assert "Search the scholarships" in last(h, SARA)
+    assert [u.language for u in await rows(h, User)] == ["en"]
+
+
+async def test_reminders_come_in_the_users_language(h: Harness) -> None:
+    await write(h, "/start")
+    await tap(h, "u:lang:en")
+    await write(h, "UK")
+    await tap(h, buttons(h)["1"])
+    await tap(h, buttons(h)["⭐ Save and remind me"])
+    h.clock.current = datetime(2027, 1, 24, 12, tzinfo=UTC)
+    await later(h)
+    assert "Reminder for a saved call: days left: 7" in last(h, SARA)

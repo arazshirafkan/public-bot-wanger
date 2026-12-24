@@ -12,6 +12,7 @@ from wanger_study.core.telegram_html import esc, link
 from wanger_study.core.text import to_persian_digits, truncate
 from wanger_study.domain.deadlines import Deadline, DeadlineSet
 from wanger_study.domain.enums import DeadlineStatus
+from wanger_study.domain.facts import Facts
 from wanger_study.domain.jalali import MONTHS_FA, to_jalali
 
 Keyboard = list[list[dict[str, Any]]]
@@ -42,6 +43,10 @@ class Locale:
 
     def field(self, term: TermConfig) -> str:
         return self._cfg.fields.get(term.id, term.name_fa)
+
+    @property
+    def name(self) -> str:
+        return self._cfg.name
 
     # ---------------------------------------------------------------- dates
     def left(self, deadline: Deadline, now: datetime) -> str:
@@ -134,3 +139,41 @@ def listing(
 
 def rows_of(buttons: Sequence[dict[str, Any]], per_row: int) -> Keyboard:
     return [list(buttons[i : i + per_row]) for i in range(0, len(buttons), per_row)]
+
+
+def detail(
+    loc: Locale,
+    title: str,
+    countries: Sequence[str],
+    levels: Sequence[str],
+    facts: Facts,
+    deadlines: DeadlineSet,
+    status_key: str,
+    source_name: str,
+    url: str,
+    now: datetime,
+) -> str:
+    """One call for readers of another language than the channel's: the source's own words in
+    quotation marks, everything else from the stored facts. Nothing is translated."""
+
+    def quoted(values: Sequence[str], long: bool) -> str:
+        if values:
+            return " / ".join(f"«{esc(v)}»" for v in values)
+        return loc("see_source") if long else loc("not_stated")
+
+    missing = loc("not_stated")
+    where = loc("country", text=esc(", ".join(countries)) or missing)
+    level = loc("level", text=esc(", ".join(levels)) or missing)
+    lines = [
+        f"🎓 <b>{esc(truncate(title, 400))}</b>",
+        "",
+        f"{where} | {level}",
+        loc("funding", text=quoted(facts.funding, facts.funding_long)),
+        loc("conditions", text=quoted(facts.conditions, facts.conditions_long)),
+        loc.deadlines(deadlines, now),
+        loc("status", text=loc(status_key)),
+        loc("source", text=link(url, source_name)),
+        "",
+        loc("closing"),
+    ]
+    return "\n".join(lines)

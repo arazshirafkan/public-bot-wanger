@@ -129,7 +129,7 @@ class PersonalService:
         text = notice(
             loc,
             loc(head, left=left) if head == "reminder" else loc(head),
-            call.title,
+            self._users.title(loc, call),
             deadlines,
             await self._posts.status_key(repos, call.article),
             self._posts.source_name(call.article),

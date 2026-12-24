@@ -151,3 +151,11 @@ users:
 broadcast:                       # /broadcast of the owner
   per_second: 20
   max_per_run: 1000              # the rest at the next run
+
+# --- Phase 6: what the channel shows, told to the mother bot. On when WANGER_STUDY_MOTHER_URL and
+# WANGER_STUDY_MOTHER_SECRET are set. ---
+mother:
+  enabled: true
+  timeout_seconds: 10
+  batch_size: 50
+  backoff_minutes: 15            # doubled after every failure, at most a day

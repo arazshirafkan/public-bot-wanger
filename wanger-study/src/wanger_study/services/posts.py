@@ -133,10 +133,7 @@ class PostBuilder:
     ) -> str:
         source = self._cfg.source(article.source_id)
         category = self._cfg.categories.get(article.category)
-        body = "\n".join(
-            part for part in (article.description_original, article.content_original) if part
-        )
-        found = self._facts.read(article.title_original, body)
+        found = self.facts(article)
         if summary is not None:
             draft = Draft.model_validate(summary.draft)
             title, text, facts = draft.title.text, draft.summary_text, _persian(draft, found)
@@ -172,6 +169,18 @@ class PostBuilder:
             category = self._cfg.categories.get(article.category)
             return f"{category.name_fa if category else ''} — {self.source_name(article)}"
         return title
+
+    def original_title(self, article: Article) -> str | None:
+        """For readers of another language; None: after a correction its date may be the old one."""
+        title = article.title_original
+        if article.reply_kind == ReplyKind.DEADLINE.value and self._reader.mentions(title):
+            return None
+        return title
+
+    def facts(self, article: Article) -> Facts:
+        """Funding and conditions in the source's own words."""
+        parts = (article.description_original, article.content_original)
+        return self._facts.read(article.title_original, "\n".join(p for p in parts if p))
 
     def source_name(self, article: Article) -> str:
         source = self._cfg.source(article.source_id)

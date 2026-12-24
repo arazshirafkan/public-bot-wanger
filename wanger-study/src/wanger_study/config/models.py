@@ -507,6 +507,15 @@ class BroadcastConfig(StrictModel):
     max_per_run: int = Field(default=1000, ge=1)
 
 
+class MotherConfig(StrictModel):
+    """Events to the mother bot; the address and the secret are settings."""
+
+    enabled: bool = True
+    timeout_seconds: float = Field(default=10, gt=0, le=60)
+    batch_size: int = Field(default=50, ge=1, le=500)
+    backoff_minutes: int = Field(default=15, ge=1)  # doubled after every failure, at most a day
+
+
 class PipelineConfig(StrictModel):
     timezone: str = "Asia/Tehran"
     http: HttpConfig = HttpConfig()
@@ -526,6 +535,7 @@ class PipelineConfig(StrictModel):
     weekly_report: WeeklyConfig = WeeklyConfig()
     users: UsersConfig = UsersConfig()
     broadcast: BroadcastConfig = BroadcastConfig()
+    mother: MotherConfig = MotherConfig()
 
 
 class AppConfig(StrictModel):

@@ -14,6 +14,7 @@ from wanger_study.core.db_engine import MEMORY_URL, create_all, create_engine
 from wanger_study.core.http.fetcher import SafeFetcher
 from wanger_study.core.http.robots import RobotsChecker
 from wanger_study.core.http.ssrf import SystemResolver, UrlGuard
+from wanger_study.core.mother import WebhookMotherBot
 from wanger_study.core.telegram.client import TelegramClient
 from wanger_study.ports import SystemClock
 from wanger_study.services.coordination import DbRunLock, IntervalRateLimiter
@@ -49,6 +50,21 @@ def feed_client(config: AppConfig) -> httpx.AsyncClient:
 def safe_fetcher(config: AppConfig, client: httpx.AsyncClient) -> SafeFetcher:
     http = config.pipeline.http
     return SafeFetcher(client, UrlGuard(SystemResolver(), http.allowed_ports), http)
+
+
+def mother_bot(
+    settings: Settings, config: AppConfig, client: httpx.AsyncClient
+) -> WebhookMotherBot | None:
+    url, secret = settings.mother_url, settings.mother_secret
+    if url is None and secret is None:
+        return None
+    if url is None or secret is None:
+        raise SetupError("WANGER_STUDY_MOTHER_URL and WANGER_STUDY_MOTHER_SECRET go together")
+    timeout = config.pipeline.mother.timeout_seconds
+    try:
+        return WebhookMotherBot("wanger-study", url.get_secret_value(), secret, client, timeout)
+    except ValueError as exc:
+        raise SetupError(f"WANGER_STUDY_MOTHER_…: {exc}") from None
 
 
 @asynccontextmanager
@@ -90,6 +106,8 @@ async def build(
             timeout=httpx.Timeout(config.pipeline.ai.timeout_seconds, connect=10),
             follow_redirects=False,
         ) as ai_http,
+        # nothing from the environment (proxies): the address may be secret
+        httpx.AsyncClient(trust_env=False, follow_redirects=False) as mother_http,
     ):
         fetcher = safe_fetcher(config, feeds)
         http = config.pipeline.http
@@ -106,6 +124,7 @@ async def build(
         if settings.gemini_api_key is not None and config.pipeline.ai.enabled:
             prompts = PromptLibrary.load(settings.prompts_dir)
             ai = GeminiProvider(settings.gemini_api_key, ai_http, config.pipeline.ai, prompts)
+        mother = mother_bot(settings, config, mother_http)
         try:
             yield Deps(
                 config=config,
@@ -119,6 +138,7 @@ async def build(
                 limiter=IntervalRateLimiter(config.pipeline.publish.min_interval_seconds),
                 out=out,
                 ai=ai,
+                mother=mother,
                 owner_id=settings.owner_id,
                 admin_ids=settings.admin_id_set,
             )
