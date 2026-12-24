@@ -9,7 +9,8 @@ Per batch of ``ai.articles_per_call`` items (one source report each):
    more confidence), an update (a reply under the story's post) or a contradiction (a human sees
    both values). A plain repeat of a prepared story is merged before step 1, without a call;
 5. importance + confidence (domain/scoring.py), then the route (domain/editorial.py): ``queued``
-   (+ a publish job, priority = importance) or ``pending_review``. What the screening held stays
+   (+ a publish job) or ``pending_review``; then the owner's rules and the 🚨 flag, which can
+   never publish more. What the screening held stays
    held for a human, whatever the AI says about it;
 6. new names → unverified glossary proposals.
 
@@ -41,8 +42,8 @@ from wanger_trade.ai.provider import (
 from wanger_trade.config.models import AIConfig, AppConfig
 from wanger_trade.db.repositories import Repositories
 from wanger_trade.db.tables import AIRun, Article, ProcessingJob, Summary
+from wanger_trade.domain import breaking, rules, scoring
 from wanger_trade.domain import guard as guard_layer1
-from wanger_trade.domain import scoring
 from wanger_trade.domain.editorial import Route, final_event, route, sensitive_reasons
 from wanger_trade.domain.enums import (
     ArticleStatus,
@@ -187,6 +188,7 @@ class AIStage:
         self._finance = FinanceGuard(config)
         self._stories = StoryService(config, self._finance)
         self._glossary = Glossary([])
+        self._rules = config.rules.compiled()
 
     @property
     def provider(self) -> AIProvider | None:
@@ -207,7 +209,7 @@ class AIStage:
         self._stop = None
         budget = await self._budget(repos, ctx)
         self._stories.start()
-        glossary = self._glossary = Glossary(await self._names(repos))
+        glossary: Glossary | None = None  # read only when there is work
         lease = timedelta(minutes=max(10, self._cfg.pipeline.locks.run_ttl_minutes))
         while self._stop is None:
             jobs = await repos.jobs.claim(
@@ -216,6 +218,8 @@ class AIStage:
             await repos.commit()
             if not jobs:
                 break
+            if glossary is None:
+                glossary = self._glossary = Glossary(await self._names(repos))
             items = await self._items(repos, ctx, jobs, glossary, report)
             items = [
                 i for i in items if not await self._from_cache(repos, ctx, i, glossary, report)
@@ -681,6 +685,29 @@ class AIStage:
             importance=importance.value,
             contradicted=placement is not None and placement.contradicted,
         )
+        ruled = rules.apply(
+            self._rules,
+            {
+                "event_type": event.value,
+                "market": article.market,
+                "assets": list(article.assets or []),
+                "source": article.source_id,
+                "source_type": source.source_type.value if source else None,
+                "language": article.language,
+                "confidence": conf.value,
+                "importance": importance.value,
+                "independent_sources": placement.story.independent_sources if placement else 1,
+                "official": official,
+                "official_confirmation": bool(placement and placement.story.official_confirmation),
+                "story_role": placement.role.value if placement else None,
+            },
+        )
+        # a rule can only stop what every safety check let through
+        if decision.status is ArticleStatus.QUEUED and ruled.human_review:
+            decision = Route(ArticleStatus.PENDING_REVIEW, f"rule:{ruled.human_review}")
+        urgent = breaking.candidate(
+            event, importance.value, cfg.pipeline.breaking, rule=ruled.breaking
+        )
         if placement is not None and placement.role is StoryRole.SUPPORT:
             decision = Route(ArticleStatus.MERGED, f"same story #{placement.story.id}")
 
@@ -722,13 +749,18 @@ class AIStage:
                 if placement
                 else {}
             ),
+            "priority": importance.value + ruled.priority + (breaking.PRIORITY if urgent else 0),
+            **({"rules": ruled.matched} if ruled.matched else {}),
+            **({breaking.CANDIDATE: urgent} if urgent else {}),
         }
         article.ai_attempts = item.job.attempts
         waits = decision.status is ArticleStatus.PENDING_REVIEW
         article.review_reason = decision.reason[:300] if waits else None
         await repos.articles.set_status(article, decision.status, now, decision.reason)
         if decision.status is ArticleStatus.QUEUED:
-            await repos.jobs.enqueue(article.id, Stage.PUBLISH, now, importance.value, reset=True)
+            await repos.jobs.enqueue(
+                article.id, Stage.PUBLISH, now, article.scores["priority"], reset=True
+            )
         await repos.jobs.finish(
             item.job,
             JobStatus.DONE,

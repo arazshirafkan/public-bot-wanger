@@ -1,4 +1,4 @@
-# Development / self-hosting image. Production in Phase 1 is GitHub Actions (README).
+# The image of the always-on server (deploy/) and of development (docker-compose.yml).
 FROM python:3.12-slim
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
@@ -11,7 +11,7 @@ RUN useradd --create-home --uid 10001 app
 
 COPY pyproject.toml README.md ./
 COPY src ./src
-RUN pip install .
+RUN pip install ".[api]"
 
 COPY alembic.ini ./
 COPY migrations ./migrations

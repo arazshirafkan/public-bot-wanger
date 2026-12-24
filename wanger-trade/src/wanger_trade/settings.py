@@ -46,6 +46,11 @@ class Settings(BaseSettings):
     gemini_api_key: SecretStr | None = None  # Persian summaries (Gemini free tier)
     #: optional free Demo key, used only with config/market_data.yaml → coingecko.enabled
     coingecko_api_key: SecretStr | None = None
+    #: the read-only dashboard of `serve` (≥ 16 characters); empty = no dashboard
+    dashboard_token: SecretStr | None = None
+    #: the mother bot's webhook (https) and the HMAC secret; one of them empty = off
+    mother_url: SecretStr | None = None
+    mother_secret: SecretStr | None = None
     #: the owner's numeric Telegram id. Read from the environment, never hard-coded.
     owner_id: int | None = None
     admin_ids: str = ""  # comma-separated numeric ids, besides the owner
@@ -64,7 +69,14 @@ class Settings(BaseSettings):
     telegram_api_base: str = "https://api.telegram.org"
 
     @field_validator(
-        "bot_token", "database_url", "gemini_api_key", "coingecko_api_key", mode="before"
+        "bot_token",
+        "database_url",
+        "gemini_api_key",
+        "coingecko_api_key",
+        "dashboard_token",
+        "mother_url",
+        "mother_secret",
+        mode="before",
     )
     @classmethod
     def _empty_is_none(cls, value: object) -> object:
@@ -78,6 +90,20 @@ class Settings(BaseSettings):
     def _empty_number_is_none(cls, value: object) -> object:
         if isinstance(value, str) and not value.strip():
             return None
+        return value
+
+    @field_validator("dashboard_token", mode="after")
+    @classmethod
+    def _long_token(cls, value: SecretStr | None) -> SecretStr | None:
+        if value is not None and len(value.get_secret_value()) < 16:
+            raise ValueError("WANGER_TRADE_DASHBOARD_TOKEN needs at least 16 characters")
+        return value
+
+    @field_validator("mother_url", mode="after")
+    @classmethod
+    def _https(cls, value: SecretStr | None) -> SecretStr | None:
+        if value is not None and not value.get_secret_value().lower().startswith("https://"):
+            raise ValueError("WANGER_TRADE_MOTHER_URL must be an https:// address")
         return value
 
     @field_validator("bot_token", mode="after")
@@ -123,6 +149,9 @@ class Settings(BaseSettings):
                 self.database_url,
                 self.gemini_api_key,
                 self.coingecko_api_key,
+                self.dashboard_token,
+                self.mother_url,
+                self.mother_secret,
             )
             if s is not None and s.get_secret_value()
         ]

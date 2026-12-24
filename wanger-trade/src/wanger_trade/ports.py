@@ -63,3 +63,9 @@ class RateLimiter(Protocol):
     """Waits until one more call of ``key`` is allowed (Telegram sends)."""
 
     async def wait(self, key: str) -> None: ...
+
+
+class MotherSender(Protocol):
+    """Reports to the owner's mother bot; False when it was not delivered."""
+
+    async def send(self, kind: str, payload: dict[str, Any]) -> bool: ...

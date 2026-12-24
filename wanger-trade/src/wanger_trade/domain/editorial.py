@@ -99,6 +99,8 @@ def reason_fa(reason: str | None, events: EventsFile) -> str:
         return "—"
     if reason.startswith("ai_failed"):
         return "AI نتوانست متن فارسی بسازد"
+    if reason.startswith("rule:"):
+        return f"قاعدهٔ سردبیری شما: {reason.removeprefix('rule:')}"
     if not reason.startswith("sensitive:"):
         return REASONS_FA.get(reason, reason)
     parts = []

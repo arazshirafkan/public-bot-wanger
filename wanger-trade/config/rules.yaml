@@ -1,0 +1,27 @@
+# Editorial rules of the owner, checked after an item is scored. No code change needed.
+# Each rule: `when` (a condition) -> `then` (actions). Later rules win for the same action.
+#
+# Condition: comparisons joined by and / or / not, with ( ), e.g.
+#   market == crypto and importance < 50
+#   assets in [BTC, ETH] and source_type == financial_news
+# Fields: event_type (events.yaml), market, assets (markets.yaml), source, source_type
+#   (sources.yaml), language, confidence, importance, independent_sources, official,
+#   official_confirmation, story_role.
+# Actions: human_review: true (your card first) | priority: critical, high, normal, low |
+#   breaking: true, false (freshness and the hourly cap still count).
+#
+# A rule makes the bot stricter or reorders it. It can never publish what a safety check sends to
+# you (guard, sensitive types, contradictions, confidence below 50): those are decided first.
+version: 1
+rules:
+  - name: very-important-first
+    when: importance >= 85
+    then: {priority: critical}
+
+  - name: official-decisions-first
+    when: official == true and event_type in [rate_decision, economic_data]
+    then: {priority: high}
+
+  - name: small-company-news-waits
+    when: market == stocks and event_type in [earnings, merger_acquisition, ipo] and importance < 45
+    then: {human_review: true}

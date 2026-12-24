@@ -24,6 +24,7 @@ from wanger_trade.config.models import AppConfig
 from wanger_trade.db.repositories import Repositories
 from wanger_trade.db.tables import Article, ReviewRequest, Summary
 from wanger_trade.domain import guard as guard_layer1
+from wanger_trade.domain.breaking import CANDIDATE
 from wanger_trade.domain.editorial import reason_fa
 from wanger_trade.domain.enums import (
     ArticleStatus,
@@ -158,6 +159,8 @@ class ReviewService:
             original_title=article.title_original,
             original_url=self._posts.link(article),
             names_to_check=names,
+            rules=list((article.scores or {}).get("rules") or []),
+            breaking=bool((article.scores or {}).get(CANDIDATE)),
         )
         return render_review_card(card, self._review.preview_chars), preview is not None
 
@@ -345,7 +348,7 @@ class ReviewService:
         priority = (
             PUBLISH_NOW_PRIORITY
             if action is ReviewAction.PUBLISH
-            else (article.importance_score or 50)
+            else int((article.scores or {}).get("priority", article.importance_score or 50))
         )
         await repos.articles.set_status(
             article, ArticleStatus.QUEUED, now, f"{action.value} by {admin_id}"

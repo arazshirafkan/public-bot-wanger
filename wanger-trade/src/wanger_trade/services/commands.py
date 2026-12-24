@@ -4,8 +4,8 @@ Only numeric ids from WANGER_TRADE_OWNER_ID / WANGER_TRADE_ADMIN_IDS are answere
 ignored without a reply. Commands and buttons are read on the next run (getUpdates).
 
 /start /help · /panel · /status · /pending · /approve N · /publish N · /reject N · /story N ·
-/names · /name ID [نام] · /markets · /asset SYMBOL · /sources · /channels · /calendar ·
-/pause · /resume
+/names · /name ID [نام] · /markets · /asset SYMBOL · /channels · /calendar · /pause · /resume
+and those of ``admin_commands.py``.
 """
 
 from __future__ import annotations
@@ -22,18 +22,26 @@ from wanger_trade.db.repositories import Repositories
 from wanger_trade.domain.admin_state import MARKETS_OFF_KEY, PAUSED_KEY, AdminState
 from wanger_trade.domain.chatref import ChatRef
 from wanger_trade.domain.editorial import reason_fa
-from wanger_trade.domain.enums import ArticleStatus, PublishMode, ReviewAction
+from wanger_trade.domain.enums import ArticleStatus, ReviewAction
 from wanger_trade.domain.stories import CLAIM_FA
-from wanger_trade.domain.text import to_persian_digits, truncate
+from wanger_trade.domain.text import truncate
 from wanger_trade.domain.translation import reason_fa as reason_of
 from wanger_trade.formatting.post import contradiction_lines
 from wanger_trade.formatting.telegram_html import esc, split_html
+from wanger_trade.services.admin_commands import (
+    MODE_FA,
+    STATUS_FA,
+    AdminCommands,
+    admin_state,
+    fa,
+)
 from wanger_trade.services.ai_stage import daily_quota, quota_day_start
 from wanger_trade.services.calendar import CalendarService
 from wanger_trade.services.context import RunContext
 from wanger_trade.services.market_data import MarketDataService
 from wanger_trade.services.publish import Target
 from wanger_trade.services.review import ReviewService
+from wanger_trade.services.server import read_heartbeat, status_line
 
 log = logging.getLogger("wanger_trade.commands")
 
@@ -56,30 +64,20 @@ HELP = """🤖 <b>Wanger Trade News — دستورهای ادمین</b>
 /names — نام‌های تأییدنشدهٔ واژه‌نامه
 /name ID — تأیید املای نام شمارهٔ ID
 /name ID املای درست — تأیید با املای تازه
-/sources — وضعیت منبع‌ها
+/trending — موضوع‌هایی که بیشتر از معمول در خبرها هستند
 /pause و /resume — توقف و ادامهٔ انتشار
 /calendar — رویدادهای اقتصادی امروز
 /channels — کانال‌های جدا و زبان‌ها
 
+<b>مدیریت</b>
+/settings — تنظیمات و تغییرشان
+/sources — وضعیت منبع‌ها؛ /sources off شناسه و /sources on شناسه
+/rules — قواعد سردبیری شما
+/stats — آمار ۲۴ ساعت
+/ai — مصرف AI
+/channel — مقصد انتشار
+
 دستورها و دکمه‌ها در اجرای بعدی ربات (چند دقیقه) خوانده می‌شوند."""
-
-STATUS_FA = {
-    "new": "تازه",
-    "ai_pending": "منتظر AI",
-    "pending_review": "منتظر بررسی",
-    "held": "نگه‌داشته",
-    "queued": "در صف انتشار",
-    "published": "منتشرشده",
-    "previewed": "پیش‌نمایش",
-    "rejected": "ردشده",
-    "expired": "منقضی",
-    "duplicate": "تکراری",
-    "merged": "ادغام‌شده",
-    "failed": "ناموفق",
-    "uncertain": "نامعلوم",
-    "skipped": "کنارگذاشته",
-}
-
 
 STORY_SHOWN = 8
 ROLE_FA = {
@@ -89,32 +87,19 @@ ROLE_FA = {
     "contradiction": "گزارش متفاوت",
     "rejected": "ردشده",
 }
-MODE_FA = {
-    PublishMode.DRY_RUN: "آزمایشی (چیزی فرستاده نمی‌شود)",
-    PublishMode.TEST: "کانال تست",
-    PublishMode.MAIN: "کانال اصلی",
-}
 PANEL_KEYBOARD: dict[str, Any] = {
     "inline_keyboard": [
         [{"text": text, "callback_data": f"{PANEL_PREFIX}:{data}"} for text, data in row]
         for row in (
             (("📊 وضعیت", "status"), ("🧐 منتظر تصمیم", "pending")),
             (("🏷 بازارها", "markets"), ("📡 منبع‌ها", "sources")),
-            (("🔤 نام‌ها", "names"),),
+            (("🔤 نام‌ها", "names"), ("📈 ترند", "trending")),
+            (("🗓 آمار", "stats"), ("🤖 مصرف AI", "ai")),
+            (("⚙️ تنظیمات", "settings"), ("📏 قاعده‌ها", "rules")),
             (("⏸ توقف انتشار", "pause"), ("▶️ ادامه", "resume")),
         )
     ]
 }
-
-
-async def admin_state(repos: Repositories) -> AdminState:
-    return AdminState.of(
-        await repos.settings.get(PAUSED_KEY), await repos.settings.get(MARKETS_OFF_KEY)
-    )
-
-
-def fa(n: int | str) -> str:
-    return to_persian_digits(str(n))
 
 
 class CommandService:
@@ -133,6 +118,7 @@ class CommandService:
         self._cfg = config
         self._target = target
         self._review = review
+        self._admin = AdminCommands(config, target)
 
     async def handle(self, repos: Repositories, ctx: RunContext, message: Message) -> str:
         sender = message.from_user.id if message.from_user else None
@@ -147,6 +133,7 @@ class CommandService:
         command = head[1:].split("@", 1)[0].lower()
         args = rest.strip()
         handler = {
+            **self._admin.handlers(),
             "start": self._help,
             "help": self._help,
             "status": self._status,
@@ -157,7 +144,6 @@ class CommandService:
             "story": self._story,
             "names": self._names,
             "name": self._name,
-            "sources": self._sources,
             "pause": self._pause,
             "resume": self._resume,
             "asset": self._asset,
@@ -204,10 +190,10 @@ class CommandService:
                 )
             return "command:market_toggle"
         handler = {
+            **self._admin.handlers(),
             "status": self._status,
             "pending": self._pending,
             "markets": self._markets,
-            "sources": self._sources,
             "names": self._names,
             "pause": self._pause,
             "resume": self._resume,
@@ -266,6 +252,7 @@ class CommandService:
             "📊 <b>وضعیت Wanger Trade News</b>",
             f"انتشار: {MODE_FA[self._target.mode]}" + (" — ⏸ متوقف" if state.paused else ""),
             *([f"بازارهای خاموش: {esc('، '.join(off))}"] if off else []),
+            status_line(await read_heartbeat(repos), ctx.now(), self._cfg.pipeline.worker),
             f"AI امروز: {fa(used)} از {fa(quota)} درخواست",
         ]
         for status in (
@@ -399,21 +386,6 @@ class CommandService:
         if paused:
             return "⏸ انتشار متوقف شد. جمع‌آوری ادامه دارد. ادامه: /resume"
         return "▶️ انتشار ادامه دارد. خبرهایی که در این مدت قدیمی شده‌اند منتشر نمی‌شوند."
-
-    async def _sources(self, repos: Repositories, ctx: RunContext, sender: int, args: str) -> str:
-        health = await repos.sources.all_health()
-        lines = ["📡 <b>منبع‌ها</b>"]
-        for source in self._cfg.active_sources:
-            row = health.get(source.id)
-            if row is None or row.last_attempt_at is None:
-                mark, note = "▫️", "هنوز خوانده نشده"
-            elif row.consecutive_failures:
-                mark, note = "🔴", f"{fa(row.consecutive_failures)} خطای پیاپی"
-            else:
-                mark, note = "🟢", "سالم"
-            lines.append(f"{mark} {esc(source.name)} — {note}")
-        lines.append("\nروشن/خاموش کردن منبع: فایل config/sources.yaml")
-        return "\n".join(lines)
 
     async def _asset(self, repos: Repositories, ctx: RunContext, sender: int, args: str) -> str:
         wanted = args.strip().lstrip("$").upper()

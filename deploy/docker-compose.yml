@@ -162,7 +162,7 @@ services:
       - path: "${WANGER_ENV_DIR:-/opt/wanger/env}/wanger-trade.env"
         required: false
     ports:
-      - "127.0.0.1:8084:8080"   # reserved for the read-only dashboard (Phase 5); nothing listens yet
+      - "127.0.0.1:8084:8080"   # the read-only dashboard: reachable only through an SSH tunnel
     depends_on:
       wanger-trade-migrate:
         condition: service_completed_successfully

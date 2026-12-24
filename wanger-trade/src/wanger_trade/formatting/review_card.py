@@ -28,6 +28,8 @@ class ReviewCard:
     original_title: str
     original_url: str
     names_to_check: Sequence[str] = field(default_factory=tuple)
+    rules: Sequence[str] = ()  # the owner's editorial rules that matched
+    breaking: bool = False  # goes out as 🚨 if approved while it is fresh
 
 
 def _strip_tags(markup: str) -> str:
@@ -46,6 +48,10 @@ def render_review_card(card: ReviewCard, preview_chars: int) -> str:
         + (f" ({esc(LABELS_FA.get(card.confidence_label, ''))})" if card.confidence_label else ""),
         "منبع: " + " · ".join(esc(part) for part in about if part),
     ]
+    if card.breaking:
+        head.append("🚨 نامزد خبر فوری: اگر زود تأیید شود با نشان «فوری» می‌رود")
+    if card.rules:
+        head.append(f"📏 قاعده‌ها: {esc('، '.join(card.rules))}")
     blocks = ["\n".join(head)]
     if card.issues:
         blocks.append(

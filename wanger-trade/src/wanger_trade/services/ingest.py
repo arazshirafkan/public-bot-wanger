@@ -307,7 +307,7 @@ class IngestService:
                     article, hit.original_id, hit.level, hit.kind, now, hit.score
                 )
                 status = ArticleStatus.DUPLICATE
-            self._dedup.index.add(article)
+            self._dedup.add(article)
             await repos.jobs.record(
                 article.id,
                 Stage.INGEST,
