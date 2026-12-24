@@ -7,8 +7,8 @@
 | 1 | Skeleton, database, tested sources, normalization, classification, screening, dedup, the **test** channel, CLI, workflow, tests | ✅ built (2026-12-23), approved |
 | 2 | AI (Gemini free tier), Persian summary, hallucination guard and financial guard, human review cards and admin commands, financial glossary | ✅ built (2026-12-23), approved |
 | 3 | Story clustering, multi-source verification, contradictions, claim/evidence, comparing numbers between sources | ✅ built (2026-12-23), approved |
-| 4 | Economic calendar, market data from a free API whose terms allow it, separate channels and other languages | ✅ built (2026-12-24), waiting for the owner's review |
-| 5 | Breaking, trending, daily and weekly digests, editorial rules, analytics, read-only dashboard, the server switched on, mother bot | ⏳ |
+| 4 | Economic calendar, market data from a free API whose terms allow it, separate channels and other languages | ✅ built (2026-12-24), approved |
+| 5 | Breaking, trending, daily and weekly digests, editorial rules, analytics, read-only dashboard, the always-on server, mother bot | ✅ built (2026-12-24), waiting for the owner's review; the server profile stays off until the owner switches it on |
 
 ## Phase 1 — what is built
 
@@ -69,7 +69,28 @@
 - **robots.txt by RFC 9309** (`domain/robots.py`); two sources had to be switched off.
 - **Database:** Alembic `0004`: `calendar_events`.
 
+## Phase 5 — what is built
+
+- **Breaking** (`domain/breaking.py`): 🚨 for fresh, important, undisputed news, at most 3 an hour;
+  checked again just before the send. Extra channels say it in their language.
+- **Digests** (`domain/digest.py`, `services/digest.py`): daily 22:00, weekly Saturday 11:00 Tehran,
+  from posts already sent; no AI.
+- **Trends** (`domain/trending.py`, `services/insights.py`): private alerts and `/trending`.
+- **Editorial rules** (`config/rules.yaml`, `domain/rules.py`): a small grammar, never `eval`.
+- **Settings in the bot** (`domain/admin_state.py`): `/settings`, `/sources on|off`; `/stats`, `/ai`,
+  `/rules`, `/channel`; a reliability change is only suggested, from the owner's own decisions.
+- **Dashboard** (`api/`): read-only, token, strict CSP; inside `serve`, `127.0.0.1:8084`.
+- **Mother bot** (`adapters/mother.py`): signed webhook, counts only.
+- **Small free database:** the config is mirrored only when it changed, recent items and the
+  glossary are read only when needed (91 → 20 KB per quiet run), daily clean-up.
+- **Database:** Alembic `0005`: `trending_topics`.
+
 ## Known limits
+
+- The breaking and digest thresholds were chosen without real Gemini scores: watch the test channel.
+- Trends need 24 hours of history and count only assets and the institutions of `stories.yaml`.
+- The digests are Persian and go to the main target only.
+- The server's memory was measured here (about 130 MB with the dashboard), not on the owner's VM.
 
 - The hand-copied dates need a yearly look (`checked` / `until` in `calendar.yaml`; the bot tells the
   owner when a schedule has ended). BLS had not published its 2027 dates on 2026-12-24.
@@ -101,8 +122,6 @@
 
 - Dedup still reads numbers with `domain/text.normalize_numbers` (English and Persian notation): move
   it to `domain/quantities.py` when a source in another language is switched on.
-- Phase 5: the dashboard on `127.0.0.1:8084`; the server's memory and the database's free limits
-  before switching on.
 - When the shared core of Wanger News Phase 8 is in `main`, replace the copied core.
 
 ## Waiting for the owner

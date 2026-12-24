@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Wanger Trade News — داشبورد</title>
+<link rel="stylesheet" href="/app.css">
+</head>
+<body>
+<header>
+  <h1>Wanger Trade News</h1>
+  <span id="state" class="muted">—</span>
+</header>
+<section id="login">
+  <p>توکن داشبورد (<code>WANGER_TRADE_DASHBOARD_TOKEN</code>) را وارد کنید. فقط در همین تب نگه داشته می‌شود.</p>
+  <form id="token-form"><input id="token" type="password" autocomplete="off" required><button>ورود</button></form>
+  <p id="error" class="error"></p>
+</section>
+<main id="main" hidden>
+  <nav>
+    <button data-view="overview">خلاصه</button>
+    <button data-view="pending_review">منتظر بررسی</button>
+    <button data-view="published">منتشرشده</button>
+    <button data-view="stories">ماجراها</button>
+    <button data-view="sources">منبع‌ها</button>
+    <button data-view="ai">AI</button>
+    <button data-view="trending">ترند</button>
+    <button id="logout">خروج</button>
+  </nav>
+  <div id="view"></div>
+  <p class="muted">فقط خواندنی: تصمیم‌ها (تأیید، انتشار، تنظیمات) فقط در خود ربات.</p>
+</main>
+<script src="/app.js"></script>
+</body>
+</html>

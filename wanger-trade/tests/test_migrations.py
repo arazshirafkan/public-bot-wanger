@@ -38,7 +38,8 @@ PHASE2_TABLES = {
 }
 PHASE3_TABLES = {"story_clusters", "claims", "evidence"}
 PHASE4_TABLES = {"calendar_events"}
-TABLES = PHASE1_TABLES | PHASE2_TABLES | PHASE3_TABLES | PHASE4_TABLES
+PHASE5_TABLES = {"trending_topics"}
+TABLES = PHASE1_TABLES | PHASE2_TABLES | PHASE3_TABLES | PHASE4_TABLES | PHASE5_TABLES
 
 
 def alembic_config(url: str) -> Config:

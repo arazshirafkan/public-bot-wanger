@@ -33,6 +33,7 @@ def render_edition(
     confirmed: bool,
     sources: int,
     update: bool,
+    breaking: bool = False,
     source_name: str,
     url: str,
     prefix: str = "",
@@ -43,6 +44,8 @@ def render_edition(
     note = ""
     if update:
         note = f"🔁 {labels.update_official if official else labels.update}"
+    if breaking:
+        note = " | ".join(p for p in (f"🚨 {labels.breaking}", note) if p)
     tail: list[str] = []
     if assets:
         tail.append(f"🏷 {esc(labels.asset)}: {esc(', '.join(assets))}")

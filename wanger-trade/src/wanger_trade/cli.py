@@ -7,7 +7,7 @@ seed                   write config/markets.yaml and config/sources.yaml into th
 validate-config        load and validate config/*.yaml and prompts/*.md
 ai-check               one real Gemini call on a made-up item: key, model and quota
 migrate [upgrade|downgrade] [revision]   alembic (same as `alembic upgrade head`)
-serve                  the always-on server: a run every minute + heartbeat (deploy/)
+serve                  the always-on server: a run every minute, heartbeat, dashboard (deploy/)
 health                 exit 1 unless the server's heartbeat is fresh
 db-check               exit 1 unless the database is at the latest migration
 """
@@ -132,7 +132,7 @@ async def _run_once(settings: Settings, args: argparse.Namespace) -> int:
 
 
 async def _serve(settings: Settings, _args: argparse.Namespace) -> int:
-    """The always-on server: a run every minute, the heartbeat."""
+    """The always-on server: a run every minute, the heartbeat, the dashboard."""
     from wanger_trade.serve import Server, factory_for
 
     config = _load(settings)
@@ -148,6 +148,7 @@ async def _serve(settings: Settings, _args: argparse.Namespace) -> int:
         factory_for(settings, config, _out),
         settings.database_url.get_secret_value(),
         out=_out,
+        dashboard_token=settings.dashboard_token,
     )
     task = asyncio.current_task()
     if task is not None and sys.platform != "win32":  # docker stop (SIGTERM) → a clean stop
@@ -320,6 +321,7 @@ def _validate_config(settings: Settings, _args: argparse.Namespace) -> int:
         f"✔ config OK: {len(config.markets.markets)} markets, "
         f"{len(config.markets.assets)} assets, {len(config.events.events)} event types, "
         f"{len(config.active_sources)}/{len(config.sources.sources)} sources active; "
+        f"{len(config.rules.rules)} editorial rules; "
         f"glossary {len(config.glossary.names)} names ({verified} verified); "
         f"prompts {', '.join(prompts.versions)}; "
         f"calendar {len(config.calendar.sources)} schedules + {len(config.calendar.fixed)} fixed; "
@@ -463,7 +465,7 @@ def build_parser() -> argparse.ArgumentParser:
     test.add_argument("--strict", action="store_true", help="exit 2 if any feed fails")
 
     sub.add_parser("seed", help="write markets and sources into the database")
-    sub.add_parser("serve", help="always-on server: a run every minute + heartbeat")
+    sub.add_parser("serve", help="always-on server: a run every minute, heartbeat, dashboard")
     sub.add_parser("health", help="is the always-on server's heartbeat fresh? (exit 0/1)")
     sub.add_parser("validate-config", help="load and validate config/*.yaml and prompts/*.md")
     cal = sub.add_parser("calendar", help="read the official schedules and print a day's post")

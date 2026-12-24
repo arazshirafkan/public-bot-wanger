@@ -9,6 +9,7 @@ from zoneinfo import ZoneInfo
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from wanger_trade.domain import rules as rule_engine
 from wanger_trade.domain.enums import MANDATORY_REVIEW, EventType, SourceType, Transport
 
 
@@ -424,6 +425,11 @@ class WorkerConfig(StrictModel):
     heartbeat_seconds: float = Field(default=60, ge=10)
     #: scheduled Actions runs stand by while the heartbeat is younger than this
     fallback_after_minutes: float = Field(default=5, gt=0)
+    #: the read-only dashboard: served only when WANGER_TRADE_DASHBOARD_TOKEN is set
+    dashboard: bool = True
+    #: inside the container; compose publishes it on 127.0.0.1 of the server only
+    dashboard_host: str = "0.0.0.0"  # noqa: S104
+    dashboard_port: int = Field(default=8080, ge=1024, le=65535)
 
 
 class AIConfig(StrictModel):
@@ -538,6 +544,61 @@ class EditionsConfig(StrictModel):
     max_growth: float = Field(default=1.8, ge=1, le=4)
 
 
+class BreakingConfig(StrictModel):
+    """🚨 (domain/breaking.py). A flag only: it never skips a check."""
+
+    enabled: bool = True
+    importance_at_least: int = Field(default=85, ge=0, le=100)
+    #: lower thresholds for the kinds that move markets at once
+    event_thresholds: dict[EventType, int] = {}
+    #: never breaking, whatever their score or a rule says
+    never: list[EventType] = [EventType.RUMOR, EventType.ANALYST_OPINION]
+    max_age_minutes: float = Field(default=30, gt=0, le=180)
+    max_per_hour: int = Field(default=3, ge=0)
+
+    @field_validator("never")
+    @classmethod
+    def _never(cls, events: list[EventType]) -> list[EventType]:
+        if missing := {EventType.RUMOR, EventType.ANALYST_OPINION} - set(events):
+            raise ValueError(f"breaking.never must include {sorted(missing)}")
+        return events
+
+
+class TrendingConfig(StrictModel):
+    """How often an asset or institution is in the news, against its usual rate."""
+
+    enabled: bool = True
+    windows_minutes: list[int] = Field(default=[60, 240], min_length=1)
+    baseline_hours: float = Field(default=72, gt=0)
+    min_count: int = Field(default=3, ge=2)
+    min_ratio: float = Field(default=3, gt=1)
+    every_minutes: float = Field(default=15, ge=1)
+    #: one private message per subject in this many hours
+    alert_every_hours: float = Field(default=12, gt=0)
+    max_alerts_per_run: int = Field(default=3, ge=0)
+
+
+class DigestConfig(StrictModel):
+    """The daily and weekly digests: headlines of posts already sent (domain/digest.py)."""
+
+    enabled: bool = True
+    daily_hour: int | None = Field(default=22, ge=0, le=23)  # Tehran; null = none
+    weekly_weekday: int | None = Field(default=6, ge=1, le=7)  # ISO, 6 = Saturday; null = none
+    weekly_hour: int = Field(default=11, ge=0, le=23)
+    grace_hours: float = Field(default=2, gt=0, le=12)  # later than this: not sent at all
+    min_importance: int = Field(default=45, ge=0, le=100)
+    min_items: int = Field(default=3, ge=1)
+    per_market: int = Field(default=4, ge=1, le=10)
+    weekly_items: int = Field(default=10, ge=1, le=25)
+
+
+class RetentionConfig(StrictModel):
+    """What the daily clean-up removes: free databases are small (services/maintenance.py)."""
+
+    logs_days: int = Field(default=14, ge=2)  # run logs, read Telegram updates
+    texts_days: int = Field(default=30, ge=7)  # feed bodies and raw AI answers
+
+
 class PipelineConfig(StrictModel):
     timezone: str = "Asia/Tehran"
     http: HttpConfig = HttpConfig()
@@ -554,6 +615,10 @@ class PipelineConfig(StrictModel):
     scoring: ScoringConfig = ScoringConfig()
     stories: StoriesConfig = StoriesConfig()
     editions: EditionsConfig = EditionsConfig()
+    breaking: BreakingConfig = BreakingConfig()
+    trending: TrendingConfig = TrendingConfig()
+    digest: DigestConfig = DigestConfig()
+    retention: RetentionConfig = RetentionConfig()
 
 
 # --------------------------------------------------------------------------------------------
@@ -711,6 +776,7 @@ class PostLabels(StrictModel):
     early: str
     update: str
     update_official: str
+    breaking: str
 
     @field_validator("confirmed")
     @classmethod
@@ -748,6 +814,39 @@ class LanguagesFile(StrictModel):
     languages: dict[str, LanguagePack]
 
 
+class RuleConfig(StrictModel):
+    name: str = Field(pattern=r"^[a-z0-9][a-z0-9-]{1,39}$")
+    when: str = Field(min_length=1, max_length=500)
+    then: dict[str, bool | str]
+    enabled: bool = True
+
+    def compiled(self) -> rule_engine.Rule:
+        return rule_engine.compile_rule(self.name, self.when, self.then)
+
+    @model_validator(mode="after")
+    def _compiles(self) -> Self:
+        self.compiled()
+        return self
+
+
+class RulesFile(StrictModel):
+    """rules.yaml (Phase 5)."""
+
+    version: Literal[1] = 1
+    rules: list[RuleConfig] = []
+
+    @field_validator("rules")
+    @classmethod
+    def _unique(cls, rules: list[RuleConfig]) -> list[RuleConfig]:
+        names = [r.name for r in rules]
+        if len(names) != len(set(names)):
+            raise ValueError("rules.yaml: two rules with one name")
+        return rules
+
+    def compiled(self) -> list[rule_engine.Rule]:
+        return [r.compiled() for r in self.rules if r.enabled]
+
+
 class AppConfig(StrictModel):
     sources: SourcesFile
     markets: MarketsFile
@@ -761,6 +860,7 @@ class AppConfig(StrictModel):
     market_data: MarketDataFile
     channels: ChannelsFile
     languages: LanguagesFile
+    rules: RulesFile
 
     @model_validator(mode="after")
     def _references(self) -> AppConfig:
@@ -773,6 +873,18 @@ class AppConfig(StrictModel):
         symbols = {a.symbol for a in self.markets.assets}
         if unknown := set(self.market_data.coingecko.ids) - symbols:
             raise ValueError(f"market_data: unknown assets {sorted(unknown)}")
+        known: dict[str, set[Any]] = {
+            "event_type": set(EventType),
+            "market": {m.id for m in self.markets.markets},
+            "assets": symbols,
+            "source": {s.id for s in self.sources.sources},
+            "source_type": set(SourceType),
+        }
+        for rule in self.rules.rules:  # a misspelled value would silently never match
+            node = rule.compiled().node
+            for field, values in known.items():
+                if wrong := {v for v in rule_engine.literals(node, field) if v} - values:
+                    raise ValueError(f"rule {rule.name}: unknown {field} {sorted(map(str, wrong))}")
         for source in self.sources.sources:
             if source.market is not None and self.markets.get(source.market) is None:
                 raise ValueError(f"source {source.id}: unknown market {source.market!r}")

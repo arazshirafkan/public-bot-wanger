@@ -1,6 +1,7 @@
 """One full pass (``run-once``): lock → seed → inbox (the owner's taps and commands) → ingest
 (classify, screen, dedup) → queue → AI (Persian summary, guards, route) → review cards → calendar
-(official schedules, the daily post) → publish → editions (extra channels and languages).
+(official schedules, the daily post) → publish → editions (extra channels and languages) → digest
+→ trends → clean-up → mother bot.
 
 Every stage is isolated: a failure is recorded and the next stage still runs. Every stage is
 resumable: its input is a status (or a pending job) in the database, so an interrupted run is
@@ -9,6 +10,7 @@ simply continued by the next one.
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import uuid
 from collections.abc import Callable, Mapping
@@ -18,12 +20,13 @@ from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncEngine
 
+from wanger_trade import __version__
 from wanger_trade.adapters.http.robots import RobotsChecker
 from wanger_trade.ai.provider import AIProvider
 from wanger_trade.config.models import AppConfig
 from wanger_trade.db.engine import session_factory
 from wanger_trade.db.repositories import Repositories
-from wanger_trade.domain.admin_state import MARKETS_OFF_KEY, PAUSED_KEY, AdminState
+from wanger_trade.domain.admin_state import apply
 from wanger_trade.domain.chatref import ChatRef
 from wanger_trade.domain.enums import RunStatus
 from wanger_trade.domain.server import alive
@@ -32,18 +35,23 @@ from wanger_trade.ports import (
     Clock,
     FeedFetcher,
     MarketDataProvider,
+    MotherSender,
     RateLimiter,
     ReferenceRateProvider,
     RunLock,
 )
+from wanger_trade.services import maintenance, mother
+from wanger_trade.services.admin_commands import admin_state
 from wanger_trade.services.ai_stage import AIStage
 from wanger_trade.services.calendar import CalendarService
 from wanger_trade.services.commands import CommandService
 from wanger_trade.services.context import RunContext
 from wanger_trade.services.dedup import DedupService
+from wanger_trade.services.digest import DigestService
 from wanger_trade.services.editions import EditionService
 from wanger_trade.services.inbox import InboxService
 from wanger_trade.services.ingest import HealthSnapshot, IngestService
+from wanger_trade.services.insights import InsightsService
 from wanger_trade.services.market_data import MarketDataService
 from wanger_trade.services.posts import PostBuilder
 from wanger_trade.services.publish import PublishService, PublishSetupError, Target
@@ -53,6 +61,8 @@ from wanger_trade.services.server import STANDBY_TRIGGERS, read_heartbeat
 
 log = logging.getLogger("wanger_trade.pipeline")
 LOCK_NAME = "pipeline"
+#: which version of the config files the database mirrors
+SEEDED_KEY = "config.seeded"
 
 
 @dataclass(frozen=True, slots=True)
@@ -73,6 +83,9 @@ class RunSummary:
     review: dict[str, Any] = field(default_factory=dict)
     calendar: dict[str, Any] = field(default_factory=dict)
     editions: dict[str, Any] = field(default_factory=dict)
+    digests: dict[str, str] = field(default_factory=dict)
+    trending: list[str] = field(default_factory=list)
+    cleaned: dict[str, int] = field(default_factory=dict)
     errors: list[str] = field(default_factory=list)
 
     def as_dict(self) -> dict[str, Any]:
@@ -87,6 +100,9 @@ class RunSummary:
             "review": self.review,
             "calendar": self.calendar,
             "editions": self.editions,
+            "digests": self.digests,
+            "trending": self.trending,
+            "cleaned": self.cleaned,
             "errors": self.errors,
         }
 
@@ -111,6 +127,13 @@ class Deps:
     edition_chats: Mapping[str, ChatRef] = field(default_factory=dict)
     prices: MarketDataProvider | None = None
     reference: ReferenceRateProvider | None = None
+    mother: MotherSender | None = None
+
+
+def seed_digest(config: AppConfig) -> str:
+    parts = (config.markets, config.sources, config.glossary)
+    text = __version__ + "".join(part.model_dump_json() for part in parts)
+    return hashlib.sha256(text.encode()).hexdigest()
 
 
 async def seed(repos: Repositories, config: AppConfig, clock: Clock) -> dict[str, int]:
@@ -127,18 +150,10 @@ class Pipeline:
         self.deps = deps
         self._sessions = session_factory(deps.engine)
         self.dedup = DedupService(deps.config.pipeline.dedup)
-        self.ingest = IngestService(deps.config, deps.fetcher, deps.robots, self.dedup)
-        self.ai = (
-            AIStage(deps.config, deps.ai, deps.sleep)
-            if deps.sleep is not None
-            else AIStage(deps.config, deps.ai)
-        )
-        self.queue = QueueService(deps.config, ai_active=self.ai.active)
-        self.publisher = PublishService(deps.config, deps.bot, deps.limiter)
-        self.review = ReviewService(deps.config, PostBuilder(deps.config))
         self.market_data = MarketDataService(deps.config, deps.prices, deps.reference)
         self.calendar = CalendarService(deps.config, deps.fetcher, deps.robots)
-        self.editions = EditionService(deps.config, self.publisher, self.ai, deps.edition_chats)
+        self._wire(deps.config)
+        # the inbox sees the config files: it shows and changes what the owner laid over them
         self.commands = CommandService(
             deps.config,
             self.review,
@@ -148,6 +163,22 @@ class Pipeline:
             deps.edition_chats,
         )
         self.inbox = InboxService(self.commands, self.review)
+
+    def _wire(self, config: AppConfig) -> None:
+        """The services whose settings the owner can change in the bot."""
+        deps = self.deps
+        self.ingest = IngestService(config, deps.fetcher, deps.robots, self.dedup)
+        self.ai = (
+            AIStage(config, deps.ai, deps.sleep)
+            if deps.sleep is not None
+            else AIStage(config, deps.ai)
+        )
+        self.queue = QueueService(config, ai_active=self.ai.active)
+        self.publisher = PublishService(config, deps.bot, deps.limiter)
+        self.review = ReviewService(config, PostBuilder(config))
+        self.editions = EditionService(config, self.publisher, self.ai, deps.edition_chats)
+        self.digests = DigestService(config, self.publisher)
+        self.insights = InsightsService(config)
 
     async def run_once(self, opts: RunOptions | None = None) -> RunSummary:
         opts = opts or RunOptions()
@@ -181,6 +212,8 @@ class Pipeline:
         summary.errors = ctx.errors
         if summary.status is RunStatus.OK and ctx.errors:
             summary.status = RunStatus.PARTIAL
+        if deps.mother is not None and not dry_run:
+            await self._stage(ctx, "mother", self._mother_stage, summary)
         async with self._sessions() as session:
             repos = Repositories(session)
             await repos.logs.add(
@@ -204,27 +237,34 @@ class Pipeline:
     async def _stages(self, ctx: RunContext, summary: RunSummary) -> None:
         async with self._sessions() as session:
             repos = Repositories(session)
-            counts = await seed(repos, ctx.config, ctx.clock)
-            await repos.commit()
-            ctx.count("sources_in_config", counts["sources"])
+            # the server runs every minute; writing the same rows again would only fill a free
+            # database and its traffic
+            digest = seed_digest(ctx.config)
+            if await repos.settings.get(SEEDED_KEY) != digest:
+                await seed(repos, ctx.config, ctx.clock)
+                await repos.settings.set(SEEDED_KEY, digest, ctx.now())
+                await repos.commit()
+        ctx.count("sources_in_config", len(ctx.config.sources.sources))
         self.market_data.start()
         await self._stage(ctx, "inbox", self._inbox_stage, summary)
         async with self._sessions() as session:
-            settings = Repositories(session).settings
-            ctx.admin = AdminState.of(
-                await settings.get(PAUSED_KEY), await settings.get(MARKETS_OFF_KEY)
-            )
+            ctx.admin = await admin_state(Repositories(session))
+        if ctx.admin.overrides or ctx.admin.sources_off:
+            ctx.config = apply(self.deps.config, ctx.admin)
+            self._wire(ctx.config)
         await self._stage(ctx, "ingest", self._ingest_stage, summary)
         await self._stage(ctx, "queue", self._queue_stage, summary)
         await self._stage(ctx, "ai", self._ai_stage, summary)
         await self._stage(ctx, "review", self._review_stage, summary)
         await self._stage(ctx, "schedules", self._schedules_stage, summary)
         await self._stage(ctx, "channel", self._channel_stage, summary)
-        if summary.publish.get("skipped"):  # paused, or the channel cannot be written to
-            return
-        await self._stage(ctx, "calendar", self._calendar_stage, summary)
-        await self._stage(ctx, "publish", self._publish_stage, summary)
-        await self._stage(ctx, "editions", self._editions_stage, summary)
+        if not summary.publish.get("skipped"):  # paused, or the channel cannot be written to
+            await self._stage(ctx, "calendar", self._calendar_stage, summary)
+            await self._stage(ctx, "publish", self._publish_stage, summary)
+            await self._stage(ctx, "editions", self._editions_stage, summary)
+            await self._stage(ctx, "digest", self._digest_stage, summary)
+        await self._stage(ctx, "trending", self._trending_stage, summary)
+        await self._stage(ctx, "maintenance", self._maintenance_stage, summary)
 
     async def _stage(
         self, ctx: RunContext, name: str, fn: Callable[..., Any], summary: RunSummary
@@ -246,8 +286,8 @@ class Pipeline:
             health = await repos.sources.all_health()
             due, skipped = self.ingest.due_sources(ctx, health)
             snapshots = {sid: HealthSnapshot.of(row) for sid, row in health.items()}
-            await self.dedup.prepare(repos, ctx.now())
             await repos.commit()
+        self.dedup.prepare(ctx.now())
         for source_id, reason in skipped.items():
             summary.sources[source_id] = {"skipped": reason}
         fetches = await self.ingest.fetch_all(ctx, due, snapshots)  # network only, no DB
@@ -345,3 +385,22 @@ class Pipeline:
         summary.publish = {"mode": target.mode.value, "channel": target.key, **report.as_dict()}
         for error in report.errors:
             ctx.error(f"publish: {error}")
+
+    async def _digest_stage(self, ctx: RunContext, summary: RunSummary) -> None:
+        async with self._sessions() as session:
+            summary.digests = await self.digests.run(Repositories(session), ctx, self.deps.target)
+
+    async def _trending_stage(self, ctx: RunContext, summary: RunSummary) -> None:
+        async with self._sessions() as session:
+            summary.trending = await self.insights.run(Repositories(session), ctx)
+
+    async def _maintenance_stage(self, ctx: RunContext, summary: RunSummary) -> None:
+        async with self._sessions() as session:
+            summary.cleaned = await maintenance.clean(
+                Repositories(session), ctx, ctx.config.pipeline.retention
+            )
+
+    async def _mother_stage(self, ctx: RunContext, summary: RunSummary) -> None:
+        assert self.deps.mother is not None
+        async with self._sessions() as session:
+            await mother.notify(self.deps.mother, Repositories(session), ctx, summary.as_dict())

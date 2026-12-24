@@ -22,7 +22,7 @@ languages:
     forbidden: ["buy now", "sell now", "buy signal*", "sell signal*", "trading signal*", "strong buy", "strong sell", "entry point", "entry price", "take profit", "take-profit", "stop loss", "stop-loss", "guaranteed profit*", "guaranteed return*", "risk-free", "time to buy", "time to sell"]
     labels: {asset: Asset, actual: Actual, forecast: Forecast, previous: Previous, time: Time, status: Status, source: Source,
              official: Official, confirmed: "Confirmed ({n} independent sources)", confirmed_one: Confirmed, early: Initial report,
-             update: Update to an earlier post, update_official: Official confirmation of an earlier post}
+             update: Update to an earlier post, update_official: Official confirmation of an earlier post, breaking: BREAKING}
     disclaimer: News only, not financial advice.
     notes: "Decimals with a point (1.5), thousands with a comma (1,250)."
   ru:
@@ -35,7 +35,7 @@ languages:
     forbidden: ["покупайте", "продавайте", "сигнал на покупку", "сигнал на продажу", "торговый сигнал", "точка входа", "тейк-профит", "стоп-лосс", "гарантированн* прибыл*", "гарантированн* доход*", "без риска", "пора покупать"]
     labels: {asset: Актив, actual: Факт, forecast: Прогноз, previous: Предыдущее, time: Время, status: Статус, source: Источник,
              official: Официально, confirmed: "Подтверждено (независимых источников: {n})", confirmed_one: Подтверждено, early: Первое сообщение,
-             update: Обновление предыдущей новости, update_official: Официальное подтверждение предыдущей новости}
+             update: Обновление предыдущей новости, update_official: Официальное подтверждение предыдущей новости, breaking: СРОЧНО}
     disclaimer: Только новости, не финансовая рекомендация.
     notes: "Decimals with a comma (1,5), thousands with a space (1 250). млн, млрд, трлн."
   ar:
@@ -49,7 +49,7 @@ languages:
     forbidden: ["اشتر الآن", "اشتروا الآن", "بع الآن", "إشارة شراء", "إشارة بيع", "إشارات تداول", "نقطة الدخول", "جني الأرباح", "وقف الخسارة", "ربح مضمون", "أرباح مضمونة", "بدون مخاطر", "حان وقت الشراء"]
     labels: {asset: الأصل, actual: الفعلي, forecast: المتوقع, previous: السابق, time: الوقت, status: الحالة, source: المصدر,
              official: رسمي, confirmed: "مؤكد (عدد المصادر المستقلة: {n})", confirmed_one: مؤكد, early: تقرير أولي,
-             update: تحديث لخبر سابق, update_official: تأكيد رسمي لخبر سابق}
+             update: تحديث لخبر سابق, update_official: تأكيد رسمي لخبر سابق, breaking: عاجل}
     disclaimer: خبر فقط، وليس نصيحة مالية.
     notes: "Modern Standard Arabic. Use the digits 0-9; decimals as 1.5, thousands as 1,250. مليون، مليار، تريليون. Gregorian month names (يناير، فبراير)."
   zh:
@@ -63,7 +63,7 @@ languages:
     forbidden: [立即买入, 马上买入, 现在买入, 立即卖出, 买入信号, 卖出信号, 交易信号, 入场点, 止盈, 止损, 保证收益, 稳赚, 无风险, 抄底]
     labels: {asset: 资产, actual: 实际, forecast: 预测, previous: 前值, time: 时间, status: 状态, source: 来源,
              official: 官方, confirmed: "已证实（{n} 个独立来源）", confirmed_one: 已证实, early: 初步报道,
-             update: 对先前消息的更新, update_official: 官方证实先前消息}
+             update: 对先前消息的更新, update_official: 官方证实先前消息, breaking: 突发}
     disclaimer: 仅为新闻，不构成投资建议。
     notes: "Simplified characters only. Write numbers with the digits 0-9 and 万/亿 (1.5亿, 120万), never with Chinese numerals. Basis points: 个基点. Percentage points: 个百分点."
   uz:
@@ -76,7 +76,7 @@ languages:
     forbidden: ["hozir sotib oling", "sotib oling", "hozir soting", "savdo signal*", "kirish nuqtasi", "take profit", "stop loss", "kafolatlangan foyda", "kafolatlangan daromad", "xavfsiz foyda"]
     labels: {asset: Aktiv, actual: Haqiqiy, forecast: Prognoz, previous: Oldingi, time: Vaqt, status: Holati, source: Manba,
              official: Rasmiy, confirmed: "Tasdiqlangan ({n} ta mustaqil manba)", confirmed_one: Tasdiqlangan, early: Dastlabki xabar,
-             update: Avvalgi xabarga yangilanish, update_official: Avvalgi xabarning rasmiy tasdig'i}
+             update: Avvalgi xabarga yangilanish, update_official: Avvalgi xabarning rasmiy tasdig'i, breaking: TEZKOR}
     disclaimer: Faqat yangilik, moliyaviy maslahat emas.
     notes: "Latin alphabet only (o', g', sh, ch), never Cyrillic. Decimals with a comma (1,5), thousands with a space (1 250). million, milliard, trillion; foiz = percent; foiz punkti = percentage point; bazis punkt = basis point."
   es:
@@ -90,7 +90,7 @@ languages:
     forbidden: ["compre ahora", "compra ahora", "venda ahora", "señal de compra", "señal de venta", "señales de trading", "punto de entrada", "toma de ganancias", "stop loss", "stop-loss", "ganancia garantizada", "ganancias garantizadas", "sin riesgo", "es hora de comprar"]
     labels: {asset: Activo, actual: Real, forecast: Previsión, previous: Anterior, time: Hora, status: Estado, source: Fuente,
              official: Oficial, confirmed: "Confirmado ({n} fuentes independientes)", confirmed_one: Confirmado, early: Informe inicial,
-             update: Actualización de una noticia anterior, update_official: Confirmación oficial de una noticia anterior}
+             update: Actualización de una noticia anterior, update_official: Confirmación oficial de una noticia anterior, breaking: ÚLTIMA HORA}
     disclaimer: Solo noticias, no es asesoramiento financiero.
     notes: "Decimals with a comma (1,5), thousands with a dot (1.250). 1 billion = mil millones, 1 trillion = 1 billón."
   uk:
@@ -104,7 +104,7 @@ languages:
     forbidden: ["купуйте", "продавайте", "сигнал на купівлю", "сигнал на продаж", "торговий сигнал", "точка входу", "тейк-профіт", "стоп-лос*", "гарантован* прибут*", "гарантован* дохід", "без ризику", "час купувати"]
     labels: {asset: Актив, actual: Факт, forecast: Прогноз, previous: Попереднє, time: Час, status: Статус, source: Джерело,
              official: Офіційно, confirmed: "Підтверджено (незалежних джерел: {n})", confirmed_one: Підтверджено, early: Перше повідомлення,
-             update: Оновлення попередньої новини, update_official: Офіційне підтвердження попередньої новини}
+             update: Оновлення попередньої новини, update_official: Офіційне підтвердження попередньої новини, breaking: ТЕРМІНОВО}
     disclaimer: Лише новини, не фінансова порада.
     notes: "Ukrainian, not Russian. Decimals with a comma (1,5), thousands with a space (1 250). млн, млрд, трлн."
   fr:
@@ -117,7 +117,7 @@ languages:
     forbidden: ["achetez maintenant", "achetez", "vendez maintenant", "signal d'achat", "signal de vente", "signaux de trading", "point d'entrée", "take profit", "stop loss", "stop-loss", "profit garanti", "gains garantis", "rendement garanti", "sans risque"]
     labels: {asset: Actif, actual: Réel, forecast: Prévision, previous: Précédent, time: Heure, status: Statut, source: Source,
              official: Officiel, confirmed: "Confirmé ({n} sources indépendantes)", confirmed_one: Confirmé, early: Première information,
-             update: Mise à jour d'une information précédente, update_official: Confirmation officielle d'une information précédente}
+             update: Mise à jour d'une information précédente, update_official: Confirmation officielle d'une information précédente, breaking: URGENT}
     disclaimer: Information uniquement, pas un conseil financier.
     notes: "Decimals with a comma (1,5), thousands with a space (1 250). 1 billion = 1 milliard, 1 trillion = 1 000 milliards."
   id:
@@ -130,7 +130,7 @@ languages:
     forbidden: ["beli sekarang", "jual sekarang", "sinyal beli", "sinyal jual", "sinyal trading", "titik masuk", "take profit", "stop loss", "keuntungan pasti", "keuntungan terjamin", "profit terjamin", "tanpa risiko", "saatnya membeli"]
     labels: {asset: Aset, actual: Aktual, forecast: Perkiraan, previous: Sebelumnya, time: Waktu, status: Status, source: Sumber,
              official: Resmi, confirmed: "Terkonfirmasi ({n} sumber independen)", confirmed_one: Terkonfirmasi, early: Laporan awal,
-             update: Pembaruan berita sebelumnya, update_official: Konfirmasi resmi berita sebelumnya}
+             update: Pembaruan berita sebelumnya, update_official: Konfirmasi resmi berita sebelumnya, breaking: BREAKING NEWS}
     disclaimer: Hanya berita, bukan nasihat keuangan.
     notes: "Decimals with a comma (1,5), thousands with a dot (1.250). juta, miliar, triliun. Basis point = basis poin."
   de:
@@ -143,7 +143,7 @@ languages:
     forbidden: ["jetzt kaufen", "jetzt verkaufen", "kaufsignal*", "verkaufssignal*", "handelssignal*", "einstiegspunkt", "take-profit", "take profit", "stop-loss", "stop loss", "garantierter gewinn", "garantierte gewinne", "garantierte rendite", "risikofrei*", "zeit zu kaufen"]
     labels: {asset: Wert, actual: Aktuell, forecast: Prognose, previous: Vorher, time: Zeit, status: Status, source: Quelle,
              official: Offiziell, confirmed: "Bestätigt ({n} unabhängige Quellen)", confirmed_one: Bestätigt, early: Erste Meldung,
-             update: Aktualisierung einer früheren Meldung, update_official: Offizielle Bestätigung einer früheren Meldung}
+             update: Aktualisierung einer früheren Meldung, update_official: Offizielle Bestätigung einer früheren Meldung, breaking: EILMELDUNG}
     disclaimer: Nur Nachrichten, keine Finanzberatung.
     notes: "Decimals with a comma (1,5), thousands with a dot (1.250). 1 billion = 1 Milliarde, 1 trillion = 1 Billion."
   pt:
@@ -157,7 +157,7 @@ languages:
     forbidden: ["compre agora", "compre já", "venda agora", "sinal de compra", "sinal de venda", "sinais de trading", "ponto de entrada", "realização de lucros garantida", "stop loss", "stop-loss", "take profit", "lucro garantido", "lucros garantidos", "retorno garantido", "sem risco", "hora de comprar"]
     labels: {asset: Ativo, actual: Real, forecast: Previsão, previous: Anterior, time: Horário, status: Status, source: Fonte,
              official: Oficial, confirmed: "Confirmado ({n} fontes independentes)", confirmed_one: Confirmado, early: Relato inicial,
-             update: Atualização de uma notícia anterior, update_official: Confirmação oficial de uma notícia anterior}
+             update: Atualização de uma notícia anterior, update_official: Confirmação oficial de uma notícia anterior, breaking: URGENTE}
     disclaimer: Apenas notícias, não é recomendação financeira.
     notes: "Brazilian Portuguese. Decimals with a comma (1,5), thousands with a dot (1.250). 1 billion = 1 bilhão, 1 trillion = 1 trilhão."
   tr:
@@ -170,6 +170,6 @@ languages:
     forbidden: ["şimdi alın", "hemen alın", "şimdi satın", "alım sinyali", "satış sinyali", "al sinyali", "sat sinyali", "işlem sinyal*", "giriş noktası", "kâr al", "kar al", "stop loss", "zarar durdur", "garantili kazanç", "garantili getiri", "risksiz", "alım zamanı"]
     labels: {asset: Varlık, actual: Açıklanan, forecast: Beklenti, previous: Önceki, time: Saat, status: Durum, source: Kaynak,
              official: Resmî, confirmed: "Doğrulandı ({n} bağımsız kaynak)", confirmed_one: Doğrulandı, early: İlk haber,
-             update: Önceki haberin güncellemesi, update_official: Önceki haberin resmî doğrulaması}
+             update: Önceki haberin güncellemesi, update_official: Önceki haberin resmî doğrulaması, breaking: SON DAKİKA}
     disclaimer: Yalnızca haberdir, yatırım tavsiyesi değildir.
     notes: "Decimals with a comma (1,5), thousands with a dot (1.250), percent before the number (%25). milyon, milyar, trilyon. Basis points: baz puan."

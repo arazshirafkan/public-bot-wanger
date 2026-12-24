@@ -81,6 +81,9 @@ worker:                          # `serve` on the always-on server (deploy/)
   interval_seconds: 60           # a run every minute; note: it keeps the database awake
   heartbeat_seconds: 60
   fallback_after_minutes: 5      # scheduled Actions runs stand by while the heartbeat is fresher
+  dashboard: true                # read-only; served only with WANGER_TRADE_DASHBOARD_TOKEN
+  dashboard_host: 0.0.0.0        # inside the container; the server publishes it on 127.0.0.1 only
+  dashboard_port: 8080
 
 ai:                              # Phase 2: Persian title + summary (Gemini free tier)
   enabled: true                  # false = Phase 1 posts (original titles); main channel refused
@@ -152,3 +155,39 @@ editions:                        # Phase 4: extra channels and languages (channe
   texts_per_call: 8              # items x languages in one translation request
   max_calls_per_run: 6           # translate + check; they share the daily AI budget
   max_growth: 1.8                # a translation may be this much longer than the Persian text
+
+breaking:                        # Phase 5: 🚨, a flag and never a safety check
+  enabled: true
+  importance_at_least: 85        # changed in the bot with /settings breaking N
+  # Lower thresholds for the kinds that move markets at once. Not measured on real Gemini scores
+  # yet: watch the test channel and adjust.
+  event_thresholds: {rate_decision: 75, economic_data: 80, hack_exploit: 75, bankruptcy_insolvency: 78,
+                     exchange_outage: 78, opec_supply: 78, sanctions_tariffs: 80}
+  never: [rumor, analyst_opinion]
+  max_age_minutes: 30            # the source's own time; older news go out without 🚨
+  max_per_hour: 3
+
+trending:                        # private messages to the admins and /trending; never a channel post
+  enabled: true
+  every_minutes: 15              # the stored news are read again this often, not every run
+  windows_minutes: [60, 240]
+  baseline_hours: 72
+  min_count: 3                   # different stories, not copies
+  min_ratio: 3                   # times the usual rate
+  alert_every_hours: 12
+  max_alerts_per_run: 3
+
+digest:                          # headlines of posts already sent; no AI call
+  enabled: true
+  daily_hour: 22                 # Tehran; null = no daily digest
+  weekly_weekday: 6              # ISO weekday, 6 = Saturday: the markets' week is over; null = none
+  weekly_hour: 11
+  grace_hours: 2                 # not sent at all when the bot was down longer
+  min_importance: 45
+  min_items: 3                   # fewer: no digest
+  per_market: 4
+  weekly_items: 10
+
+retention:                       # daily clean-up: the free databases are small
+  logs_days: 14                  # run logs and read Telegram updates
+  texts_days: 30                 # feed bodies and raw AI answers (headline and summary stay)

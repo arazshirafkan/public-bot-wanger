@@ -50,7 +50,7 @@ Data ports (`ports.py`): `MarketDataProvider`, `ReferenceRateProvider`. A failin
   redistribution, or could not be read, the source is `active: false` with the reason, even if the
   feed works. The owner decides.
 - **ADR-T08 — `serve` without a dashboard.** The deploy kit needs a real `serve`/`health`, so the
-  minimal server is here; the dashboard is Phase 5 (port 8084 is only reserved).
+  minimal server is here; the dashboard came with Phase 5 (ADR-T38).
 - **ADR-T09 — The disclaimer is fixed text** and is never cut: only the headline is shortened.
 - **ADR-T10 — Small moves are not news.** `price_move` needs the market's percentage from
   `markets.yaml`, or a word such as "record high". Official institutions are exempt.
@@ -77,7 +77,7 @@ Data ports (`ports.py`): `MarketDataProvider`, `ReferenceRateProvider`. A failin
 - **ADR-T19 — The owner's edit is checked but not blocked.** The card of an edited text lists what
   does not match the source; the owner decides.
 - **ADR-T20 — Left out of the copied commands:** everything about sports, stories, digests and
-  statistics. They belong to later phases.
+  statistics. Digests, statistics and settings came with Phase 5.
 - **ADR-T21 — Stories meet by subject and figure, not by similar text.** The sources write in
   different languages. Other economy, indicator, month, asset, direction or name = other story. No
   AI matching: it could join two events unseen.
@@ -113,3 +113,18 @@ Data ports (`ports.py`): `MarketDataProvider`, `ReferenceRateProvider`. A failin
   asked twice. Refused = closed for that language. An outage stores nothing. Labels, status and
   disclaimer are fixed texts; the figures line is written by code or left out. Hashtags are symbols.
 - **ADR-T33 — Translations use what is left of the AI quota.** News come first.
+- **ADR-T34 — 🚨 is decided twice.** Importance when the item is scored; freshness (the source's own
+  time, an undated item never), disagreement and the hourly cap just before the send. So an item
+  approved late is ordinary news. Rumours and opinions can never carry it, whatever a rule says.
+- **ADR-T35 — Digests repeat, they do not write.** Only headlines the channel already got, each with
+  its time and status; no AI, no rumour. A digest missed by more than two hours is not sent.
+- **ADR-T36 — Rules and settings can only be stricter than the safety checks.** The rule language has
+  no action that publishes, raises confidence or clears a hold; a misspelled value is a config error.
+  `/settings` has a fixed list with bounds (confidence never below 50) and is laid over the files at
+  every run; the files stay the base.
+- **ADR-T37 — Trends stay private.** "Much in the news" next to an asset's name in the channel could
+  be read as a signal.
+- **ADR-T38 — The dashboard only reads.** Every decision stays in the bot, behind the admin check. It
+  needs a token, is published on the server's localhost only, and its failure never stops the news.
+- **ADR-T39 — A quiet run is cheap.** The server runs every minute and free plans count traffic (often
+  about 5 GB a month), so nothing is read or written that did not change.

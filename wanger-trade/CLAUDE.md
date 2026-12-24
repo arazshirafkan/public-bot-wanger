@@ -47,7 +47,7 @@ python -m wanger_trade sources list | sources test [ids] [--all]
 python -m wanger_trade seed | validate-config | db-check | migrate [upgrade|downgrade] [rev]
 python -m wanger_trade calendar [YYYY-MM-DD] # reads the official schedules, prints that day's post
 python -m wanger_trade ai-check              # one real Gemini call on a made-up item
-python -m wanger_trade serve | health       # the always-on server (deploy/), heartbeat check
+python -m wanger_trade serve | health       # the always-on server + dashboard, heartbeat check
 ```
 
 ## Code rules
@@ -69,6 +69,11 @@ python -m wanger_trade serve | health       # the always-on server (deploy/), he
   never cut.
 - The calendar uses official schedules only; an hour nobody announced is never filled in, and a gap
   is named in the post. Prices carry unit, source and time, and are never older than the limit.
+- 🚨, digests, rules and `/settings` never loosen a safety check; a digest only repeats sent posts;
+  trends are private. A new setting needs bounds in `domain/admin_state.py`.
+- `serve` runs every minute on a free database: a quiet run must stay cheap
+  (`test_a_quiet_run_…`). The dashboard is read-only; no secret or full text in it or in the mother
+  webhook.
 - Extra channels (`channels.yaml`) get only what the main target sent. A new language needs a pack in
   `languages.yaml` (fixed labels and disclaimer), its notation in `domain/quantities.py` and its
   sentences in `tests/test_translation.py`.
