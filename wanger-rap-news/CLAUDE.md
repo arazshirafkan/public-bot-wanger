@@ -140,6 +140,10 @@ docker compose up -d --build && curl http://127.0.0.1:8080/health
   item gets «🚨» by one edit under its own key `breaking:<item>`. Only items with a «📌» line.
 - Artist news priority orders news only, never artistic worth; a candidate never raises importance.
 - Trends count independent origins across events (one channel = one origin); never streams.
+  Without the AI's reading (D-63, `intelligence/mentions.py`) only a verified, active artist whose
+  spelling the item's own text has word for word is linked, as `mentioned` (never another role):
+  by default a capitalised Latin / Cyrillic spelling; every spelling only after an admin's
+  `/artists match <id> on`. The timeline shows one line per event, the artist's strongest part.
 - Release fields: verbatim inside the work's own quote; a column only when official / confirmed;
   only full dates are parsed (D-40). A quote with an `upcoming` word (classification.yaml, D-57)
   never makes a work «released» nor keeps a release claim «happened» — dropped, never turned.

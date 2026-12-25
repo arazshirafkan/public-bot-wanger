@@ -43,6 +43,7 @@ from wanger_rapnews.enums import (
     Reliability,
 )
 from wanger_rapnews.intelligence.items import Described, ItemRef, alive, describe
+from wanger_rapnews.intelligence.mentions import registry_mentions
 from wanger_rapnews.ports import Clock
 from wanger_rapnews.processing.independence import Report, origins
 from wanger_rapnews.processing.similarity import (
@@ -373,6 +374,13 @@ class EventService:
         event.origin_count = len(
             origins(reports_of(await repos.events.members(event.id)), cfg.syndication_max_distance)
         )
+        if (
+            not wants_facts
+            and facts
+            and cfg.facts
+            and (role is MemberRole.LEAD or cfg.facts_for_duplicates)
+        ):  # D-63: no AI to read it — the registry's safe spellings still feed the trends
+            await registry_mentions(repos, self._cfg, event, item.text[: cfg.facts_text_chars], now)
         if wants_facts:
             kind = JobKind.INTEL if item.ref.is_post else JobKind.ARTICLE_INTEL
             post_id, article_id = item.ref.ai_ids()

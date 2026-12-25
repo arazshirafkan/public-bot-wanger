@@ -44,6 +44,21 @@ def _lock_key(name: str) -> int:
     return int.from_bytes(hashlib.sha256(name.encode("utf-8")).digest()[:8], "big", signed=True)
 
 
+#: an artist's part in an event, strongest first (the timeline shows one per event, D-63)
+_ROLE_RANK = {
+    role.value: rank
+    for rank, role in enumerate(
+        (
+            EntityRole.MAIN,
+            EntityRole.FEATURED,
+            EntityRole.PRODUCER,
+            EntityRole.TARGET,
+            EntityRole.MENTIONED,
+        )
+    )
+}
+
+
 class ArtistRepo:
     def __init__(self, session: AsyncSession) -> None:
         self.s = session
@@ -67,6 +82,23 @@ class ArtistRepo:
             )
         ).all()
         return {str(key): artist for key, artist in rows}
+
+    async def spellings(self, scene: str, keys: Sequence[str]) -> list[tuple[str, str, Artist]]:
+        """D-63: (spelling as written, its key, its active artist) for the keys that name one."""
+        if not keys:
+            return []
+        rows = (
+            await self.s.execute(
+                sa.select(ArtistAlias.alias, ArtistAlias.alias_key, Artist)
+                .join(Artist, Artist.id == ArtistAlias.artist_id)
+                .where(
+                    ArtistAlias.scene == scene,
+                    ArtistAlias.alias_key.in_(list(keys)),
+                    Artist.active.is_(True),
+                )
+            )
+        ).all()
+        return [(str(alias), str(key), artist) for alias, key, artist in rows]
 
     async def alias_owner(self, scene: str, key: str) -> int | None:
         found = await self.s.scalar(
@@ -897,7 +929,9 @@ class RapRepo:
     async def timeline(
         self, artist_id: int, since: datetime, limit: int
     ) -> list[tuple[Event, str]]:
-        """The artist's events since ``since``, oldest first, with the artist's part."""
+        """The artist's events since ``since``, oldest first, with the artist's part: one line
+        per event, its strongest part (D-63: an event can link one artist with two parts, e.g.
+        «mentioned» from the registry and «main» from the AI's later reading)."""
         rows = (
             await self.s.execute(
                 sa.select(Event, EventEntity.role)
@@ -909,10 +943,15 @@ class RapRepo:
                     Event.first_seen_at >= since,
                 )
                 .order_by(Event.first_seen_at.desc(), Event.id.desc())
-                .limit(limit)
+                .limit(limit * len(EntityRole))  # at most one row per part: enough events
             )
         ).all()
-        return [(event, str(role)) for event, role in reversed(rows)]
+        best: dict[int, tuple[Event, str]] = {}  # newest first, as the query reads them
+        for event, role in rows:
+            kept = best.get(event.id)
+            if kept is None or _ROLE_RANK.get(str(role), 99) < _ROLE_RANK.get(kept[1], 99):
+                best[event.id] = (event, str(role))
+        return list(reversed(list(best.values())[:limit]))
 
     async def works_for_update(self, event_id: int) -> list[Album | Track]:
         """The works an event names (``event_entities``), locked for their release update."""

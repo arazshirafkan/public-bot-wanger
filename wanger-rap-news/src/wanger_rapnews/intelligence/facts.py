@@ -31,6 +31,7 @@ from wanger_rapnews.enums import (
 from wanger_rapnews.intelligence.edited import edit_mark
 from wanger_rapnews.intelligence.events import merge_names
 from wanger_rapnews.intelligence.items import ItemRef, describe
+from wanger_rapnews.intelligence.mentions import registry_mentions
 from wanger_rapnews.intelligence.rap import RapIntel, item_urls
 from wanger_rapnews.intelligence.status import StatusService
 from wanger_rapnews.ports import Clock
@@ -99,7 +100,7 @@ class FactsService:
         if why == "budget":
             raise Deferred(cfg.facts_retry_minutes * 60, "ai_budget")
         if why is not None:
-            await self._finish(member_id, "skipped", why)
+            await self._finish(member_id, "skipped", why, item.text[: cfg.facts_text_chars])
             return f"skipped:{why}"
         text = item.text[: cfg.facts_text_chars]
         provider = self._ai.provider
@@ -111,10 +112,10 @@ class FactsService:
         except AIBudgetExhausted:
             raise Deferred(cfg.facts_retry_minutes * 60, "ai_budget") from None
         except AIUnavailable as exc:
-            await self._finish(member_id, "skipped", type(exc).__name__)
+            await self._finish(member_id, "skipped", type(exc).__name__, text)
             return "skipped:unavailable"
         except AIBlocked:  # a safety block will not change on a retry: the item keeps no facts
-            await self._finish(member_id, "failed", "blocked")
+            await self._finish(member_id, "failed", "blocked", text)
             return "failed:blocked"
         except AIFailed:
             raise RetryLater("ai_failed", delay=cfg.facts_retry_minutes * 60) from None
@@ -203,13 +204,20 @@ class FactsService:
                     changed += 1
         return changed
 
-    async def _finish(self, member_id: int, status: str, why: str) -> None:
+    async def _finish(self, member_id: int, status: str, why: str, text: str = "") -> None:
+        """The item keeps no AI facts; D-63: the registry's safe spellings in ``text`` are
+        linked instead (trends, timeline)."""
         async with self._db.tx() as repos:
             member = await repos.events.member(member_id)
             if member is not None and member.facts_status == "pending":
                 member.facts_status = status
+                now = self._clock.now()
+                linked: list[int] = []
+                event = await repos.events.get(member.event_id) if text else None
+                if event is not None:
+                    linked = await registry_mentions(repos, self._cfg, event, text, now)
                 await repos.logs.add(
-                    "facts_" + status, self._clock.now(), event_id=member.event_id, why=why
+                    "facts_" + status, now, event_id=member.event_id, why=why, registry=linked
                 )
 
     # ---------------------------------------------------------------- storing

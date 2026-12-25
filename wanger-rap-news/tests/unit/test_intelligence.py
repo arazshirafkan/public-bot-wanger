@@ -33,6 +33,7 @@ from wanger_rapnews.processing.independence import Report, origin_index, origins
 from wanger_rapnews.processing.similarity import (
     add_to_centroid,
     best_match,
+    capitalised_keys,
     cosine,
     latin_names,
     match,
@@ -344,3 +345,18 @@ def test_what_an_edited_text_still_quotes() -> None:
         text,
         ["هیچ کس با «سکوت» برگشت", "کنسرت تهران", "آلبوم «سکوت» منتشر شد", "", None],
     ) == [True, True, False, False, False]
+
+
+def test_the_words_a_text_writes_capitalised() -> None:
+    """D-63: a registry spelling is found without the AI only where the text capitalises it."""
+    headline = capitalised_keys("Hichkas Releases New Album Tonight")
+    assert {"hichkas", "hichkasreleases", "newalbum"} <= headline  # title case is fine
+    assert "hichkas" not in capitalised_keys("ترک تازه با نام hichkas style")
+    assert "hichkas" in capitalised_keys("آلبوم تازهٔ Hichkas امروز منتشر شد")
+    assert "hichkas" in capitalised_keys("کانال @Hichkas")
+    assert "hichkas" not in capitalised_keys("لینک https://t.me/Hichkas")  # a link is no text
+    assert {"21savage", "aaprocky", "скриптонит"} <= capitalised_keys(
+        "21 Savage, A$AP Rocky и Скриптонит"
+    )
+    assert "lilwayne" not in capitalised_keys("Lil wayne")  # every cased word capitalised
+    assert capitalised_keys("هیچ‌کس نمی‌داند ۲۱") == set()  # Persian has no capitals

@@ -49,7 +49,7 @@ robots.txt همیشه رعایت می‌شود.
 /settings [ai|sources|breaking|daily|weekly] [on|off] — هوش مصنوعی، خواندن منابع، خبر فوری و گزارش‌ها
 
 <b>هنرمندها و رویدادها</b> (هر رویداد = یک خبر از چند منبع؛ خبرِ تکراری دوباره منتشر نمی‌شود)
-/artists [candidates|search|add|alias|verify|priority|remove|merge] — ثبت هنرمندها
+/artists [candidates|search|add|alias|verify|priority|remove|merge|match] — ثبت هنرمندها
 /artist &lt;id یا نام&gt; [کلید مقدار] — جزئیات و خبرهای یک هنرمند
 /events [زبان] — رویدادهای اخیر و وضعیتشان
     🟢 رسمی 🔵 تأییدشده 🟡 گزارش 🟠 شایعه 🔴 تأییدنشده ⚠️ متناقض

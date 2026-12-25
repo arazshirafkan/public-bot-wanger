@@ -493,6 +493,10 @@ class IntelligenceConfig(_Strict):
     #: AI-found names that are not in the registry become candidate artists / labels (shown in
     #: /artists as «پیشنهادی»; never facts about a person, golden rule 9)
     auto_candidates: bool = True
+    #: D-63: when the AI could not read an item, a verified artist whose spelling its text
+    #: carries word for word (capitalised Latin / Cyrillic, or every spelling after
+    #: ``/artists match <id> on``) is linked to its event as «mentioned»: trends and timelines
+    registry_mentions: bool = True
     # ---- verification (D-33)
     #: «تأییدشده»: this many independent origins of at least this reliability
     confirm_min_origins: int = Field(2, ge=2, le=10)

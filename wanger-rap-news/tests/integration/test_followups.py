@@ -46,7 +46,14 @@ from tests.integration.test_phase6 import (
     said,
     tick,
 )
-from tests.integration.test_rap import album_facts, diss_facts, star, start, tuned
+from tests.integration.test_rap import (
+    SOURCE3_ID,
+    album_facts,
+    diss_facts,
+    star,
+    start,
+    tuned,
+)
 from wanger_rapnews.ai.fake import FakeAIProvider
 from wanger_rapnews.ai.provider import (
     AIFailed,
@@ -67,6 +74,7 @@ from wanger_rapnews.observability.dashboard import LOGIN_FAILURES_PREFIX, Dashbo
 from wanger_rapnews.storage.db import Database
 from wanger_rapnews.storage.models import (
     Album,
+    Artist,
     Claim,
     Diss,
     Event,
@@ -1429,3 +1437,120 @@ async def test_a_dictionary_in_the_config_file(
         assert "فیت" in await h.rt.terms.glossary_for("a new feature", "fa")  # Persian untouched
     finally:
         await h.rt.close()
+
+
+# ------------------------------------------------- D-63: registry mentions without the AI
+@pytest.fixture
+async def hx(db: Database, cfg: AppConfig) -> AsyncIterator[Harness]:
+    """Two Persian source channels (@rap_source, @rap_two) and @rap_dest, WITHOUT the AI."""
+    h = make_harness(db, cfg)
+    h.u.date = int(h.clock.now().timestamp())
+    await h.rt.start()
+    await h.setup_channels()
+    h.tg.add_channel(SOURCE2_ID, "rap_two", "Rap Two")
+    assert said(await h.command(OWNER, "/addsourcechannel @rap_two"), "✅")
+    yield h
+    await h.rt.close()
+
+
+async def linked(h: Harness, artist_id: int) -> list[int]:
+    """The events the artist is linked to, as «mentioned»."""
+    return sorted(
+        e.event_id
+        for e in await rows(h, EventEntity)
+        if e.kind == "artist" and e.entity_id == artist_id and e.role == "mentioned"
+    )
+
+
+async def post(h: Harness, chat: Any, message_id: int, text: str) -> None:
+    await h.deliver(h.u.post(chat, message_id, text=text))
+    await h.run()
+    await h.collect()
+
+
+async def test_without_ai_the_registry_feeds_the_trends_and_the_timeline(hx: Harness) -> None:
+    h = hx
+    artist = await star(h, "Hichkas", 80)
+    assert said(await h.command(OWNER, f"/artists alias {artist.id} هیچ‌کس"), "✅")
+    await post(h, h.source(), 1, "آلبوم تازهٔ Hichkas امروز منتشر شد")
+    await post(h, two(h), 2, "کنسرت Hichkas در تهران برگزار می‌شود")
+    # «هیچ‌کس» is also "nobody", and a lower-case Latin word is not the name: no link
+    await post(h, h.source(), 3, "هیچ‌کس نمی‌داند این ترک کی منتشر می‌شود")
+    await post(h, two(h), 4, "ترک تازه با نام hichkas style منتشر شد")
+    events = {e.id: e for e in await rows(h, Event)}
+    assert len(events) == 4  # without the AI's vectors every item is its own event
+    found = await linked(h, artist.id)
+    assert len(found) == 2
+    assert all(e.kind != "artist" or e.role == "mentioned" for e in await rows(h, EventEntity))
+
+    h.tg.add_channel(SOURCE3_ID, "rap_three", "Rap Three")
+    assert said(await h.command(OWNER, "/addsourcechannel @rap_three"), "✅")
+    await post(h, h.tg.chats[SOURCE3_ID], 5, "Hichkas جایزهٔ بهترین آلبوم سال را برد")
+    assert len(await linked(h, artist.id)) == 3
+    reply = (await h.command(OWNER, "/trending fa 6"))[0]
+    assert "۱. Hichkas" in reply and "۳ منبع مستقل" in reply, reply
+    timeline = (await h.command(OWNER, f"/timeline {artist.id}"))[0]
+    assert "خط زمانی Hichkas" in timeline and timeline.count("/event") == 3, timeline
+    (row,) = [a for a in await rows(h, Artist) if a.id == artist.id]
+    assert row.mentions == 3
+
+
+async def test_a_title_case_headline_names_the_artist_and_the_timeline_shows_each_event_once(
+    hx: Harness,
+) -> None:
+    h = hx
+    artist = await star(h, "Hichkas", 80)
+    await post(h, h.source(), 1, "Hichkas Releases New Album Tonight — آلبوم تازه")
+    (event_id,) = await linked(h, artist.id)
+    async with h.rt.db.tx() as repos:  # the AI's later reading names him «main» in it too
+        await repos.events.add_entity(event_id, "artist", artist.id, "main", h.clock.now())
+    timeline = (await h.command(OWNER, f"/timeline {artist.id}"))[0]
+    assert timeline.count(f"/event {event_id}") == 1, timeline
+    assert "— اصلی" in timeline and "نام برده شده" not in timeline, timeline
+
+
+async def test_an_admin_chooses_which_spellings_match_without_ai(hx: Harness) -> None:
+    h = hx
+    artist = await star(h, "Hichkas", 80)
+    assert said(await h.command(OWNER, f"/artists alias {artist.id} هیچ‌کس"), "✅")
+    shown = await h.command(OWNER, f"/artists match {artist.id}")
+    assert said(shown, "«Hichkas»", "«هیچ‌کس»", f"/artists match {artist.id} on"), shown
+    assert said(await h.command(OWNER, f"/artists match {artist.id} on"), "همهٔ نوشتارها", "⚠️")
+    await post(h, h.source(), 1, "هیچ‌کس امشب در تهران کنسرت دارد")
+    assert len(await linked(h, artist.id)) == 1  # the admin vouched for the Persian spelling
+
+    assert said(await h.command(OWNER, f"/artists match {artist.id} off"), "هیچ نوشتاری")
+    await post(h, h.source(), 2, "آلبوم تازهٔ Hichkas منتشر شد")
+    assert len(await linked(h, artist.id)) == 1  # off: not even the capitalised Latin one
+    default = await h.command(OWNER, f"/artists match {artist.id} default")
+    assert said(default, "فقط وقتی با حرف بزرگ", "«Hichkas»")
+    await post(h, two(h), 3, "کنسرت Hichkas در شیراز")
+    assert len(await linked(h, artist.id)) == 2
+    async with h.rt.db.tx() as repos:
+        assert await repos.settings.get("artists.match") == {}
+    assert said(await h.command(OWNER, f"/artists match {artist.id} maybe"), "مثل")
+    assert said(await h.command(OWNER, "/artists match 999999"), "هنرمندی با شناسهٔ")
+    assert said(await h.command(OWNER, "/artists help"), "/artists match")  # in the usage too
+
+
+async def test_with_the_ai_the_registry_adds_nothing_and_a_candidate_never_matches(
+    hd: Harness, fake: FakeAIProvider
+) -> None:
+    h = hd
+    artist = await star(h, "Hichkas", 80)
+    await post(h, h.source(), 1, "آلبوم تازهٔ Hichkas امروز منتشر شد")
+    assert await linked(h, artist.id) == []  # the AI read it (and named no one): it decides
+    fake.outputs["extract_facts"] = FactsOutput(
+        artists=[FactArtist(name="Sorena", role=EntityRole.MAIN)]
+    )
+    await post(h, two(h), 2, "کنسرت Sorena در تهران")
+    (candidate,) = [a for a in await rows(h, Artist) if a.stage_name == "Sorena"]
+    assert not candidate.verified
+
+    assert "✅" in (await h.command(OWNER, "/settings ai off"))[0]
+    await post(h, h.source(), 3, "Hichkas و Sorena کنسرت مشترک دارند")
+    assert len(await linked(h, artist.id)) == 1  # the AI off: the facts job skipped
+    mentions = [e for e in await rows(h, EventEntity) if e.entity_id == candidate.id]
+    assert all(e.role != "mentioned" for e in mentions)  # an AI candidate is never matched
+    skipped = [log for log in await rows(h, SystemLog) if log.event == "facts_skipped"]
+    assert skipped and skipped[-1].context.get("registry") == [artist.id]

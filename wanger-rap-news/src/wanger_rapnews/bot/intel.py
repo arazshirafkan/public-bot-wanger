@@ -30,6 +30,14 @@ from wanger_rapnews.enums import (
 )
 from wanger_rapnews.intelligence.events import EventService, MergeSettled, merge_names
 from wanger_rapnews.intelligence.items import ItemRef
+from wanger_rapnews.intelligence.mentions import (
+    MATCH_DEFAULT,
+    MATCH_OFF,
+    MATCH_ON,
+    REGISTRY_MATCH_KEY,
+    cased,
+    match_modes,
+)
 from wanger_rapnews.intelligence.status import StatusService
 from wanger_rapnews.ports import Clock
 from wanger_rapnews.processing.article_review import resolve
@@ -46,6 +54,51 @@ MAX_MEMBERS_SHOWN = 15
 MAX_CLAIMS_SHOWN = 12
 MAX_EVENTS_OF_ARTIST = 8
 
+#: D-63: /artists match <id> on|off|default
+MATCH_WORDS = {
+    "on": MATCH_ON,
+    "روشن": MATCH_ON,
+    "off": MATCH_OFF,
+    "خاموش": MATCH_OFF,
+    "default": MATCH_DEFAULT,
+    "پیش‌فرض": MATCH_DEFAULT,
+}
+MATCH_USAGE = (
+    "مثل <code>/artists match 12</code> (وضعیت)، <code>/artists match 12 on</code> (همهٔ نوشتارها)، "
+    "<code>off</code> (هیچ) یا <code>default</code> (فقط لاتین و سیریلیکِ با حرف بزرگ)"
+)
+
+
+def _match_text(artist: Artist, mode: str) -> str:
+    """D-63: what the registry finds of ``artist`` when the AI could not read a news item."""
+    name = esc(artist.stage_name)
+    spellings = list(dict.fromkeys([artist.stage_name, *(artist.aliases or [])]))
+    every = "، ".join(f"«{esc(s)}»" for s in spellings)
+    latin = [s for s in spellings if cased(s)]
+    other = [s for s in spellings if not cased(s)]
+    head = f"🔎 <b>{name}</b> — خبری که AI نخوانده (ترند و خط زمانی):"
+    if mode == MATCH_OFF:
+        return f"{head}\nهیچ نوشتاری پیدا نمی‌شود (<code>/artists match {artist.id} default</code>)."
+    if mode == MATCH_ON:
+        return (
+            f"{head}\nهمهٔ نوشتارها پیدا می‌شوند: {every}\n⚠️ نوشتاری که واژهٔ روزمره هم هست "
+            "(مثل «هیچ‌کس» به معنی هیچ کسی) خبرهای بی‌ربط را هم به این هنرمند وصل می‌کند."
+        )
+    lines = [head]
+    if latin:
+        found = "، ".join(f"«{esc(s)}»" for s in latin)
+        lines.append(f"فقط وقتی با حرف بزرگ در متن آمده باشد: {found}")
+    else:
+        lines.append("نوشتار لاتین یا سیریلیک ندارد؛ چیزی پیدا نمی‌شود.")
+    if other:
+        found = "، ".join(f"«{esc(s)}»" for s in other)
+        lines.append(
+            f"نوشتار فارسی ({found}) فقط با <code>/artists match {artist.id} on</code>: "
+            "فارسی حرف بزرگ ندارد و خیلی از نام‌ها واژهٔ روزمره هم هستند."
+        )
+    return "\n".join(lines)
+
+
 ARTISTS_USAGE = (
     "<b>🎤 هنرمندها</b>\n"
     "/artists — هنرمندهای تأییدشده\n"
@@ -58,6 +111,8 @@ ARTISTS_USAGE = (
     "/artists priority &lt;id&gt; &lt;۰ تا ۱۰۰&gt; — اولویت خبری (فقط ترتیب خبرها، نه ارزش هنری)\n"
     "/artists remove &lt;id&gt; — کنار گذاشتن\n"
     "/artists merge &lt;id&gt; &lt;id مقصد&gt; — یکی‌کردن دو هنرمند\n"
+    "/artists match &lt;id&gt; [on|off|default] — نوشتارهایی که بدون AI در متن پیدا می‌شوند "
+    "(ترند و خط زمانی)\n"
     "/artist &lt;id یا نام&gt; [کلید مقدار] — جزئیات؛ کلیدها: category، realname، country، "
     "city، link، name، priority"
 )
@@ -263,6 +318,8 @@ class IntelAdmin:
                     return await self._set(rest, admin_id, "active", "off")
                 case "merge":
                     return await self._merge(rest, admin_id)
+                case "match":
+                    return await self._match(rest, admin_id)
                 case _:
                     return Reply(ARTISTS_USAGE)
         except SettingError as exc:
@@ -355,6 +412,33 @@ class IntelAdmin:
             return "شناسهٔ هنرمند عدد است، مثل <code>12</code> (فهرست: /artists)."
         artist = await repos.artists.get(artist_id)
         return artist if artist is not None else f"هنرمندی با شناسهٔ {artist_id} نیست."
+
+    async def _match(self, raw: str, admin_id: int) -> Reply:
+        """D-63: which of an artist's spellings are found word for word when the AI could not
+        read a news item (``on``: all, ``off``: none, ``default``: capitalised Latin /
+        Cyrillic only)."""
+        words = raw.split()
+        if not words or len(words) > 2 or (len(words) == 2 and words[1].lower() not in MATCH_WORDS):
+            return Reply(MATCH_USAGE)
+        now = self._clock.now()
+        async with self._db.tx() as repos:
+            artist = await self._get(repos, words[0])
+            if isinstance(artist, str):
+                return Reply(artist)
+            modes = match_modes(await repos.settings.get_for_update(REGISTRY_MATCH_KEY, {}))
+            if len(words) == 2:
+                chosen = MATCH_WORDS[words[1].lower()]
+                if chosen == MATCH_DEFAULT:
+                    modes.pop(artist.id, None)
+                else:
+                    modes[artist.id] = chosen
+                stored = {str(key): value for key, value in sorted(modes.items())}
+                await repos.settings.set(REGISTRY_MATCH_KEY, stored, now)
+                await repos.logs.add(
+                    "artist_match", now, artist_id=artist.id, mode=chosen, by=admin_id
+                )
+            mode = modes.get(artist.id, MATCH_DEFAULT)
+        return Reply(_match_text(artist, mode))
 
     async def _alias(self, raw: str, admin_id: int, *, remove: bool) -> Reply:
         parts = raw.split(maxsplit=1)

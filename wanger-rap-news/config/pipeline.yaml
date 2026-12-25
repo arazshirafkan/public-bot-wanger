@@ -237,6 +237,7 @@ intelligence:                    # Phase 3 (D-29 … D-36): events, semantic dup
   facts_max_edits: 5             # edits of one item read again at most this many times
   intel_jobs_per_tick: 10        # facts / status-edit jobs per collector cycle (scheduler role)
   auto_candidates: true          # names the AI found become candidates in /artists
+  registry_mentions: true        # D-63: without the AI's reading, registry spellings feed trends
   confirm_min_origins: 2         # «تأییدشده»: two independent origins …
   confirm_min_reliability: medium  # … each at least this reliable (official | high | medium | low)
   syndication_max_distance: 3    # SimHash bits: a copied text is the same origin

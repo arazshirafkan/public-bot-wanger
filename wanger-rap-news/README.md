@@ -90,7 +90,7 @@ uv venv --python 3.12 .venv && uv pip install --python .venv/bin/python -e ".[de
 | `/pause` `/resume` | توقف و ادامهٔ انتشار (دریافت و پردازش ادامه دارد) |
 | `/test [زبان]` | یک پیام آزمایشی در هر کانال مقصد، به زبان خودش |
 | `/markdeleted <لینک>` | ثبت حذف یک پست منبع (تلگرام حذف‌ها را به ربات خبر نمی‌دهد) |
-| `/artists [candidates \| search \| add \| alias \| unalias \| verify \| priority \| remove \| merge]` | فاز ۳: فهرست هنرمندها؛ نام‌هایی که AI در خبرها دیده «پیشنهادی»اند تا ادمین `verify` کند |
+| `/artists [candidates \| search \| add \| alias \| unalias \| verify \| priority \| remove \| merge \| match]` | فاز ۳: فهرست هنرمندها؛ نام‌هایی که AI در خبرها دیده «پیشنهادی»اند تا ادمین `verify` کند. `match <id> [on\|off\|default]` (D-63): کدام نوشتارها بدون AI در متن خبر پیدا می‌شوند |
 | `/artist <id یا نام> [کلید مقدار]` | جزئیات یک هنرمند (نوشتارها، آثار، رویدادها)؛ کلیدها: `category`، `realname`، `country`، `city`، `link`، `name`، `priority` (فقط ادمین این‌ها را می‌نویسد) |
 | `/events [زبان]` | رویدادهای اخیر: هر رویداد یک خبر است با همهٔ منبع‌هایش و وضعیتش |
 | `/event <id> [merge <id دیگر> \| split <شناسهٔ خبر>]` | منبع‌ها، ادعاها، نسخه‌ها و وضعیت یک رویداد؛ یکی‌کردن دو رویدادِ یک خبر؛ جدا کردن خبری که اشتباهی به رویداد پیوسته (D-52) |
@@ -330,6 +330,7 @@ WANGER_RAPNEWS_TEST_REDIS_URL=redis://localhost:6379/0 .venv/bin/pytest -q   # �
 | 89 | (D-60) سه خبر با یک کانال مسیر، بعد ساعت ۲۱ به وقت آن کانال | در کانال مسیر «🎤 Wanger … Rap Daily» به زبان خودش، با لینک پیام‌های نسخه (نه کانال اصلی)؛ `/daily @کانال` پیش‌نمایش |
 | 90 | (D-61) پنج ورود نادرست به داشبورد، بعد راه‌اندازی دوبارهٔ ربات | بعد از راه‌اندازی دوباره هم پاسخ ۴۲۹ تا پایان ۱۵ دقیقه؛ در پایگاه داده فقط HMAC نشانی است، نه خود نشانی |
 | 91 | (D-62) `/addterm ru Album = <شکل روسی>`، بعد یک خبر فارسی «آلبوم …» با کانال مسیر روسی | prompt نسخهٔ روسی فقط شکل روسی را دارد (از روی «آلبوم» پیدا شده)؛ prompt فارسی دست نمی‌خورد؛ `/terms ru` فهرست روسی |
+| 92 | (D-63) بدون کلید Gemini: `/artists add Hichkas`، بعد سه خبر «… Hichkas …» از سه کانال منبع | `/trending fa` «۱. Hichkas … ۳ منبع مستقل»؛ `/timeline <id>` سه رویداد «نام برده شده»؛ «هیچ‌کس نمی‌داند …» وصل نمی‌شود، مگر بعد از `/artists match <id> on` |
 
 **حالت webhook (اختیاری):** یک آدرس HTTPS عمومی (مثلاً reverse proxy با TLS جلوی پورت ۸۰۸۰) لازم است. در
 `.env`: `WANGER_RAPNEWS_TELEGRAM_MODE=webhook`، `WANGER_RAPNEWS_WEBHOOK_URL=https://…/telegram/webhook` و

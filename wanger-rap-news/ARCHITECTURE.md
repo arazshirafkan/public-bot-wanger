@@ -194,6 +194,12 @@ added, D-16).
   `/settings breaking off`.
 - **Trends** (D-39): independent origins across all events naming an entity, window against the
   baseline rate; `/trending` live, an hourly snapshot from the collector's periodic steps.
+- **Registry mentions without the AI** (D-63, `intelligence/mentions.py`): when the AI did not read
+  an item (no provider, switched off, unavailable, blocked), a verified, active artist whose
+  spelling the item's own text has word for word is linked to its event as `mentioned`. By default
+  only a capitalised Latin / Cyrillic spelling (`similarity.capitalised_keys`); `/artists match <id>
+  on|off|default` (settings `artists.match`). No other role is guessed, so importance, breaking
+  news and disses do not change. The timeline shows one line per event, the artist's strongest part.
 - **Releases** (D-40): the facts job stores each item's verbatim release details as evidence on
   the work; the refresh turns them into per-field verdicts (the claims' rules and origins) and
   writes a column only when official or confirmed.
@@ -328,6 +334,7 @@ Gemini API documentation):
 | A bot cannot pin or notify louder than a normal post | «🚨» is a header only; pinning is not used | An admin pins by hand |
 | The Bot API gives no stream counts, chart positions or views (golden rule 10) | Trends come from news coverage (independent origins), never from streams; a stream / chart number exists only as a claim of a source, with its time | An official platform API with its terms (owner's decision) |
 | Release dates in news are often partial («جمعه»، «ماه آینده») | Only full dates are read; partial ones stay as written in the evidence, never completed | — |
+| Without the AI, names are found only by spelling: Persian has no capital letters and many stage names are everyday words («هیچ‌کس»، «شایع») | By default only capitalised Latin / Cyrillic spellings link an artist (D-63); a Persian one only after an admin's `/artists match <id> on` | An AI provider (it reads names in context) |
 | Platform links are read from the post's text and text links only | Buttons (inline keyboards) of forwarded posts are not read | — |
 
 **Phase 5: limits of corrections, the brief and the review timer:**
@@ -498,7 +505,8 @@ downgrade keeps the Persian terms only.
   weights), breaking news (🚨), trending windows, artist timelines, release intelligence, diss /
   beef timelines (a diss is never declared without sources: `Unconfirmed`); `/trending`,
   `/timeline`, `/releases`, `/release`, `/disses`, `/beef`. (0.6.2: `/release <a12> <field> <value>`
-  sets a field by hand, D-58; a quote saying «به‌زودی» / soon never makes a work released, D-57.)
+  sets a field by hand, D-58; a quote saying «به‌زودی» / soon never makes a work released, D-57;
+  without the AI, registry spellings found word for word feed trends and timelines, D-63.)
 - **Phase 5 — quality and reports (built, §3.4, D-42 … D-46):** review level per category
   (automatic / semi / manual; sensitive ones always manual), the correction system (`/correct`
   edit / delete / «⚠️ اصلاح خبر», `/corrections`), the daily brief «🎤 Wanger Persian Rap Daily»,
