@@ -60,7 +60,7 @@ from wanger_rapnews.ai.provider import (
 )
 from wanger_rapnews.api.app import create_app
 from wanger_rapnews.bot.texts import ACCESS_DENIED
-from wanger_rapnews.config.models import AppConfig
+from wanger_rapnews.config.models import AppConfig, LanguageTerm, TerminologyConfig
 from wanger_rapnews.core.telegram_client import TelegramNotSent, TelegramUncertain
 from wanger_rapnews.enums import ClaimKind, ClaimSlot, EntityRole, WorkKind
 from wanger_rapnews.observability.dashboard import LOGIN_FAILURES_PREFIX, DashboardData
@@ -1355,5 +1355,77 @@ async def test_at_most_so_many_addresses_are_stored(db: Database, cfg: AppConfig
             assert await repos.settings.delete_older("a%b.", h.clock.now()) == 1
             assert set(await repos.settings.many("a")) == {"a_b.2", "aXb.3"}
             assert await repos.settings.get("weekly.last") is None
+    finally:
+        await h.rt.close()
+
+
+# ------------------------------------------------- D-62: a terminology dictionary per language
+async def test_each_language_has_its_own_terms(hroute: Harness) -> None:
+    h = hroute
+    added = await h.command(OWNER, "/addterm ru Diss Track = дисс-трек | ответный трек")
+    assert said(added, "✅ اصطلاح ذخیره شد: Diss Track ← дисс-трек — فرهنگ روسی"), added
+    assert said(await h.command(OWNER, "/addterm Diss Track = دیس ترک"), "✅")  # beside it
+    russian = await h.rt.terms.glossary_for("a new Diss Track", "ru")
+    persian = await h.rt.terms.glossary_for("a new Diss Track", "fa")
+    assert russian == "- Diss Track → дисс-трек (ответный трек)"
+    assert "دیس ترک" in persian and "дисс" not in persian
+    # a Persian text finds it through the Persian form; only the Russian form goes in
+    via = await h.rt.terms.glossary_for("یک دیس‌ترک تازه منتشر شد", "ru")
+    assert via == "- Diss Track → дисс-трек (ответный трек)"
+
+    listed = "\n".join(await h.command(OWNER, "/terms ru"))
+    assert "📚 فرهنگ اصطلاحات روسی (ru)" in listed
+    assert "✍️ Diss Track ← дисс-трек — ответный трек" in listed and "دیس ترک" not in listed
+    assert "/addterm ru Term = معادل" in listed
+    persian_list = "\n".join(await h.command(OWNER, "/terms"))
+    assert "✍️ Diss Track ← دیس ترک" in persian_list and "дисс" not in persian_list
+    assert "/terms ru" in persian_list
+
+    removed = await h.command(OWNER, "/removeterm ru Diss Track")
+    assert said(removed, "دیگر به کار نمی‌رود", "فرهنگ روسی")
+    assert await h.rt.terms.glossary_for("a new Diss Track", "ru") == ""
+    assert "دیس ترک" in await h.rt.terms.glossary_for("a new Diss Track", "fa")  # Persian stays
+    assert said(await h.command(OWNER, "/removeterm ru Diss Track"), "در فرهنگ نیست", "/terms ru")
+    assert said(await h.command(OWNER, "/removeterm ru"), "/removeterm ru Diss Track")
+    assert said(await h.command(OWNER, "/terms xx"), "زبان‌های مجاز")
+    assert said(await h.command(OWNER, "/addterm ru no equals sign"), "❌", "/addterm ru")
+    # a Persian term that starts with a language code is written after «fa»
+    ru_style = await h.command(OWNER, "/addterm fa ru style = سبک روسی")
+    assert said(ru_style, "✅ اصطلاح ذخیره شد: ru style ← سبک روسی")
+    # 500+ characters with the language: never cut (D-62); a note over 300 is refused
+    long = "/addterm ru " + "T" * 100 + " = " + "ф" * 100 + " | " + "n" * 300
+    assert said(await h.command(OWNER, long), "✅")
+    assert said(await h.command(OWNER, long + "n"), "❌")
+
+
+async def test_a_russian_copy_is_written_with_the_russian_terms(
+    hn: Harness, fake: FakeAIProvider
+) -> None:
+    h = hn
+    assert said(await h.command(OWNER, "/addterm ru Album = альбом"), "✅")
+    await published(h, 40, ALBUM)
+    await tick(h)
+    assert len(h.tg.sent(ROUTE_RU)) == 1
+    rewrites = [kw for name, kw in fake.kwargs if name == "rewrite"]
+    russian = [kw["glossary"] for kw in rewrites if kw["language"] == "ru"]
+    assert russian == ["- Album → альбом"]  # found through «آلبوم» in the Persian text
+    assert all("альбом" not in kw["glossary"] for kw in rewrites if kw["language"] == "fa")
+
+
+async def test_a_dictionary_in_the_config_file(
+    db: Database, cfg: AppConfig, fake: FakeAIProvider
+) -> None:
+    feature = LanguageTerm(term="Feature", form="фит", note="یا «при участии»")
+    terms = TerminologyConfig(terms=cfg.terminology.terms, languages={"ru": [feature]})
+    h = make_harness(db, cfg.model_copy(update={"terminology": terms}), ai=fake)
+    await h.rt.start()
+    try:
+        await h.setup_channels()
+        found = await h.rt.terms.glossary_for("a new feature with Hichkas", "ru")
+        assert found == "- Feature → фит (یا «при участии»)"
+        assert "• Feature ← фит" in "\n".join(await h.command(OWNER, "/terms ru"))
+        assert said(await h.command(OWNER, "/removeterm ru Feature"), "دیگر به کار نمی‌رود")
+        assert await h.rt.terms.glossary_for("a new feature", "ru") == ""
+        assert "فیت" in await h.rt.terms.glossary_for("a new feature", "fa")  # Persian untouched
     finally:
         await h.rt.close()

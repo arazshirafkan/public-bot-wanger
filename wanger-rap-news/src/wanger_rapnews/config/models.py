@@ -1021,11 +1021,27 @@ class Term(_Strict):
     note: str | None = Field(None, max_length=300)
 
 
+class LanguageTerm(_Strict):
+    """D-62: one entry of another output language's dictionary: the source term and its form
+    in that language."""
+
+    term: str = Field(min_length=1, max_length=100)
+    form: str = Field(min_length=1, max_length=100)
+    note: str | None = Field(None, max_length=300)
+
+
+#: the language of ``TerminologyConfig.terms`` (the Persian dictionary came first, D-23)
+TERMS_LANGUAGE = "fa"
+
+
 class TerminologyConfig(_Strict):
     """``config/terminology.yaml``: the defaults; admins add, change or switch off terms with
     /addterm and /removeterm (stored in the ``terminology`` table, which wins; D-23)."""
 
     terms: list[Term] = Field(default_factory=list)
+    #: D-62: the other output languages' dictionaries (language code → terms); the Persian one
+    #: is ``terms``. A code must be in languages.yaml.
+    languages: dict[str, list[LanguageTerm]] = Field(default_factory=dict)
 
 
 class AppConfig(_Strict):
@@ -1033,3 +1049,17 @@ class AppConfig(_Strict):
     classification: ClassificationConfig = Field(default_factory=ClassificationConfig)
     terminology: TerminologyConfig = Field(default_factory=TerminologyConfig)
     languages: LanguagesConfig = Field(default_factory=LanguagesConfig)
+
+    @model_validator(mode="after")
+    def _term_languages(self) -> AppConfig:
+        """D-62: a dictionary is for a configured output language; the Persian one is
+        ``terminology.terms``."""
+        codes = set(self.terminology.languages)
+        if TERMS_LANGUAGE in codes:
+            raise ValueError(
+                f"terminology.languages: the {TERMS_LANGUAGE} terms belong in terminology.terms"
+            )
+        unknown = sorted(codes - set(self.languages.codes))
+        if unknown:
+            raise ValueError("terminology.languages: not in languages.yaml: " + ", ".join(unknown))
+        return self

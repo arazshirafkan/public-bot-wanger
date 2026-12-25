@@ -17,7 +17,7 @@ from datetime import datetime
 from typing import Any
 
 from wanger_rapnews.ai.service import AI_ENABLED_KEY, AIService
-from wanger_rapnews.ai.terminology import TermError, TerminologyService
+from wanger_rapnews.ai.terminology import TERMS_LANGUAGE, Entry, TermError, TerminologyService
 from wanger_rapnews.bot import texts
 from wanger_rapnews.bot.channels import Reply
 from wanger_rapnews.channel_settings import (
@@ -605,8 +605,30 @@ class SourceAdmin:
         return text + f" · گزارش: /post {sid}"
 
     # ---------------------------------------------------------------- terminology
-    async def terms_text(self) -> Reply:
-        entries = await self._terms.entries()
+    def _term_language(self, raw: str) -> tuple[str, str]:
+        """D-62: ``ru Diss = дисс`` → ("ru", "Diss = дисс"): a first word that is a configured
+        language code chooses that language's dictionary; otherwise the Persian one, as before
+        (a Persian term that starts with a code is written after ``fa``)."""
+        word, _, rest = raw.strip().partition(" ")
+        code = word.lower()
+        if code in self._cfg.languages.codes:
+            return code, rest.strip()
+        return TERMS_LANGUAGE, raw
+
+    def _term_suffix(self, language: str) -> str:
+        if language == TERMS_LANGUAGE:
+            return ""
+        return f" — فرهنگ {esc(self._cfg.languages.pack(language).name_fa)}"
+
+    async def terms_text(self, raw: str = "") -> Reply:
+        words = raw.split()
+        if words and words[0].lower() not in self._cfg.languages.codes:
+            codes = ", ".join(self._cfg.languages.codes)
+            return Reply(f"❌ زبان‌های مجاز: {esc(codes)} · مثل <code>/terms ru</code>")
+        language = words[0].lower() if words else TERMS_LANGUAGE
+        entries = await self._terms.entries(language)
+        if language != TERMS_LANGUAGE:
+            return Reply(self._other_terms_text(language, entries))
         if not entries:
             return Reply(
                 "فرهنگ اصطلاحات خالی است. افزودن: <code>/addterm Diss Track = دیس‌ترک</code>"
@@ -620,21 +642,48 @@ class SourceAdmin:
             "\nافزودن یا تغییر: <code>/addterm Term = معادل | توضیح</code> · خاموش: "
             "<code>/removeterm Term</code>\n(فقط در متن‌های فارسی به کار می‌رود)"
         )
+        others = [code for code in self._cfg.languages.codes if code != TERMS_LANGUAGE]
+        if others:
+            lines.append("فرهنگ زبان‌های دیگر: " + " · ".join(f"/terms {code}" for code in others))
         return Reply("\n".join(lines))
 
+    def _other_terms_text(self, language: str, entries: list[Entry]) -> str:
+        name = esc(self._cfg.languages.describe(language))
+        label = esc(self._cfg.languages.pack(language).name_fa)
+        usage = (
+            f"افزودن یا تغییر: <code>/addterm {language} Term = معادل | توضیح</code> · خاموش: "
+            f"<code>/removeterm {language} Term</code>"
+        )
+        if not entries:
+            return f"فرهنگ اصطلاحات {name} خالی است.\n{usage}"
+        lines = [f"<b>📚 فرهنگ اصطلاحات {name}</b> ({_digits(len(entries))})"]
+        for entry in entries:
+            mark = "✍️" if entry.origin == "admin" else "•"
+            note = f" — {esc(entry.note)}" if entry.note else ""
+            lines.append(f"{mark} {esc(entry.term)} ← {esc(entry.fa)}{note}")
+        lines.append(f"\n{usage}\n(فقط در متن‌هایی که به {label} نوشته می‌شوند)")
+        return "\n".join(lines)
+
     async def add_term(self, raw: str, admin_id: int) -> Reply:
+        language, rest = self._term_language(raw)
+        label = self._cfg.languages.pack(language).name_fa
         try:
-            entry = await self._terms.add(raw, admin_id)
+            entry = await self._terms.add(rest, admin_id, language, label)
         except TermError as exc:
             return Reply(f"❌ {esc(str(exc))}")
-        return Reply(f"✅ اصطلاح ذخیره شد: {esc(entry.term)} ← {esc(entry.fa)}")
+        suffix = self._term_suffix(language)
+        return Reply(f"✅ اصطلاح ذخیره شد: {esc(entry.term)} ← {esc(entry.fa)}{suffix}")
 
     async def remove_term(self, raw: str, admin_id: int) -> Reply:
-        if not raw.strip():
-            return Reply("اصطلاح را بنویسید: <code>/removeterm Diss Track</code>")
-        if not await self._terms.remove(raw, admin_id):
-            return Reply(f"اصطلاح «{esc(raw.strip())}» در فرهنگ نیست. /terms")
-        return Reply(f"🗑 اصطلاح «{esc(raw.strip())}» دیگر به کار نمی‌رود.")
+        language, rest = self._term_language(raw)
+        listing = "/terms" if language == TERMS_LANGUAGE else f"/terms {language}"
+        if not rest.strip():
+            example = "" if language == TERMS_LANGUAGE else f"{language} "
+            return Reply(f"اصطلاح را بنویسید: <code>/removeterm {example}Diss Track</code>")
+        if not await self._terms.remove(rest, admin_id, language):
+            return Reply(f"اصطلاح «{esc(rest.strip())}» در فرهنگ نیست. {listing}")
+        suffix = self._term_suffix(language)
+        return Reply(f"🗑 اصطلاح «{esc(rest.strip())}» دیگر به کار نمی‌رود.{suffix}")
 
     # ---------------------------------------------------------------- /settings
     async def settings(self, what: str | None, value: str | None, admin_id: int) -> Reply:

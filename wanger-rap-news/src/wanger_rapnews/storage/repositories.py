@@ -1509,13 +1509,21 @@ class TerminologyRepo:
     def __init__(self, session: AsyncSession) -> None:
         self.s = session
 
-    async def all(self) -> list[TerminologyTerm]:
-        rows = await self.s.scalars(sa.select(TerminologyTerm).order_by(TerminologyTerm.term_key))
+    async def all(self, language: str | None = None) -> list[TerminologyTerm]:
+        """Every language's terms, or one language's (D-62)."""
+        stmt = sa.select(TerminologyTerm).order_by(
+            TerminologyTerm.language, TerminologyTerm.term_key
+        )
+        if language is not None:
+            stmt = stmt.where(TerminologyTerm.language == language)
+        rows = await self.s.scalars(stmt)
         return list(rows.all())
 
-    async def get(self, term_key: str) -> TerminologyTerm | None:
+    async def get(self, term_key: str, language: str = "fa") -> TerminologyTerm | None:
         return await self.s.scalar(
-            sa.select(TerminologyTerm).where(TerminologyTerm.term_key == term_key)
+            sa.select(TerminologyTerm).where(
+                TerminologyTerm.term_key == term_key, TerminologyTerm.language == language
+            )
         )
 
     async def upsert(
@@ -1528,10 +1536,12 @@ class TerminologyRepo:
         active: bool,
         by: int | None,
         now: datetime,
+        language: str = "fa",
     ) -> None:
         stmt = (
             _insert(self.s, TerminologyTerm)
             .values(
+                language=language,
                 term=term,
                 term_key=term_key,
                 fa=fa,
@@ -1542,7 +1552,7 @@ class TerminologyRepo:
                 updated_at=now,
             )
             .on_conflict_do_update(
-                index_elements=["term_key"],
+                index_elements=["language", "term_key"],
                 set_={
                     "term": term,
                     "fa": fa,

@@ -554,15 +554,19 @@ class Summary(Base):
 
 class TerminologyTerm(Base):
     """An admin's term (spec §11 terminology dictionary): added, changed or switched off with
-    /addterm and /removeterm; wins over ``config/terminology.yaml`` (D-23)."""
+    /addterm and /removeterm; wins over ``config/terminology.yaml`` (D-23). D-62: one
+    dictionary per output language (``language``), a term once in each."""
 
     __tablename__ = "terminology"
-    __table_args__ = (sa.UniqueConstraint("term_key"),)
+    __table_args__ = (sa.UniqueConstraint("language", "term_key"),)
     id: Mapped[int] = mapped_column(BigId, primary_key=True, autoincrement=True)
     term: Mapped[str] = mapped_column(sa.String(100))
     #: the term's comparison form (normalized, lower-case)
     term_key: Mapped[str] = mapped_column(sa.String(100))
+    #: the term's form in ``language`` (the column keeps its Phase 2 name: Persian came first)
     fa: Mapped[str] = mapped_column(sa.String(100))
+    #: D-62: the output language this form is for (``fa``: the Persian dictionary)
+    language: Mapped[str] = mapped_column(sa.String(8), server_default="fa")
     note: Mapped[str | None] = mapped_column(sa.String(300))
     active: Mapped[bool] = mapped_column(sa.Boolean)
     updated_by: Mapped[int | None] = mapped_column(sa.BigInteger)

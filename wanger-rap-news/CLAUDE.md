@@ -88,6 +88,10 @@ docker compose up -d --build && curl http://127.0.0.1:8080/health
 - AI calls only through `AIService` (budget per day and per minute, the admins' switch, D-21); a
   translated quote carries the channel's mark; the post-check reads Persian, English and Russian
   numbers and dates. Every AI text is also written to `summaries` / `translations` (D-24).
+- **A terminology dictionary per output language** (D-62, `ai/terminology.py`): Persian is
+  `terminology.terms`, the others `terminology.languages` and rows with `language`; a prompt gets
+  only its output language's forms (another language's forms only find the term in the text).
+  The bot never invents a language's forms: the admins choose them.
 - **One destination channel per language** (D-26): `config/languages.yaml` holds each language's
   labels, keywords and prompts' language; templates are `templates/<name>.<code>.html.j2`. A source
   (channel or site) has a `scene`; dedup, relevance and the destination follow it. Edits and

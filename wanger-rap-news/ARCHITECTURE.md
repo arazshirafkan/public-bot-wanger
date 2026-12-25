@@ -161,6 +161,9 @@ added, D-16).
   source's language is not the channel's; `verify` + `classify` give the status line and scores;
   the post-check (numbers, dates, names, quotes, in Persian, English and Russian forms) sends an
   invented fact to a human. The terminology glossary (Persian output only, D-23) is in the prompt.
+  D-62: each output language has its own dictionary (`terminology.language`); a text finds a
+  term through another language's forms too («آلبوم» → Album), but only the output language's
+  form goes into the prompt.
 
 ### 3.2 Phase 3: events, duplicates, claims and the six states
 
@@ -411,6 +414,10 @@ draft as JSON, the fingerprint of the main messages `main_key`, attempts, next a
 by, message ids, error, sent / withdrawn moments; UNIQUE channel + post and channel + article).
 The mother bot's cursor and backoff are the `settings` row `mother.feed`; copies are
 `published_posts` rows of kind `routed`.
+
+**After Phase 6** (migration `0008`, D-62): `terminology.language` (default `fa`: every term so
+far is Persian) and `UNIQUE (language, term_key)` in place of `UNIQUE (term_key)`; the
+downgrade keeps the Persian terms only.
 
 ## 6. Reliability
 
