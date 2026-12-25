@@ -81,7 +81,7 @@ robots.txt همیشه رعایت می‌شود.
 /corrections — اصلاحیه‌های اخیر
 
 <b>گزارش‌ها</b>
-/daily [preview|send] [زبان] — «🎤 Wanger Persian Rap Daily» امروز کانال
+/daily [preview|send] [زبان | @کانال مسیر] — «🎤 Wanger Persian Rap Daily» امروز کانال
 /weekly [send] — گزارش هفتگی ادمین‌ها
 /analytics [روز] — آمار انتشار، بازبینی، اصلاحیه و هوش مصنوعی
 /sourcehealth — سلامت منابع: خطاها و منابع بی‌خبر

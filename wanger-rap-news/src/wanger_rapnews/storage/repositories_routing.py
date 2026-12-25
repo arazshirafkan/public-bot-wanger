@@ -262,6 +262,23 @@ class CopyRepo:
         )
         return [int(i) for i in (await self.s.scalars(stmt)).all()]
 
+    async def sent_to(
+        self, channel_id: int, start: datetime, end: datetime, *, after_start: bool = False
+    ) -> list[RouteCopy]:
+        """D-60: the copies a channel shows that were sent in [start, end] — (start, end] with
+        ``after_start`` (the last brief) — oldest first; a withdrawn copy is not «sent»."""
+        stmt = (
+            sa.select(RouteCopy)
+            .where(
+                RouteCopy.channel_id == channel_id,
+                RouteCopy.status == CopyStatus.SENT.value,
+                RouteCopy.sent_at > start if after_start else RouteCopy.sent_at >= start,
+                RouteCopy.sent_at <= end,
+            )
+            .order_by(RouteCopy.sent_at, RouteCopy.id)
+        )
+        return list((await self.s.scalars(stmt)).all())
+
     async def for_item(
         self, *, post_id: uuid.UUID | None = None, article_id: uuid.UUID | None = None
     ) -> list[RouteCopy]:

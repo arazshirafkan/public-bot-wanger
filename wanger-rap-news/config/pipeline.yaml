@@ -326,6 +326,7 @@ daily:                           # D-44: «🎤 Wanger Persian Rap Daily» in ev
   max_items: 10
   window_hours: 24
   headline_chars: 90
+  routed: true                   # D-60: routed channels too, a brief of their copies (their language)
 
 weekly:                          # D-45: the weekly report — to the admins only
   enabled: true                  # admins: /settings weekly off

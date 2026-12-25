@@ -226,6 +226,11 @@ added, D-16).
   (`weekly:<week>:<admin>:<part>`, kind `report`, never counted as a channel's): a refused part
   again after `weekly.retry_minutes`, an unknown outcome never; the week's text is kept in
   `weekly.parts`. Without a bot token neither the brief nor the report claims anything.
+- **A routed channel's brief** (D-60): the copies a channel shows (`route_copies`, `sent`) are its
+  news too. The `daily` step also covers active routed channels (`routed_destinations`,
+  `daily.routed`), each in its language and time zone. A copy's line is its own headline, linked
+  to the copy's message: the published AI text for a translated copy, the news' headline for a
+  same-language one. No new AI text.
 
 ### 3.5 Phase 6: routed channels, multilingual copies, the dashboard and the mother bot
 

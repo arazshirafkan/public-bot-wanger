@@ -51,6 +51,19 @@ async def active_destinations(repos: Repos, cfg: AppConfig) -> list[Destination]
     return sorted(by_language.values(), key=lambda d: order.index(d.language))
 
 
+async def routed_destinations(repos: Repos, cfg: AppConfig) -> list[Destination]:
+    """D-60: every channel with an active route that is not a main channel (those are in
+    ``active_destinations``), in the language its copies are written in."""
+    main = {d.channel.chat_id for d in await active_destinations(repos, cfg)}
+    out = []
+    for _, channel, row in await repos.routes.listing(active_only=True):
+        if channel.chat_id in main:
+            continue
+        settings = DestinationConfig.of(row, cfg.pipeline.defaults.destination)
+        out.append(Destination(channel, settings, cfg.languages.code(settings.default_language)))
+    return out
+
+
 async def destination_for(repos: Repos, cfg: AppConfig, language: str | None) -> Destination | None:
     """The active channel of this language (None: no channel for it yet)."""
     code = cfg.languages.code(language)

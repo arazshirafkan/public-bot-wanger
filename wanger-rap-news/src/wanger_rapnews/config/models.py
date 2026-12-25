@@ -728,6 +728,8 @@ class DailyConfig(_Strict):
     #: the brief lists what the channel published since its last brief, at most this far back
     window_hours: float = Field(24, gt=0, le=48)
     headline_chars: int = Field(90, ge=30, le=200)
+    #: D-60: a routed channel (D-47) gets its own brief of the copies it showed, in its language
+    routed: bool = True
 
     @field_validator("time")
     @classmethod

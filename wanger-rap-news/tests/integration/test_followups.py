@@ -34,6 +34,7 @@ from tests.integration.test_intelligence import (
 from tests.integration.test_phase5 import NEWS, TEHRAN_21, briefs, correct, published
 from tests.integration.test_phase6 import (
     ALBUM,
+    ROUTE_FA,
     ROUTE_RU,
     RU_HEADLINE,
     RU_TEXT,
@@ -41,7 +42,7 @@ from tests.integration.test_phase6 import (
     said,
     tick,
 )
-from tests.integration.test_rap import album_facts, diss_facts, star, start
+from tests.integration.test_rap import album_facts, diss_facts, star, start, tuned
 from wanger_rapnews.ai.fake import FakeAIProvider
 from wanger_rapnews.ai.provider import (
     AIFailed,
@@ -1137,4 +1138,110 @@ async def test_without_a_bot_token_nothing_is_claimed(db: Database, cfg: AppConf
         assert len(reports(h, OWNER)) == 1 and len(reports(h, ADMIN2)) == 1
     finally:
         await bare.rt.close()
+        await h.rt.close()
+
+
+# ------------------------------------------------- D-60: a routed channel's own daily brief
+RU_LINES = {NEWS[0]: "Новый альбом", NEWS[1]: "Концерт в Тегеране", NEWS[2]: "Новый клип"}
+
+
+@pytest.fixture
+async def hroute(db: Database, cfg: AppConfig, fake: FakeAIProvider) -> AsyncIterator[Harness]:
+    """``ready`` with AI, plus @rap_release (Persian) and @rus_route (Russian) in Telegram."""
+    h = make_harness(db, cfg, ai=fake)
+    await h.rt.start()
+    await h.setup_channels()
+    h.tg.add_channel(ROUTE_FA, "rap_release", "Rap Releases")
+    h.tg.add_channel(ROUTE_RU, "rus_route", "Русский рэп")
+    yield h
+    await h.rt.close()
+
+
+def routed_briefs(h: Harness, chat_id: int) -> list[dict[str, Any]]:
+    """The briefs (a copy starts with «🎤» too, then its headline)."""
+    return [m for m in h.tg.sent(chat_id) if m.get("text", "").startswith("🎤 Wanger")]
+
+
+async def three_copies(h: Harness) -> None:
+    for n, text in enumerate(NEWS):
+        await published(h, 30 + n, text)
+    await tick(h)
+
+
+async def test_a_routed_channel_gets_its_own_brief_of_its_copies(hroute: Harness) -> None:
+    h = hroute
+    assert said(await h.command(OWNER, "/route add @rap_release"), "✅")
+    await three_copies(h)
+    ids = [m["message_id"] for m in h.tg.sent(ROUTE_FA)]
+    assert len(ids) == 3
+    h.clock.current = TEHRAN_21 + timedelta(minutes=1)
+    await h.rt.scheduler.tick()
+    (brief,) = routed_briefs(h, ROUTE_FA)
+    assert brief["text"].startswith("🎤 Wanger Persian Rap Daily\n۳۰ آذر ۱۴۰۵")
+    for message_id, text in zip(ids, NEWS, strict=True):
+        assert f'<a href="https://t.me/rap_release/{message_id}">' in brief["html"]
+        assert text[:20] in brief["text"]
+    assert "rap_dest" not in brief["html"] and "@rap_source" in brief["text"]
+    assert len(briefs(h)) == 1  # the main channel's own, as before
+    await h.rt.scheduler.tick()
+    h.clock.advance(3600)
+    await h.rt.scheduler.tick()
+    assert len(routed_briefs(h, ROUTE_FA)) == 1  # once a day
+    (row,) = [r for r in await rows(h, PublishedPost) if r.destination_chat_id == ROUTE_FA
+              and r.kind == "daily"]  # fmt: skip
+    assert row.idempotency_key == f"daily:{ROUTE_FA}:2026-12-21:0"
+
+
+async def test_a_translated_routed_channel_gets_its_brief_in_its_language(
+    hroute: Harness, fake: FakeAIProvider
+) -> None:
+    h = hroute
+    assert said(await h.command(OWNER, "/route add @rus_route ru"), "✅")
+    assert said(await h.command(OWNER, "/route @rus_route scenes fa"), "✅")
+
+    def answer(text: str) -> RewriteOutput:
+        headline = next(v for k, v in RU_LINES.items() if k[:15] in text)
+        return RewriteOutput(headline=headline, text=headline + " — новости рэпа")
+
+    fake.outputs["rewrite"] = answer
+    await three_copies(h)
+    assert len(h.tg.sent(ROUTE_RU)) == 3
+    calls = len(fake.calls)
+    h.clock.current = TEHRAN_21 + timedelta(minutes=1)
+    await h.rt.scheduler.tick()
+    briefs_ru = routed_briefs(h, ROUTE_RU)
+    if not briefs_ru:  # Moscow is 30 minutes behind Tehran: 21:00 there comes later
+        h.clock.advance(3600)
+        await h.rt.scheduler.tick()
+        briefs_ru = routed_briefs(h, ROUTE_RU)
+    (brief,) = briefs_ru
+    for headline in RU_LINES.values():
+        assert headline in brief["text"]
+    assert not any(text[:15] in brief["text"] for text in NEWS)  # never the Persian text
+    assert brief["text"].startswith("🎤 Wanger Russian Rap Daily")
+    assert len(fake.calls) == calls  # no AI for a brief: the copies' own headlines
+
+
+async def test_daily_for_a_routed_channel_by_hand_and_off(
+    db: Database, cfg: AppConfig, fake: FakeAIProvider
+) -> None:
+    h = make_harness(db, tuned(cfg, "daily", routed=False), ai=fake)
+    await h.rt.start()
+    try:
+        await h.setup_channels()
+        h.tg.add_channel(ROUTE_FA, "rap_release", "Rap Releases")
+        assert said(await h.command(OWNER, "/route add @rap_release"), "✅")
+        await three_copies(h)
+        h.clock.current = TEHRAN_21 + timedelta(minutes=1)
+        await h.rt.scheduler.tick()
+        assert routed_briefs(h, ROUTE_FA) == [] and len(briefs(h)) == 1  # daily.routed: false
+
+        preview = await h.command(OWNER, "/daily @rap_release")
+        assert said(preview, "پیش‌نمایش", "@rap_release", "/daily send @rap_release"), preview
+        assert said(await h.command(OWNER, "/daily @nobody"), "قاعدهٔ مسیر فعالی ندارد")
+        assert said(await h.command(OWNER, "/daily send @rap_release"), "✅")
+        assert len(routed_briefs(h, ROUTE_FA)) == 1
+        assert said(await h.command(OWNER, "/daily send @rap_release"), "قبلاً")
+        assert len(routed_briefs(h, ROUTE_FA)) == 1
+    finally:
         await h.rt.close()
