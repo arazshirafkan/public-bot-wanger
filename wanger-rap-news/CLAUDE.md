@@ -88,6 +88,10 @@ docker compose up -d --build && curl http://127.0.0.1:8080/health
 - AI calls only through `AIService` (budget per day and per minute, the admins' switch, D-21); a
   translated quote carries the channel's mark; the post-check reads Persian, English and Russian
   numbers and dates. Every AI text is also written to `summaries` / `translations` (D-24).
+- **A terminology dictionary per output language** (D-62, `ai/terminology.py`): Persian is
+  `terminology.terms`, the others `terminology.languages` and rows with `language`; a prompt gets
+  only its output language's forms (another language's forms only find the term in the text).
+  The bot never invents a language's forms: the admins choose them.
 - **One destination channel per language** (D-26): `config/languages.yaml` holds each language's
   labels, keywords and prompts' language; templates are `templates/<name>.<code>.html.j2`. A source
   (channel or site) has a `scene`; dedup, relevance and the destination follow it. Edits and
@@ -116,6 +120,13 @@ docker compose up -d --build && curl http://127.0.0.1:8080/health
   an event of their own, its status stays (only `/approve` publishes a semantic duplicate), and
   the lead or an exact / near copy never splits. SQLite does not enforce foreign keys: anything
   that deletes rows (claims, events) needs a PostgreSQL test.
+- An admin's `/event <keep> merge <other>` (D-55, `EventService.settle_merge`) leaves one lead —
+  what is already out if only one side is, else the kept live lead — and what still waits (in the
+  pipeline or for an admin) becomes its semantic duplicate. Approved, published or uncertain items
+  are never touched by a merge; the reply names them.
+- A source edit of an event member (D-56, `intelligence/edited.py`) queues `intel:<member>:e<edit>`
+  after `facts_edit_delay_seconds`: evidence whose quote the edited text no longer has goes (no AI,
+  `still_quoted`), then the AI reads the text again; an older edit's job does nothing.
 
 ## Phase 4 rules (importance, breaking news, trends, releases, disses)
 
@@ -129,9 +140,17 @@ docker compose up -d --build && curl http://127.0.0.1:8080/health
   item gets «🚨» by one edit under its own key `breaking:<item>`. Only items with a «📌» line.
 - Artist news priority orders news only, never artistic worth; a candidate never raises importance.
 - Trends count independent origins across events (one channel = one origin); never streams.
+  Without the AI's reading (D-63, `intelligence/mentions.py`) only a verified, active artist whose
+  spelling the item's own text has word for word is linked, as `mentioned` (never another role):
+  by default a capitalised Latin / Cyrillic spelling; every spelling only after an admin's
+  `/artists match <id> on`. The timeline shows one line per event, the artist's strongest part.
 - Release fields: verbatim inside the work's own quote; a column only when official / confirmed;
-  only full dates are parsed (D-40). A diss only from a diss / beef claim; «تأییدنشده» unless that
-  claim is official / confirmed; sides never guessed (D-41).
+  only full dates are parsed (D-40). A quote with an `upcoming` word (classification.yaml, D-57)
+  never makes a work «released» nor keeps a release claim «happened» — dropped, never turned.
+  An admin's `/release <a12> <field> <value>` (D-58) lives in `facts.admin` and `apply_admin` runs
+  after every consolidation: a source never undoes it; the title, kind and `work_key` never change.
+  A diss only from a diss / beef claim; «تأییدنشده» unless that claim is official / confirmed;
+  sides never guessed (D-41).
 
 ## Phase 5 rules (review levels, corrections, the daily brief, reports)
 
@@ -146,9 +165,14 @@ docker compose up -d --build && curl http://127.0.0.1:8080/health
   again (source edits, «📌», «🚨») and never listed; the admin's corrected text is never replaced by
   a later source edit. `/correct` arguments are never cut (`bot/parsing.py` TEXT_ARGS_COMMANDS).
 - **The daily brief** (`publishing/daily.py`, D-44) lists only what the channel already published,
-  with each headline as published, its source and its «📌» line; no AI. One a day per channel under
-  `daily:<chat>:<local date>:0`. Reports (`observability/reports.py`, D-45, D-46) only read the
-  database and go to the admins, never to a channel. Periodic work goes in `Scheduler.steps`.
+  with each headline as published, its source and its «📌» line; no AI. A routed channel's brief
+  (D-60) lists the copies it shows, each with the copy's own headline and message link. One a day
+  per channel under `daily:<chat>:<local date>:0`. Reports (`observability/reports.py`, D-45,
+  D-46) only read the database and go to the admins, never to a channel. Periodic work goes in
+  `Scheduler.steps`.
+  The weekly report (D-59): each part to each admin under `weekly:<week>:<admin>:<part>` (kind
+  `report`, left out of channel counts); without a bot token (`PublishService.can_send`) a step
+  claims nothing.
 
 ## Phase 6 rules (routed channels, multilingual copies, the dashboard, the mother bot)
 
@@ -168,6 +192,8 @@ docker compose up -d --build && curl http://127.0.0.1:8080/health
 - **The dashboard is read only** (D-49, `api/dashboard.py`): off without
   `WANGER_RAPNEWS_DASHBOARD_TOKEN`; no action buttons, no script (CSP), autoescape on, the security
   headers on every response, links only http(s). Page data comes from `observability/dashboard.py`.
+  The failed-login lock (D-61) is stored in `settings` (`dashboard.fail.<HMAC of the address>`),
+  never the address itself; a database error falls back to the in-memory count.
 - **The mother bot is one-way** (D-50, `ecosystem/mother.py`): signed HTTPS POSTs of public events,
   at least once with stable ids; nothing listens for it. Never send it a token, a review card or a
   held item.

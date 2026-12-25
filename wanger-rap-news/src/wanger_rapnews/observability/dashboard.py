@@ -83,6 +83,18 @@ def fa(value: int | float | str) -> str:
     return to_persian_digits(str(value))
 
 
+#: D-61: failed dashboard logins, one ``settings`` row per address — under an HMAC of it, never
+#: the address itself — holding ``[<unix seconds>, …]``
+LOGIN_FAILURES_PREFIX = "dashboard.fail."
+
+
+def _moments(value: Any) -> list[float]:
+    """A stored failure list; anything else (a missing or broken row) is no failure."""
+    if not isinstance(value, list):
+        return []
+    return [float(v) for v in value if isinstance(v, int | float) and not isinstance(v, bool)]
+
+
 class DashboardData:
     def __init__(
         self,
@@ -97,6 +109,33 @@ class DashboardData:
         self._clock = clock
         self._stats = stats
         self._reports = reports
+
+    # ---------------------------------------------------------------- D-61: the login lock
+    async def login_failures(self, name: str) -> list[float]:
+        async with self._db.tx() as repos:
+            return _moments(await repos.settings.get(LOGIN_FAILURES_PREFIX + name))
+
+    async def add_login_failure(
+        self, name: str, keep: int, window: timedelta, limit: int
+    ) -> list[float]:
+        """One more failed login for this address, in one transaction (the row locked on
+        PostgreSQL): its failures inside ``window``, at most ``keep``. Every address whose
+        failures all left the window is forgotten, and at most ``limit`` addresses stay (the
+        least recent go first). Returns this address's failures."""
+        now = self._clock.now()
+        cutoff = (now - window).timestamp()
+        key = LOGIN_FAILURES_PREFIX + name
+        async with self._db.tx() as repos:
+            earlier = _moments(await repos.settings.get_for_update(key))
+            moments = sorted([m for m in earlier if m > cutoff] + [now.timestamp()])[-keep:]
+            await repos.settings.set(key, moments, now)
+            await repos.settings.delete_older(LOGIN_FAILURES_PREFIX, now - window)
+            await repos.settings.keep_newest(LOGIN_FAILURES_PREFIX, limit)
+        return moments
+
+    async def clear_login_failures(self, name: str) -> None:
+        async with self._db.tx() as repos:
+            await repos.settings.delete(LOGIN_FAILURES_PREFIX + name)
 
     @property
     def _limit(self) -> int:

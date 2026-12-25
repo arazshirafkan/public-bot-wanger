@@ -103,6 +103,8 @@ class FakeTelegram:
         self.messages: dict[int, dict[int, dict[str, Any]]] = defaultdict(dict)
         self.deleted: list[tuple[int, int]] = []
         self.failures: dict[str, list[Exception]] = defaultdict(list)
+        #: D-59: failures of the next calls to one chat, whatever the method
+        self.chat_failures: dict[int, list[Exception]] = defaultdict(list)
         self.updates: list[dict[str, Any]] = []
         self.webhook: dict[str, Any] = {"url": ""}
         self._ids = defaultdict(lambda: itertools.count(5001))
@@ -135,6 +137,10 @@ class FakeTelegram:
     def fail_next(self, method: str, exc: Exception, times: int = 1) -> None:
         self.failures[method].extend([exc] * times)
 
+    def fail_chat(self, chat_id: int, exc: Exception, times: int = 1) -> None:
+        """The next ``times`` calls to ``chat_id`` raise ``exc`` (D-59: one admin's chat)."""
+        self.chat_failures[chat_id].extend([exc] * times)
+
     def rate_limit_next(self, method: str, retry_after: float) -> None:
         self.fail_next(method, TelegramRateLimited(retry_after, "Too Many Requests"))
 
@@ -163,6 +169,9 @@ class FakeTelegram:
         self.calls.append((method, payload))
         if self.failures[method]:
             raise self.failures[method].pop(0)
+        chat = payload.get("chat_id")
+        if isinstance(chat, int) and self.chat_failures.get(chat):
+            raise self.chat_failures[chat].pop(0)
         handler = getattr(self, f"_m_{method}", None)
         if handler is None:
             raise NotImplementedError(f"FakeTelegram does not emulate {method}")

@@ -18,6 +18,7 @@ from dataclasses import dataclass
 from datetime import datetime
 
 from wanger_rapnews.config.models import IntelligenceConfig
+from wanger_rapnews.processing.normalize import normalize as text_form
 from wanger_rapnews.processing.normalize import tokens
 
 #: Latin and Cyrillic capitalised words that start sentences or are page furniture, not names
@@ -34,6 +35,7 @@ _NOT_NAMES = frozenset({
 
 
 #: capitalised Latin / Cyrillic phrases ("Kendrick Lamar", "Моргенштерн")
+_WORD = re.compile(r"\w+")  # the words of ``tokens`` (processing/normalize.py)
 _CAP_PHRASE = re.compile(r"\b([A-ZА-ЯЁ][\w'’\-]*(?:\s+[A-ZА-ЯЁ][\w'’\-]*){0,3})")
 
 
@@ -57,6 +59,33 @@ def latin_names(text: str, limit: int = 30) -> list[str]:
         if len(found) >= limit:
             break
     return found
+
+
+def _capitalised(word: str) -> bool | None:
+    """True: the word's first cased letter is a capital; False: a small letter; None: no
+    letter with a case (Persian, digits)."""
+    for ch in word:
+        if ch.isupper() or ch.istitle():
+            return True
+        if ch.islower():
+            return False
+    return None
+
+
+def capitalised_keys(text: str, longest: int = 3) -> set[str]:
+    """D-63: the name keys of every run of 1 … ``longest`` words that the text writes
+    capitalised — each Latin / Cyrillic word with a capital first letter, at least one such
+    word («Hichkas Releases New Album» holds «hichkas», «21 Savage» «21savage»; «hichkas
+    style» holds neither). Keys as ``name_key`` makes them."""
+    words = _WORD.findall(text_form(text, fold=False))
+    marks = [_capitalised(w) for w in words]
+    out: set[str] = set()
+    for size in range(1, longest + 1):
+        for i in range(len(words) - size + 1):
+            run = marks[i : i + size]
+            if False not in run and True in run:
+                out.add("".join(name_key(w) for w in words[i : i + size]))
+    return out
 
 
 def ngram_keys(text: str, longest: int = 3, limit: int = 3000) -> list[str]:

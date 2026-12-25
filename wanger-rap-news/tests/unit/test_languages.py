@@ -20,6 +20,7 @@ from wanger_rapnews.ai.postcheck import postcheck
 from wanger_rapnews.ai.prompts import PromptBook
 from wanger_rapnews.ai.provider import SummaryOutput
 from wanger_rapnews.ai.service import AIService
+from wanger_rapnews.ai.terminology import Entry, Glossary
 from wanger_rapnews.bot.keyboards import cycle_source
 from wanger_rapnews.channel_settings import (
     DestinationConfig,
@@ -33,8 +34,10 @@ from wanger_rapnews.config.models import (
     DestinationDefaults,
     LanguagePack,
     LanguagesConfig,
+    LanguageTerm,
     RelevanceConfig,
     SourceDefaults,
+    TerminologyConfig,
 )
 from wanger_rapnews.enums import Mode, Reliability, SourceScope, Verification
 from wanger_rapnews.processing.classify import Classifier
@@ -304,3 +307,39 @@ async def test_a_russian_summary_without_invented_facts_passes(
         classification=Classifier(cfg.classification).classify(source), language="ru",
     )  # fmt: skip
     assert not [r for r in result.review_reasons if r.startswith("postcheck:")]
+
+
+# ------------------------------------------------------------------ D-62: a dictionary per language
+def test_a_persian_text_finds_another_languages_terms_through_the_persian_forms(
+    cfg: AppConfig,
+) -> None:
+    russian = Glossary([Entry("Album", "альбом"), Entry("Diss Track", "дисс-трек", "ответ")])
+    persian = Glossary([Entry(t.term, t.fa, t.note) for t in cfg.terminology.terms])
+    text = "آلبوم تازهٔ یک رپر ایرانی و یک دیس‌ترک امروز منتشر شد"
+    assert russian.found(text) == []  # no Russian form and no English term in it
+    through = {entry.key for entry in persian.found(text)}
+    rendered = russian.render(russian.found(text, through))
+    assert rendered == "- Album → альбом\n- Diss Track → дисс-трек (ответ)"
+    assert "آلبوم" not in rendered and "دیس" not in rendered  # never a Persian form
+    assert russian.found("nothing here", through) != []  # ``through`` alone is enough
+    assert russian.found("nothing here") == []
+
+
+def test_a_dictionary_is_only_for_a_configured_language(cfg: AppConfig) -> None:
+    def app(languages: dict[str, list[LanguageTerm]]) -> AppConfig:
+        terms = TerminologyConfig(terms=cfg.terminology.terms, languages=languages)
+        return AppConfig(
+            pipeline=cfg.pipeline,
+            classification=cfg.classification,
+            terminology=terms,
+            languages=cfg.languages,
+        )
+
+    feature = LanguageTerm(term="Feature", form="фит", note="یا «при участии»")
+    assert app({"ru": [feature]}).terminology.languages["ru"][0].form == "фит"
+    for wrong in ("xx", "fa"):  # unknown, and the Persian terms belong in ``terms``
+        with pytest.raises(ValidationError):
+            app({wrong: [feature]})
+    with pytest.raises(ValidationError):  # a form, never a Persian ``fa`` field
+        LanguageTerm.model_validate({"term": "Feature", "fa": "фит"})
+    assert cfg.terminology.languages == {}  # the shipped file: the admins choose the forms

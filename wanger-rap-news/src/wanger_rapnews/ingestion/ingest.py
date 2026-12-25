@@ -24,6 +24,7 @@ from wanger_rapnews.enums import ChannelRole, EditBehavior, JobKind, PostStatus
 from wanger_rapnews.ingestion.albums import album_item, apply_media, enqueue_process, merge_item
 from wanger_rapnews.ingestion.extract import Extracted, extract
 from wanger_rapnews.ingestion.links import post_link
+from wanger_rapnews.intelligence.edited import read_facts_again
 from wanger_rapnews.ports import Clock
 from wanger_rapnews.storage.models import Channel
 from wanger_rapnews.storage.repositories import Repos
@@ -318,6 +319,8 @@ class IngestService:
         if status == PostStatus.BUFFERED.value:
             await repos.logs.add("edit_while_buffered", now, post_id=post.id)
             return IngestResult("edit_buffered", post.id)
+        # D-56: whatever its status, an event member's facts read the edited text again
+        await read_facts_again(repos, self._cfg, post, now)
         sent = await repos.published.for_post(post.id)
         if status in _NOT_YET_PUBLISHED and not sent:
             post.content_version += 1

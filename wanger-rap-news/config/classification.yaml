@@ -60,6 +60,13 @@ hedge: ["گفته می‌شود", "گفته میشود", "ظاهرا", "احتم
         "сообщается", "по данным", "по информации", "по словам", "предположительно",
         "вероятно", "возможно"]
 
+# D-57: a work still to come — a release quote with one of these is never «released»
+upcoming: ["به‌زودی", "بزودی", "به زودی", "منتشر خواهد شد", "عرضه خواهد شد", "در راه است",
+           "پیش‌فروش", "پیش فروش",
+           "soon", "upcoming", "will be released", "will drop", "will be out",
+           "pre-save", "pre-order", "presave", "preorder",
+           "скоро", "выйдет", "выйдут", "готовится", "предзаказ", "пресейв"]
+
 # categories: statistics in Phase 1, routing and templates from Phase 2 (spec §11)
 categories:
   new_release: ["آهنگ جدید", "ترک جدید", "منتشر شد", "منتشر کرد", "ریلیز*", "new single",

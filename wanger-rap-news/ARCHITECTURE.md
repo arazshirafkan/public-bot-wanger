@@ -161,6 +161,9 @@ added, D-16).
   source's language is not the channel's; `verify` + `classify` give the status line and scores;
   the post-check (numbers, dates, names, quotes, in Persian, English and Russian forms) sends an
   invented fact to a human. The terminology glossary (Persian output only, D-23) is in the prompt.
+  D-62: each output language has its own dictionary (`terminology.language`); a text finds a
+  term through another language's forms too («آلبوم» → Album), but only the output language's
+  form goes into the prompt.
 
 ### 3.2 Phase 3: events, duplicates, claims and the six states
 
@@ -191,6 +194,12 @@ added, D-16).
   `/settings breaking off`.
 - **Trends** (D-39): independent origins across all events naming an entity, window against the
   baseline rate; `/trending` live, an hourly snapshot from the collector's periodic steps.
+- **Registry mentions without the AI** (D-63, `intelligence/mentions.py`): when the AI did not read
+  an item (no provider, switched off, unavailable, blocked), a verified, active artist whose
+  spelling the item's own text has word for word is linked to its event as `mentioned`. By default
+  only a capitalised Latin / Cyrillic spelling (`similarity.capitalised_keys`); `/artists match <id>
+  on|off|default` (settings `artists.match`). No other role is guessed, so importance, breaking
+  news and disses do not change. The timeline shows one line per event, the artist's strongest part.
 - **Releases** (D-40): the facts job stores each item's verbatim release details as evidence on
   the work; the refresh turns them into per-field verdicts (the claims' rules and origins) and
   writes a column only when official or confirmed.
@@ -222,7 +231,15 @@ added, D-16).
   `daily`, so the loop guard knows the bot's own message).
 - **Reports** (D-45, D-46): `ReportService` reads only the database. The weekly report is a
   scheduler step to the admins (marker `weekly.last`); `/analytics` and `/sourcehealth` answer
-  on demand.
+  on demand. D-59: each part to each admin is a claim → send → record of its own
+  (`weekly:<week>:<admin>:<part>`, kind `report`, never counted as a channel's): a refused part
+  again after `weekly.retry_minutes`, an unknown outcome never; the week's text is kept in
+  `weekly.parts`. Without a bot token neither the brief nor the report claims anything.
+- **A routed channel's brief** (D-60): the copies a channel shows (`route_copies`, `sent`) are its
+  news too. The `daily` step also covers active routed channels (`routed_destinations`,
+  `daily.routed`), each in its language and time zone. A copy's line is its own headline, linked
+  to the copy's message: the published AI text for a translated copy, the news' headline for a
+  same-language one. No new AI text.
 
 ### 3.5 Phase 6: routed channels, multilingual copies, the dashboard and the mother bot
 
@@ -317,6 +334,7 @@ Gemini API documentation):
 | A bot cannot pin or notify louder than a normal post | «🚨» is a header only; pinning is not used | An admin pins by hand |
 | The Bot API gives no stream counts, chart positions or views (golden rule 10) | Trends come from news coverage (independent origins), never from streams; a stream / chart number exists only as a claim of a source, with its time | An official platform API with its terms (owner's decision) |
 | Release dates in news are often partial («جمعه»، «ماه آینده») | Only full dates are read; partial ones stay as written in the evidence, never completed | — |
+| Without the AI, names are found only by spelling: Persian has no capital letters and many stage names are everyday words («هیچ‌کس»، «شایع») | By default only capitalised Latin / Cyrillic spellings link an artist (D-63); a Persian one only after an admin's `/artists match <id> on` | An AI provider (it reads names in context) |
 | Platform links are read from the post's text and text links only | Buttons (inline keyboards) of forwarded posts are not read | — |
 
 **Phase 5: limits of corrections, the brief and the review timer:**
@@ -404,6 +422,10 @@ by, message ids, error, sent / withdrawn moments; UNIQUE channel + post and chan
 The mother bot's cursor and backoff are the `settings` row `mother.feed`; copies are
 `published_posts` rows of kind `routed`.
 
+**After Phase 6** (migration `0008`, D-62): `terminology.language` (default `fa`: every term so
+far is Persian) and `UNIQUE (language, term_key)` in place of `UNIQUE (term_key)`; the
+downgrade keeps the Persian terms only.
+
 ## 6. Reliability
 
 - **Never post twice:** claim (unique key, committed) → send → record, with `RETURNING`. A held claim
@@ -442,7 +464,9 @@ The mother bot's cursor and backoff are the `settings` row `mother.feed`; copies
 - Dashboard (D-49): off without `WANGER_RAPNEWS_DASHBOARD_TOKEN` (32–256 characters; then no
   route exists). Login form compared in constant time; a stateless session cookie
   `<expiry>.<HMAC>` keyed from the token (HttpOnly, Secure, SameSite=Strict, Path=/dashboard);
-  failed logins locked out per address (429); a Content-Security-Policy with no script at all,
+  failed logins locked out per address (429), stored in `settings` under an HMAC of the address
+  keyed from the token, so a restart never lifts a lock (D-61; the in-memory count decides when
+  the database fails); a Content-Security-Policy with no script at all,
   nosniff, no referrer, no-store, no framing; Jinja2 autoescape; links only http(s). Read only:
   every decision stays in the bot. The server publishes the app on 127.0.0.1 only: open it
   through an SSH tunnel or a TLS proxy.
@@ -480,7 +504,9 @@ The mother bot's cursor and backoff are the `settings` row `mother.feed`; copies
 - **Phase 4 — rap-specific (built, §3.3, D-37 … D-41):** importance score (0–100, configurable
   weights), breaking news (🚨), trending windows, artist timelines, release intelligence, diss /
   beef timelines (a diss is never declared without sources: `Unconfirmed`); `/trending`,
-  `/timeline`, `/releases`, `/release`, `/disses`, `/beef`.
+  `/timeline`, `/releases`, `/release`, `/disses`, `/beef`. (0.6.2: `/release <a12> <field> <value>`
+  sets a field by hand, D-58; a quote saying «به‌زودی» / soon never makes a work released, D-57;
+  without the AI, registry spellings found word for word feed trends and timelines, D-63.)
 - **Phase 5 — quality and reports (built, §3.4, D-42 … D-46):** review level per category
   (automatic / semi / manual; sensitive ones always manual), the correction system (`/correct`
   edit / delete / «⚠️ اصلاح خبر», `/corrections`), the daily brief «🎤 Wanger Persian Rap Daily»,

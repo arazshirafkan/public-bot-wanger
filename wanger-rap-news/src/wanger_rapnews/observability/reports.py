@@ -5,6 +5,8 @@ and nothing here reaches a channel.
 
 The weekly report goes to every admin once a week, at ``weekly.weekday`` / ``weekly.time`` in
 the admins' time zone (the default language's ``timezone``); ``/weekly`` shows it at any time.
+D-59: each part to each admin is its own claim → send → record (``weekly:<week>:<admin>:<part>``),
+so a send error is tried again and no admin ever gets a part twice.
 """
 
 from __future__ import annotations
@@ -13,6 +15,7 @@ import logging
 import statistics
 from collections import Counter
 from datetime import datetime, timedelta
+from typing import Any
 from zoneinfo import ZoneInfo
 
 from wanger_rapnews.bot import texts
@@ -22,12 +25,22 @@ from wanger_rapnews.config.models import AppConfig
 from wanger_rapnews.core.telegram_html import esc
 from wanger_rapnews.core.text import to_persian_digits, truncate
 from wanger_rapnews.destinations import every_active
-from wanger_rapnews.enums import ArticleStatus, EntityKind, PostStatus, SendKind, Verification
+from wanger_rapnews.enums import (
+    ArticleStatus,
+    EntityKind,
+    PostStatus,
+    SendKind,
+    SendStatus,
+    Verification,
+)
 from wanger_rapnews.ports import Clock
 from wanger_rapnews.processing.digest import date_text
+from wanger_rapnews.publishing.planner import SendOp
+from wanger_rapnews.publishing.publisher import PublishService
 from wanger_rapnews.storage.db import Database
-from wanger_rapnews.storage.models import Article, TelegramPost
+from wanger_rapnews.storage.models import Article, PublishedPost, TelegramPost
 from wanger_rapnews.storage.repositories import Repos
+from wanger_rapnews.workers.errors import Deferred
 
 log = logging.getLogger("wanger_rapnews.reports")
 
@@ -35,6 +48,15 @@ log = logging.getLogger("wanger_rapnews.reports")
 WEEKLY_ENABLED_KEY = "weekly.enabled"
 #: the ISO week ("2026-W52") whose report went out
 WEEKLY_LAST_KEY = "weekly.last"
+#: D-59: the week's report as it is being sent ({"week", "parts", "at"}): every retry sends
+#: these same parts, so a part's number always means the same text
+WEEKLY_PARTS_KEY = "weekly.parts"
+
+
+def weekly_key(week: str, admin_id: int, index: int) -> str:
+    """D-59: one part of one week's report to one admin."""
+    return f"weekly:{week}:{admin_id}:{index}"
+
 
 #: the log events the review numbers come from (processing/review.py, article_review.py)
 REVIEW_EVENTS = (
@@ -80,11 +102,20 @@ def _top(counter: Counter[str], labels: dict[str, str], limit: int) -> str:
 
 
 class ReportService:
-    def __init__(self, db: Database, cfg: AppConfig, clock: Clock, notifier: Notifier) -> None:
+    def __init__(
+        self,
+        db: Database,
+        cfg: AppConfig,
+        clock: Clock,
+        notifier: Notifier,
+        publisher: PublishService | None = None,
+    ) -> None:
         self._db = db
         self._cfg = cfg
         self._clock = clock
         self._notifier = notifier
+        #: D-59: the claim → send → record of each part (None: the scheduler sends nothing)
+        self._publisher = publisher
 
     @property
     def _zone(self) -> str:
@@ -385,14 +416,20 @@ class ReportService:
         return "\n".join(lines)
 
     async def weekly_tick(self) -> str:
-        """The scheduler's step: once per ISO week, at its day and time (the admins' zone)."""
+        """The scheduler's step: once per ISO week, at its day and time (the admins' zone).
+
+        D-59: every part to every admin under its own claim (``weekly:<week>:<admin>:<part>``,
+        kind ``report``). A part Telegram refused is tried again ``weekly.retry_minutes`` later
+        (``publish.max_attempts`` in all) while the week lasts, an admin's parts in order; one
+        whose outcome is unknown (a timeout, a crash mid-send) is never sent again. The week is
+        done — ``weekly.last`` — when nothing waits."""
         cfg = self._cfg.pipeline.weekly
         if not cfg.enabled:
             return "off"
+        if self._publisher is None or not self._publisher.can_send:
+            return "no_bot_token"  # nothing marked: the server sends it
         now = self._clock.now()
         local = now.astimezone(ZoneInfo(self._zone))
-        if local.isoweekday() != cfg.weekday or local.strftime("%H:%M") < cfg.time:
-            return "not_due"
         year, week, _ = local.isocalendar()
         key = f"{year}-W{week:02d}"
         async with self._db.tx() as repos:
@@ -400,16 +437,93 @@ class ReportService:
                 return "off"
             if await repos.settings.get(WEEKLY_LAST_KEY) == key:
                 return "sent"
-            # marked first: a crash never sends the report twice (it is only a report)
-            await repos.settings.set(WEEKLY_LAST_KEY, key, now)
-        await self.send_weekly()
+            stored = await repos.settings.get(WEEKLY_PARTS_KEY)
+        started = isinstance(stored, dict) and stored.get("week") == key
+        if not started and (
+            local.isoweekday() != cfg.weekday or local.strftime("%H:%M") < cfg.time
+        ):
+            return "not_due"
+        if isinstance(stored, dict) and started:
+            parts = [str(part) for part in stored.get("parts") or []]
+        else:
+            parts = split_reply(await self.weekly_text())
+            async with self._db.tx() as repos:
+                await repos.settings.set(
+                    WEEKLY_PARTS_KEY, {"week": key, "parts": parts, "at": now.isoformat()}, now
+                )
+        try:
+            states = await self._send_week(key, parts, now)
+        except Deferred:
+            return "busy"  # a 429 or a claim held elsewhere: the next tick goes on
+        if states.get("wait"):
+            return f"waiting:{key}"
         async with self._db.tx() as repos:
-            await repos.logs.add("weekly_report_sent", self._clock.now(), week=key)
+            await repos.settings.set(WEEKLY_LAST_KEY, key, self._clock.now())
+            await repos.logs.add(
+                "weekly_report_sent",
+                self._clock.now(),
+                level="info" if set(states) <= {"sent"} else "warning",
+                week=key,
+                parts=len(parts),
+                counts=dict(states),
+            )
         return f"sent:{key}"
 
+    async def _send_week(self, week: str, parts: list[str], now: datetime) -> Counter[str]:
+        """Each admin's parts in order: «sent», «uncertain» and «failed» (out of attempts) are
+        final; «wait» — refused, tried again later — holds that admin's later parts too."""
+        assert self._publisher is not None
+        states: Counter[str] = Counter()
+        for admin in self._notifier.admins:
+            for index, part in enumerate(parts):
+                key = weekly_key(week, admin, index)
+                state = await self._part_state(key, now)
+                if state == "todo":
+                    await self._publisher.send_op(
+                        key,
+                        _admin_message(admin, part),
+                        None,
+                        SendKind.REPORT,
+                        admin,
+                        None,
+                        None,
+                        {"weekly": week, "part": index, "parts": len(parts)},
+                    )
+                    state = await self._part_state(key, now, just_sent=True)
+                if state == "wait":
+                    states["wait"] += len(parts) - index  # this one and the ones after it
+                    break
+                states[state] += 1
+        return states
+
+    async def _part_state(self, key: str, now: datetime, *, just_sent: bool = False) -> str:
+        async with self._db.tx() as repos:
+            row: PublishedPost | None = await repos.published.get(key)
+        if row is None:
+            return "todo"
+        if row.status == SendStatus.FAILED.value:
+            if row.attempts >= self._cfg.pipeline.publish.max_attempts:
+                return "failed"
+            retry = timedelta(minutes=self._cfg.pipeline.weekly.retry_minutes)
+            return "wait" if just_sent or now - row.updated_at < retry else "todo"
+        if row.status == SendStatus.CLAIMED.value:
+            return "todo"  # send_op: held elsewhere (Deferred), or the sweep makes it «uncertain»
+        return row.status  # sent | uncertain
+
     async def send_weekly(self) -> int:
+        """``/weekly send``: the admins asked for it now — every admin, no claims."""
         text = await self.weekly_text()
         sent = 0
         for part in split_reply(text):
             sent += len(await self._notifier.send(part, everyone=True))
         return sent
+
+
+def _admin_message(chat_id: int, text: str) -> SendOp:
+    payload: dict[str, Any] = {
+        "chat_id": chat_id,
+        "text": text,
+        "parse_mode": "HTML",
+        "link_preview_options": {"is_disabled": True},
+    }
+    return SendOp("sendMessage", payload, "text", "text", text)

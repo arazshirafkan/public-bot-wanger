@@ -34,3 +34,10 @@ terms:
   - {term: Collab, fa: همکاری}
   - {term: Stream, fa: استریم}
   - {term: Chart, fa: چارت}
+
+# D-62: the other output languages' dictionaries — a code from languages.yaml → its terms (the
+# Persian one is `terms` above). Empty on purpose: the admins choose each language's forms with
+# /addterm ru Diss Track = <the form> | <a note> (stored in the database, which wins), or here:
+#   ru:
+#     - {term: Diss Track, form: <the form>, note: <a note>}
+languages: {}

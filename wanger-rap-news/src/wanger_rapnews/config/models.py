@@ -481,11 +481,22 @@ class IntelligenceConfig(_Strict):
     max_entities: int = Field(15, ge=1, le=50)
     facts_retry_minutes: float = Field(30, gt=0)
     facts_max_attempts: int = Field(4, ge=1, le=20)
+    #: D-56: a source edits a post after its facts were stored — the evidence whose quote the
+    #: edited text no longer has goes (no AI), and the AI reads the edited text again
+    facts_after_edits: bool = True
+    #: wait this long after an edit, so a burst of edits is read once (the last one)
+    facts_edit_delay_seconds: float = Field(120, ge=0, le=3600)
+    #: edits of one item read again at most this many times (later ones keep the last read)
+    facts_max_edits: int = Field(5, ge=0, le=50)
     #: intel jobs (facts, status edits) the collector runs per cycle (scheduler role, D-22)
     intel_jobs_per_tick: int = Field(10, ge=1, le=200)
     #: AI-found names that are not in the registry become candidate artists / labels (shown in
     #: /artists as «پیشنهادی»; never facts about a person, golden rule 9)
     auto_candidates: bool = True
+    #: D-63: when the AI could not read an item, a verified artist whose spelling its text
+    #: carries word for word (capitalised Latin / Cyrillic, or every spelling after
+    #: ``/artists match <id> on``) is linked to its event as «mentioned»: trends and timelines
+    registry_mentions: bool = True
     # ---- verification (D-33)
     #: «تأییدشده»: this many independent origins of at least this reliability
     confirm_min_origins: int = Field(2, ge=2, le=10)
@@ -721,6 +732,8 @@ class DailyConfig(_Strict):
     #: the brief lists what the channel published since its last brief, at most this far back
     window_hours: float = Field(24, gt=0, le=48)
     headline_chars: int = Field(90, ge=30, le=200)
+    #: D-60: a routed channel (D-47) gets its own brief of the copies it showed, in its language
+    routed: bool = True
 
     @field_validator("time")
     @classmethod
@@ -744,6 +757,9 @@ class WeeklyConfig(_Strict):
     time: str = "20:00"
     #: how many events, artists and sources each list shows
     top: int = Field(5, ge=1, le=20)
+    #: D-59: a part Telegram refused is tried again this much later, until the week ends and
+    #: at most ``publish.max_attempts`` times; one whose outcome is unknown never is
+    retry_minutes: float = Field(30, ge=1, le=1440)
 
     @field_validator("time")
     @classmethod
@@ -867,6 +883,9 @@ class ClassificationConfig(_Strict):
     sensitive: dict[str, SensitiveTopic] = Field(default_factory=dict)
     rumor: list[str] = Field(default_factory=list)
     hedge: list[str] = Field(default_factory=list)
+    #: D-57: a work still to come («به‌زودی», soon, скоро): a release quote with one of these
+    #: never makes the work «released» (nor a release claim «happened»)
+    upcoming: list[str] = Field(default_factory=list)
     categories: dict[Category, list[str]] = Field(default_factory=dict)
     #: rap / hip-hop words in every language (the TOPIC signal of the relevance filter,
     #: D-19); the scene words (context, artists) are in config/languages.yaml (D-26)
@@ -1006,11 +1025,27 @@ class Term(_Strict):
     note: str | None = Field(None, max_length=300)
 
 
+class LanguageTerm(_Strict):
+    """D-62: one entry of another output language's dictionary: the source term and its form
+    in that language."""
+
+    term: str = Field(min_length=1, max_length=100)
+    form: str = Field(min_length=1, max_length=100)
+    note: str | None = Field(None, max_length=300)
+
+
+#: the language of ``TerminologyConfig.terms`` (the Persian dictionary came first, D-23)
+TERMS_LANGUAGE = "fa"
+
+
 class TerminologyConfig(_Strict):
     """``config/terminology.yaml``: the defaults; admins add, change or switch off terms with
     /addterm and /removeterm (stored in the ``terminology`` table, which wins; D-23)."""
 
     terms: list[Term] = Field(default_factory=list)
+    #: D-62: the other output languages' dictionaries (language code → terms); the Persian one
+    #: is ``terms``. A code must be in languages.yaml.
+    languages: dict[str, list[LanguageTerm]] = Field(default_factory=dict)
 
 
 class AppConfig(_Strict):
@@ -1018,3 +1053,17 @@ class AppConfig(_Strict):
     classification: ClassificationConfig = Field(default_factory=ClassificationConfig)
     terminology: TerminologyConfig = Field(default_factory=TerminologyConfig)
     languages: LanguagesConfig = Field(default_factory=LanguagesConfig)
+
+    @model_validator(mode="after")
+    def _term_languages(self) -> AppConfig:
+        """D-62: a dictionary is for a configured output language; the Persian one is
+        ``terminology.terms``."""
+        codes = set(self.terminology.languages)
+        if TERMS_LANGUAGE in codes:
+            raise ValueError(
+                f"terminology.languages: the {TERMS_LANGUAGE} terms belong in terminology.terms"
+            )
+        unknown = sorted(codes - set(self.languages.codes))
+        if unknown:
+            raise ValueError("terminology.languages: not in languages.yaml: " + ", ".join(unknown))
+        return self

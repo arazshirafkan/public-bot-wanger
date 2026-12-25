@@ -232,8 +232,12 @@ intelligence:                    # Phase 3 (D-29 … D-36): events, semantic dup
   max_entities: 15
   facts_retry_minutes: 30
   facts_max_attempts: 4
+  facts_after_edits: true        # D-56: a source edit → quotes it no longer has go, the AI reads it again
+  facts_edit_delay_seconds: 120  # a burst of edits is read once (the last one)
+  facts_max_edits: 5             # edits of one item read again at most this many times
   intel_jobs_per_tick: 10        # facts / status-edit jobs per collector cycle (scheduler role)
   auto_candidates: true          # names the AI found become candidates in /artists
+  registry_mentions: true        # D-63: without the AI's reading, registry spellings feed trends
   confirm_min_origins: 2         # «تأییدشده»: two independent origins …
   confirm_min_reliability: medium  # … each at least this reliable (official | high | medium | low)
   syndication_max_distance: 3    # SimHash bits: a copied text is the same origin
@@ -323,12 +327,14 @@ daily:                           # D-44: «🎤 Wanger Persian Rap Daily» in ev
   max_items: 10
   window_hours: 24
   headline_chars: 90
+  routed: true                   # D-60: routed channels too, a brief of their copies (their language)
 
 weekly:                          # D-45: the weekly report — to the admins only
   enabled: true                  # admins: /settings weekly off
   weekday: 5                     # ISO: 1 = Monday … 5 = Friday … 7 = Sunday
   time: "20:00"                  # the admins' time zone: the default language's timezone
   top: 5
+  retry_minutes: 30              # D-59: a part Telegram refused, again (publish.max_attempts in all)
 
 analytics:                       # D-46: /analytics [days]
   default_days: 7

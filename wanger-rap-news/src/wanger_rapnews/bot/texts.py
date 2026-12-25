@@ -43,13 +43,13 @@ HELP = """<b>🎤 ربات اخبار رپ — راهنما</b>
 robots.txt همیشه رعایت می‌شود.
 
 <b>فرهنگ اصطلاحات و تنظیمات</b>
-/terms — اصطلاح‌ها و معادل فارسی‌شان
-/addterm Term = معادل [| توضیح] — افزودن یا تغییر
-/removeterm Term — کنار گذاشتن یک اصطلاح
+/terms [زبان] — اصطلاح‌ها و معادلشان (فارسی، یا فرهنگ آن زبان)
+/addterm [زبان] Term = معادل [| توضیح] — افزودن یا تغییر
+/removeterm [زبان] Term — کنار گذاشتن یک اصطلاح
 /settings [ai|sources|breaking|daily|weekly] [on|off] — هوش مصنوعی، خواندن منابع، خبر فوری و گزارش‌ها
 
 <b>هنرمندها و رویدادها</b> (هر رویداد = یک خبر از چند منبع؛ خبرِ تکراری دوباره منتشر نمی‌شود)
-/artists [candidates|search|add|alias|verify|priority|remove|merge] — ثبت هنرمندها
+/artists [candidates|search|add|alias|verify|priority|remove|merge|match] — ثبت هنرمندها
 /artist &lt;id یا نام&gt; [کلید مقدار] — جزئیات و خبرهای یک هنرمند
 /events [زبان] — رویدادهای اخیر و وضعیتشان
     🟢 رسمی 🔵 تأییدشده 🟡 گزارش 🟠 شایعه 🔴 تأییدنشده ⚠️ متناقض
@@ -60,6 +60,7 @@ robots.txt همیشه رعایت می‌شود.
 /trending [زبان] [ساعت] — نام‌هایی که بیش از معمول خبر دارند
 /timeline &lt;هنرمند&gt; [روز] — خبرهای یک هنرمند به ترتیب زمان
 /releases [زبان] · /release &lt;a12 یا t7&gt; — انتشارها و جزئیاتشان با وضعیت هر مورد
+/release &lt;a12&gt; date|status|url|artist &lt;مقدار&gt; — اصلاح دستی؛ منبع‌ها عوضش نمی‌کنند
 /disses [زبان] · /beef &lt;هنرمند&gt; [| هنرمند دوم] — دیس‌ها؛ بی منبع کافی «تأییدنشده»
 🚨 خبر فوری فقط برای خبر رسمی یا تأییدشدهٔ بسیار مهم و تازه است.
 
@@ -80,7 +81,7 @@ robots.txt همیشه رعایت می‌شود.
 /corrections — اصلاحیه‌های اخیر
 
 <b>گزارش‌ها</b>
-/daily [preview|send] [زبان] — «🎤 Wanger Persian Rap Daily» امروز کانال
+/daily [preview|send] [زبان | @کانال مسیر] — «🎤 Wanger Persian Rap Daily» امروز کانال
 /weekly [send] — گزارش هفتگی ادمین‌ها
 /analytics [روز] — آمار انتشار، بازبینی، اصلاحیه و هوش مصنوعی
 /sourcehealth — سلامت منابع: خطاها و منابع بی‌خبر

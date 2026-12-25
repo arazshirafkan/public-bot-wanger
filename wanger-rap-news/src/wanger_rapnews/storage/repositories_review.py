@@ -177,6 +177,7 @@ class ReportRepo:
             .where(
                 PublishedPost.status == SendStatus.SENT.value,
                 PublishedPost.published_at >= start,
+                PublishedPost.kind != SendKind.REPORT.value,  # D-59: an admin's chat
             )
             .group_by(PublishedPost.destination_chat_id, PublishedPost.kind)
         )

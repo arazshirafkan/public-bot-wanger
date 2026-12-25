@@ -10,7 +10,9 @@ from typing import Any
 import pytest
 from pydantic import ValidationError
 
-from wanger_rapnews.ai.provider import FactsOutput, FactWork
+from tests.conftest import ROOT
+from wanger_rapnews.ai.provider import FactClaim, FactsOutput, FactWork
+from wanger_rapnews.config.loader import load_config
 from wanger_rapnews.config.models import (
     BreakingConfig,
     DissesConfig,
@@ -19,7 +21,17 @@ from wanger_rapnews.config.models import (
     ReleasesConfig,
     TrendingConfig,
 )
-from wanger_rapnews.enums import DissKind, DissStatus, ReleaseStatus, Verification, WorkKind
+from wanger_rapnews.enums import (
+    ClaimKind,
+    ClaimSlot,
+    DissKind,
+    DissStatus,
+    ReleaseStatus,
+    Verification,
+    WorkKind,
+)
+from wanger_rapnews.intelligence.rap import apply_admin
+from wanger_rapnews.processing.classify import KeywordSet
 from wanger_rapnews.processing.disses import (
     ClaimLine,
     diss_claim,
@@ -42,6 +54,7 @@ from wanger_rapnews.processing.releases import (
     platform_of_url,
 )
 from wanger_rapnews.processing.trending import Count, trends
+from wanger_rapnews.storage.models import Album
 
 IMPORTANCE = ImportanceConfig(category_scores={"death": 100, "single": 50})
 INTEL = IntelligenceConfig()
@@ -354,3 +367,109 @@ def test_a_diss_stands_only_on_a_diss_or_beef_claim_and_needs_a_strong_line() ->
     assert diss_status(None, cfg) is DissStatus.UNCONFIRMED
     assert diss_status("confirmed", cfg) is DissStatus.CONFIRMED
     assert diss_status("official", cfg) is DissStatus.CONFIRMED
+
+
+# ---------------------------------------------------------------- D-57: a work still to come
+def upcoming() -> KeywordSet:
+    return KeywordSet.of(load_config(ROOT / "config").classification.upcoming)
+
+
+@pytest.mark.parametrize(
+    ("text", "quote"),
+    [
+        (
+            "آلبوم Mastermind از Sorena به‌زودی منتشر می‌شود.",
+            "آلبوم Mastermind از Sorena به‌زودی منتشر می‌شود",
+        ),
+        (
+            "آلبوم Mastermind از Sorena بزودی منتشر میشود.",
+            "آلبوم Mastermind از Sorena بزودی منتشر میشود",
+        ),
+        (
+            "Sorena's album Mastermind is out soon on Spotify.",
+            "Sorena's album Mastermind is out soon",
+        ),
+        ("Pre-save Mastermind by Sorena now.", "Pre-save Mastermind by Sorena now"),
+        ("Альбом Mastermind скоро выйдет.", "Альбом Mastermind скоро выйдет"),
+    ],
+)
+def test_a_work_still_to_come_is_never_released(text: str, quote: str) -> None:
+    """The AI read «released»; its own quote says the work is still to come: no status from it
+    (never turned into «announced» either — the AI's reading is dropped, not replaced)."""
+    work = FactWork(title="Mastermind", kind=WorkKind.ALBUM, status="released", quote=quote)
+    facts = check_facts(
+        FactsOutput(works=[work]), text, rumor_in_text=False, cfg=INTEL, upcoming=upcoming()
+    )
+    assert all(release.status is None for release in facts.releases)
+    assert any("says it is coming" in d for d in facts.dropped), facts.dropped
+
+
+def test_a_released_work_and_its_own_name_stay_released() -> None:
+    sets = upcoming()
+    out = check_facts(
+        FactsOutput(works=[FactWork(title="Mastermind", kind=WorkKind.ALBUM,
+                                    status="released", quote=QUOTE)]),
+        TEXT, rumor_in_text=False, cfg=INTEL, upcoming=sets,
+    )  # fmt: skip
+    assert out.releases[0].status == "released"
+    titled = "آلبوم «به‌زودی» از Sorena امروز منتشر شد"  # its name is not a word about its time
+    named = check_facts(
+        FactsOutput(works=[FactWork(title="به‌زودی", kind=WorkKind.ALBUM,
+                                    status="released", quote=titled)]),
+        titled, rumor_in_text=False, cfg=INTEL, upcoming=sets,
+    )  # fmt: skip
+    assert named.releases[0].status == "released"
+    announced = check_facts(
+        FactsOutput(works=[FactWork(title="Mastermind", kind=WorkKind.ALBUM, status="announced",
+                                    quote="آلبوم Mastermind از Sorena به‌زودی منتشر می‌شود")]),
+        "آلبوم Mastermind از Sorena به‌زودی منتشر می‌شود.", rumor_in_text=False, cfg=INTEL,
+        upcoming=sets,
+    )  # fmt: skip
+    assert announced.releases[0].status == "announced"
+
+
+def test_a_release_claim_whose_quote_says_soon_is_dropped() -> None:
+    text = "آلبوم Mastermind از Sorena به‌زودی منتشر می‌شود. Sorena اعلام کرد."
+    said = "آلبوم Mastermind از Sorena به‌زودی منتشر می‌شود"
+    claims = [
+        FactClaim(kind=ClaimKind.RELEASE, slot=ClaimSlot.HAPPENED, quote=said, main=True),
+        FactClaim(kind=ClaimKind.ANNOUNCEMENT, slot=ClaimSlot.HAPPENED, quote=said),
+    ]
+    out = check_facts(
+        FactsOutput(claims=claims), text, rumor_in_text=False, cfg=INTEL, upcoming=upcoming()
+    )
+    assert [c.kind for c in out.claims] == [ClaimKind.ANNOUNCEMENT]
+    assert "release quote says it is coming: به‌زودی" in out.dropped
+    # without the word list (a config without it) nothing changes
+    plain = check_facts(FactsOutput(claims=claims), text, rumor_in_text=False, cfg=INTEL)
+    assert [c.kind for c in plain.claims] == [ClaimKind.RELEASE, ClaimKind.ANNOUNCEMENT]
+
+
+# ---------------------------------------------------------------- D-58: an admin's own values
+def test_an_admins_values_win_and_a_broken_one_changes_nothing() -> None:
+    admin = {
+        "release_date": {"value": "2026-12-16"},
+        "status": {"value": "announced"},
+        "official_url": {"value": None},
+        "featured": {"value": ["یاس", "Hichkas"]},
+        "artist_id": {"value": 9},
+        "title": {"value": "not a field an admin sets"},
+    }
+    work = Album(
+        title="سکوت",
+        status="released",
+        release_date=None,
+        official_url="https://example.com/x",
+        featured=["یاس"],
+        producers=["X"],
+        platforms=[],
+        artist_id=3,
+        facts={"admin": admin},
+    )
+    apply_admin(work)
+    assert str(work.release_date) == "2026-12-16" and work.status == "announced"
+    assert work.official_url is None and work.featured == ["یاس", "Hichkas"]
+    assert work.producers == ["X"] and work.artist_id == 9 and work.title == "سکوت"
+    work.facts = {"admin": {"release_date": {"value": "2026-13-45"}, "status": {"value": "maybe"}}}
+    apply_admin(work)
+    assert str(work.release_date) == "2026-12-16" and work.status == "announced"

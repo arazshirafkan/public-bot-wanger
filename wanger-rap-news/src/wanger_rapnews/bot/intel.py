@@ -28,8 +28,16 @@ from wanger_rapnews.enums import (
     PostStatus,
     Verification,
 )
-from wanger_rapnews.intelligence.events import EventService, merge_names
+from wanger_rapnews.intelligence.events import EventService, MergeSettled, merge_names
 from wanger_rapnews.intelligence.items import ItemRef
+from wanger_rapnews.intelligence.mentions import (
+    MATCH_DEFAULT,
+    MATCH_OFF,
+    MATCH_ON,
+    REGISTRY_MATCH_KEY,
+    cased,
+    match_modes,
+)
 from wanger_rapnews.intelligence.status import StatusService
 from wanger_rapnews.ports import Clock
 from wanger_rapnews.processing.article_review import resolve
@@ -46,6 +54,51 @@ MAX_MEMBERS_SHOWN = 15
 MAX_CLAIMS_SHOWN = 12
 MAX_EVENTS_OF_ARTIST = 8
 
+#: D-63: /artists match <id> on|off|default
+MATCH_WORDS = {
+    "on": MATCH_ON,
+    "روشن": MATCH_ON,
+    "off": MATCH_OFF,
+    "خاموش": MATCH_OFF,
+    "default": MATCH_DEFAULT,
+    "پیش‌فرض": MATCH_DEFAULT,
+}
+MATCH_USAGE = (
+    "مثل <code>/artists match 12</code> (وضعیت)، <code>/artists match 12 on</code> (همهٔ نوشتارها)، "
+    "<code>off</code> (هیچ) یا <code>default</code> (فقط لاتین و سیریلیکِ با حرف بزرگ)"
+)
+
+
+def _match_text(artist: Artist, mode: str) -> str:
+    """D-63: what the registry finds of ``artist`` when the AI could not read a news item."""
+    name = esc(artist.stage_name)
+    spellings = list(dict.fromkeys([artist.stage_name, *(artist.aliases or [])]))
+    every = "، ".join(f"«{esc(s)}»" for s in spellings)
+    latin = [s for s in spellings if cased(s)]
+    other = [s for s in spellings if not cased(s)]
+    head = f"🔎 <b>{name}</b> — خبری که AI نخوانده (ترند و خط زمانی):"
+    if mode == MATCH_OFF:
+        return f"{head}\nهیچ نوشتاری پیدا نمی‌شود (<code>/artists match {artist.id} default</code>)."
+    if mode == MATCH_ON:
+        return (
+            f"{head}\nهمهٔ نوشتارها پیدا می‌شوند: {every}\n⚠️ نوشتاری که واژهٔ روزمره هم هست "
+            "(مثل «هیچ‌کس» به معنی هیچ کسی) خبرهای بی‌ربط را هم به این هنرمند وصل می‌کند."
+        )
+    lines = [head]
+    if latin:
+        found = "، ".join(f"«{esc(s)}»" for s in latin)
+        lines.append(f"فقط وقتی با حرف بزرگ در متن آمده باشد: {found}")
+    else:
+        lines.append("نوشتار لاتین یا سیریلیک ندارد؛ چیزی پیدا نمی‌شود.")
+    if other:
+        found = "، ".join(f"«{esc(s)}»" for s in other)
+        lines.append(
+            f"نوشتار فارسی ({found}) فقط با <code>/artists match {artist.id} on</code>: "
+            "فارسی حرف بزرگ ندارد و خیلی از نام‌ها واژهٔ روزمره هم هستند."
+        )
+    return "\n".join(lines)
+
+
 ARTISTS_USAGE = (
     "<b>🎤 هنرمندها</b>\n"
     "/artists — هنرمندهای تأییدشده\n"
@@ -58,6 +111,8 @@ ARTISTS_USAGE = (
     "/artists priority &lt;id&gt; &lt;۰ تا ۱۰۰&gt; — اولویت خبری (فقط ترتیب خبرها، نه ارزش هنری)\n"
     "/artists remove &lt;id&gt; — کنار گذاشتن\n"
     "/artists merge &lt;id&gt; &lt;id مقصد&gt; — یکی‌کردن دو هنرمند\n"
+    "/artists match &lt;id&gt; [on|off|default] — نوشتارهایی که بدون AI در متن پیدا می‌شوند "
+    "(ترند و خط زمانی)\n"
     "/artist &lt;id یا نام&gt; [کلید مقدار] — جزئیات؛ کلیدها: category، realname، country، "
     "city، link، name، priority"
 )
@@ -141,6 +196,48 @@ def _done(value: str | None) -> str:
     return "پاک شد" if value is None else "ثبت شد"
 
 
+#: D-55: items named one by one in a merge's reply (a merged event rarely has more waiting)
+MERGE_LISTED = 10
+
+
+def merge_reply(keep_id: int, other_id: int, moved: int, settled: MergeSettled | None) -> str:
+    """The admin's answer to ``/event <keep> merge <other>`` (D-55: what changed, by item)."""
+    lines = [
+        f"✅ رویداد {fa(other_id)} در {fa(keep_id)} ادغام شد ({fa(moved)} منبع). "
+        "وضعیت دوباره حساب شد."
+    ]
+    if settled is None:  # no event service in this run: the waiting items are the admin's
+        lines.append("پست‌های منتشرنشدهٔ آن تغییری نکردند؛ اگر لازم است /reject کنید.")
+    else:
+        lead = settled.lead
+        if settled.lead_changed is not None and lead is not None:
+            why = (
+                f"چون آن منتشر شده بود و خبر اصلیِ رویداد {fa(keep_id)} نه"
+                if settled.lead_changed == "out"
+                else f"چون خبر اصلیِ رویداد {fa(keep_id)} دیگر منتشر نمی‌شود"
+            )
+            lines.append(
+                f"خبر اصلیِ رویداد حالا {lead.label_fa} <code>{lead.short}</code> است، {why}."
+            )
+        for ref in settled.duplicates[:MERGE_LISTED]:
+            lines.append(
+                f"• {ref.label_fa} <code>{ref.short}</code> منتظر بود و حالا «تکراری» است؛ "
+                f"منتشر نمی‌شود. برای انتشارش با وجود این: <code>/approve {ref.short}</code>"
+            )
+        for ref in settled.decided[:MERGE_LISTED]:
+            lines.append(
+                f"• {ref.label_fa} <code>{ref.short}</code> پیش‌تر تأیید یا منتشر شده بود و "
+                "دست نخورد؛ اگر دو بار منتشر شد: "
+                f"<code>/correct {ref.short} delete</code>"
+            )
+        rest = max(0, len(settled.duplicates) - MERGE_LISTED)
+        rest += max(0, len(settled.decided) - MERGE_LISTED)
+        if rest:
+            lines.append(f"و {fa(rest)} مورد دیگر (فهرست کامل: <code>/event {keep_id}</code>)")
+    lines.append(f"جزئیات: <code>/event {keep_id}</code>")
+    return "\n".join(lines)
+
+
 def status_fa(value: str | None) -> str:
     if not value:
         return "بدون ادعا"
@@ -221,6 +318,8 @@ class IntelAdmin:
                     return await self._set(rest, admin_id, "active", "off")
                 case "merge":
                     return await self._merge(rest, admin_id)
+                case "match":
+                    return await self._match(rest, admin_id)
                 case _:
                     return Reply(ARTISTS_USAGE)
         except SettingError as exc:
@@ -313,6 +412,33 @@ class IntelAdmin:
             return "شناسهٔ هنرمند عدد است، مثل <code>12</code> (فهرست: /artists)."
         artist = await repos.artists.get(artist_id)
         return artist if artist is not None else f"هنرمندی با شناسهٔ {artist_id} نیست."
+
+    async def _match(self, raw: str, admin_id: int) -> Reply:
+        """D-63: which of an artist's spellings are found word for word when the AI could not
+        read a news item (``on``: all, ``off``: none, ``default``: capitalised Latin /
+        Cyrillic only)."""
+        words = raw.split()
+        if not words or len(words) > 2 or (len(words) == 2 and words[1].lower() not in MATCH_WORDS):
+            return Reply(MATCH_USAGE)
+        now = self._clock.now()
+        async with self._db.tx() as repos:
+            artist = await self._get(repos, words[0])
+            if isinstance(artist, str):
+                return Reply(artist)
+            modes = match_modes(await repos.settings.get_for_update(REGISTRY_MATCH_KEY, {}))
+            if len(words) == 2:
+                chosen = MATCH_WORDS[words[1].lower()]
+                if chosen == MATCH_DEFAULT:
+                    modes.pop(artist.id, None)
+                else:
+                    modes[artist.id] = chosen
+                stored = {str(key): value for key, value in sorted(modes.items())}
+                await repos.settings.set(REGISTRY_MATCH_KEY, stored, now)
+                await repos.logs.add(
+                    "artist_match", now, artist_id=artist.id, mode=chosen, by=admin_id
+                )
+            mode = modes.get(artist.id, MATCH_DEFAULT)
+        return Reply(_match_text(artist, mode))
 
     async def _alias(self, raw: str, admin_id: int, *, remove: bool) -> Reply:
         parts = raw.split(maxsplit=1)
@@ -692,18 +818,20 @@ class IntelAdmin:
             other.merged_into = keep.id
             other.member_count = 0
             other.updated_at = now
+            settled = None
+            if self._events is not None:  # D-55: one lead; what still waits is its duplicate
+                settled = await self._events.settle_merge(
+                    repos, keep, other, members, admin_id, now
+                )
             await repos.logs.add(
                 "events_merged", now, event_id=keep.id, merged=other.id, members=moved,
                 by=admin_id,
+                lead_changed=settled.lead_changed if settled is not None else None,
+                duplicates=[r.short for r in settled.duplicates] or None if settled else None,
             )  # fmt: skip
         if self._status is not None:
             await self._status.refresh(keep_id)
-        return Reply(
-            f"✅ رویداد {fa(other_id)} در {fa(keep_id)} ادغام شد ({fa(moved)} منبع). "
-            "وضعیت دوباره حساب شد. پست‌های منتشرنشدهٔ آن تغییری نکردند؛ "
-            "اگر لازم است /reject کنید.\nجزئیات: "
-            f"<code>/event {keep_id}</code>"
-        )
+        return Reply(merge_reply(keep_id, other_id, moved, settled))
 
     async def _split(self, event_id: int, raw: str, admin_id: int) -> Reply:
         """D-52: an item that joined the event by mistake gets an event of its own; its

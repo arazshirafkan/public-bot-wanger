@@ -301,7 +301,7 @@ def build(
     # Phase 5 (D-42 … D-46): corrections, the daily brief, the admins' reports
     corrections = CorrectionService(db, cfg, api, publisher, edits, renderer, clock)
     daily = DailyBriefService(db, cfg, renderer, publisher, clock)
-    reports = ReportService(db, cfg, clock, notifier)
+    reports = ReportService(db, cfg, clock, notifier, publisher)
     # Phase 6 (D-47, D-48): copies of published news in routed channels
     routing = RouteService(
         db, cfg, renderer, publisher, api, transformer, ai, terms, notifier, clock
@@ -383,6 +383,8 @@ def build(
         ref = ItemRef.post(post_id)
         if details.get("sync"):
             return await status.sync(ref, str(details["sync"]))
+        if details.get("edit"):  # D-56: the facts of a source edit
+            return await facts.run(ref, edit=str(details["edit"]))
         return await facts.run(ref)
 
     async def article_intel(article_id: uuid.UUID, details: dict[str, Any]) -> str:

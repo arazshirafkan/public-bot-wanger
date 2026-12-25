@@ -12,8 +12,10 @@ from __future__ import annotations
 
 from wanger_rapnews.bot import texts
 from wanger_rapnews.bot.channels import Reply
+from wanger_rapnews.bot.parsing import chat_ref
 from wanger_rapnews.channel_settings import SettingError, parse_language
 from wanger_rapnews.config.models import AppConfig
+from wanger_rapnews.core.chatref import ChatRef
 from wanger_rapnews.core.telegram_html import esc
 from wanger_rapnews.core.text import to_persian_digits
 from wanger_rapnews.enums import SENSITIVE_CATEGORIES, Category, ReviewLevel
@@ -47,8 +49,8 @@ REVIEW_USAGE = (
     "برگرداندن به pipeline.yaml: <code>/review diss reset</code>"
 )
 DAILY_USAGE = (
-    "<code>/daily [preview|send] [زبان]</code> — پیش‌نمایش یا فرستادن گزارش امروز "
-    "(مثل <code>/daily preview ru</code>)"
+    "<code>/daily [preview|send] [زبان | @کانال]</code> — پیش‌نمایش یا فرستادن گزارش امروز "
+    "(مثل <code>/daily preview ru</code>؛ کانال مسیر: <code>/daily @channel</code>)"
 )
 
 
@@ -162,9 +164,16 @@ class EditorialAdmin:
     async def daily(self, args: str) -> Reply:
         action = "preview"
         language: str | None = None
+        chat: ChatRef | None = None
         for word in args.strip().lower().split():
             if word in ("preview", "send", "status"):
                 action = word
+                continue
+            if word.startswith(("@", "-100", "https://t.me/", "t.me/")):  # D-60
+                ref = chat_ref(word)
+                if isinstance(ref, str):
+                    return Reply(f"❌ {ref}\n{DAILY_USAGE}")
+                chat = ref
                 continue
             try:
                 language = parse_language(word, self._cfg.languages.codes)
@@ -173,13 +182,14 @@ class EditorialAdmin:
         if action == "status":
             return Reply(await self._daily_status())
         if action == "send":
-            outcome = await self._daily.send_now(language)
+            outcome = await self._daily.send_now(language, chat)
             replies = {
                 "sent": "✅ گزارش امروز در کانال منتشر شد.",
                 "already": "گزارش امروز این کانال قبلاً منتشر شده است (هر روز فقط یک بار).",
                 "busy": "تلگرام الان اجازهٔ ارسال نداد؛ چند لحظهٔ دیگر دوباره بفرستید.",
                 "paused": "انتشار متوقف است (/resume).",
                 "no_destination": "این زبان هنوز کانال مقصد ندارد.",
+                "no_route": "این کانال قاعدهٔ مسیر فعالی ندارد (/routes).",
                 "uncertain": "گزارش فرستاده شد ولی پاسخ تلگرام معلوم نیست؛ کانال را نگاه کنید.",
             }
             if outcome.startswith("skipped:"):
@@ -189,10 +199,12 @@ class EditorialAdmin:
                     f"{fa(self._cfg.pipeline.daily.min_items)})؛ گزارش فرستاده نشد."
                 )
             return Reply(replies.get(outcome, f"❌ گزارش فرستاده نشد ({esc(outcome)})."))
-        brief = await self._daily.preview(language)
+        brief = await self._daily.preview(language, chat)
         if isinstance(brief, str):
             return Reply(brief)
         label = self._cfg.languages.describe(brief.language)
+        if chat is not None:  # D-60
+            label = f"{self._daily_ref(chat)} ({label})"
         if brief.text is None:
             return Reply(
                 f"گزارش امروز کانال {esc(label)} فقط {fa(brief.items)} خبر دارد (کمتر از "
@@ -200,8 +212,15 @@ class EditorialAdmin:
             )
         return Reply(
             f"<b>پیش‌نمایش گزارش روزانهٔ کانال {esc(label)}</b> ({fa(brief.items)} خبر) — "
-            f"ارسال: <code>/daily send {brief.language}</code>\n\n{brief.text}"
+            f"ارسال: <code>/daily send {esc(self._daily_ref(chat) or brief.language)}</code>"
+            f"\n\n{brief.text}"
         )
+
+    @staticmethod
+    def _daily_ref(chat: ChatRef | None) -> str | None:
+        if chat is None:
+            return None
+        return f"@{chat.username}" if chat.username else str(chat.chat_id)
 
     async def _daily_status(self) -> str:
         cfg = self._cfg.pipeline.daily

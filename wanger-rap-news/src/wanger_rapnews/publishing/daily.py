@@ -10,6 +10,10 @@ is written (golden rule 2); a withdrawn item (``/correct … delete``) is never 
 Sent through claim → send → record under ``daily:<chat>:<local date>``: never twice a day,
 whichever process (the server or the GitHub Actions fallback) gets there first. Fewer than
 ``daily.min_items`` news: no brief that day.
+
+D-60: the copies a channel showed (routed channels, D-47) are its news too: a routed channel gets
+its own brief in its language (``daily.routed``), each line the copy's headline as that channel
+shows it and linked to the copy's own message; a main channel that also takes copies lists them.
 """
 
 from __future__ import annotations
@@ -22,7 +26,13 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 from wanger_rapnews.config.models import AppConfig, LanguagePack
-from wanger_rapnews.destinations import Destination, active_destinations, destination_for
+from wanger_rapnews.core.chatref import ChatRef
+from wanger_rapnews.destinations import (
+    Destination,
+    active_destinations,
+    destination_for,
+    routed_destinations,
+)
 from wanger_rapnews.enums import Mode, SendKind, SendStatus
 from wanger_rapnews.ports import Clock
 from wanger_rapnews.processing.claims import raised
@@ -47,7 +57,8 @@ from wanger_rapnews.publishing.planner import SendOp
 from wanger_rapnews.publishing.publisher import PAUSED_KEY, PublishService
 from wanger_rapnews.publishing.render import DailyLine, Renderer
 from wanger_rapnews.storage.db import Database
-from wanger_rapnews.storage.models import Article, Event, TelegramPost
+from wanger_rapnews.storage.models import Article, Event, RouteCopy, TelegramPost
+from wanger_rapnews.storage.repositories import Repos
 from wanger_rapnews.workers.errors import Deferred
 
 log = logging.getLogger("wanger_rapnews.daily")
@@ -91,6 +102,29 @@ def post_headline(post: TelegramPost, limit: int) -> str:
     return first_line(post_text(post), limit)
 
 
+def copy_headline(
+    copy: RouteCopy, item: TelegramPost | Article, pack: LanguagePack, limit: int
+) -> str:
+    """D-60: a copy's headline as its channel shows it — a translated copy's own (the AI text
+    that copy published: nothing new is written), else the news' own as the main channel shows
+    it."""
+    if copy.translated:
+        shown = copy.text or {}
+        return first_line(str(shown.get("headline") or shown.get("text") or ""), limit)
+    if isinstance(item, TelegramPost):
+        return post_headline(item, limit)
+    return first_line(article_parts(item, pack)[0], limit)
+
+
+def item_source(item: TelegramPost | Article, sources: dict[int, Any]) -> str:
+    """D-60: where the news came from, as the main lines write it (golden rule 4)."""
+    if isinstance(item, TelegramPost):
+        channel = sources.get(item.chat_id)
+        username = item.chat_username or (channel.username if channel else None)
+        return f"@{username}" if username else (channel.title if channel else "") or "-"
+    return article_site(item)
+
+
 def brief_status(
     item: TelegramPost | Article, event: Event | None, pack: LanguagePack, icons: bool
 ) -> str:
@@ -125,12 +159,16 @@ class DailyBriefService:
         cfg = self._cfg.pipeline.daily
         if not cfg.enabled:
             return {"off": "config"}
+        if not self._publisher.can_send:  # D-59: a claim here would lose today's brief
+            return {"off": "no_bot_token"}
         async with self._db.tx() as repos:
             if not await repos.settings.get(DAILY_ENABLED_KEY, True):
                 return {"off": "settings"}
             if await repos.settings.get(PAUSED_KEY, False):
                 return {"off": "paused"}
             targets = await active_destinations(repos, self._cfg)
+            if cfg.routed:  # D-60: routed channels, a brief of their copies
+                targets += await routed_destinations(repos, self._cfg)
             done = dict(await repos.settings.get(DAILY_DONE_KEY, {}) or {})
         now = self._clock.now()
         out: dict[str, str] = {}
@@ -147,20 +185,47 @@ class DailyBriefService:
         return local.date().isoformat(), local.strftime("%H:%M") >= self._cfg.pipeline.daily.time
 
     # ---------------------------------------------------------------- the admins' /daily
-    async def preview(self, language: str | None) -> Brief | str:
+    async def preview(self, language: str | None, chat: ChatRef | None = None) -> Brief | str:
         async with self._db.tx() as repos:
-            target = await destination_for(repos, self._cfg, language)
+            target = (
+                await self._routed(repos, chat)
+                if chat is not None
+                else await destination_for(repos, self._cfg, language)
+            )
         if target is None:
-            return "این زبان هنوز کانال مقصد ندارد."
+            return (
+                "این کانال قاعدهٔ مسیر فعالی ندارد (/routes)."
+                if chat is not None
+                else "این زبان هنوز کانال مقصد ندارد."
+            )
         return await self.build(target, self._clock.now())
 
-    async def send_now(self, language: str | None) -> str:
-        """``/daily [lang] send``: today's brief now (the same key: still once a day)."""
+    async def _routed(self, repos: Repos, chat: ChatRef) -> Destination | None:
+        """D-60: ``/daily @channel``: a routed channel (or a main one) by its reference."""
+        for target in [
+            *await active_destinations(repos, self._cfg),
+            *await routed_destinations(repos, self._cfg),
+        ]:
+            channel = target.channel
+            if (chat.chat_id is not None and channel.chat_id == chat.chat_id) or (
+                chat.username is not None
+                and (channel.username or "").lower() == chat.username.lower()
+            ):
+                return target
+        return None
+
+    async def send_now(self, language: str | None, chat: ChatRef | None = None) -> str:
+        """``/daily [lang | @channel] send``: today's brief now (the same key: still once a
+        day)."""
         now = self._clock.now()
         async with self._db.tx() as repos:
-            target = await destination_for(repos, self._cfg, language)
+            target = (
+                await self._routed(repos, chat)
+                if chat is not None
+                else await destination_for(repos, self._cfg, language)
+            )
             if target is None:
-                return "no_destination"
+                return "no_route" if chat is not None else "no_destination"
             if await repos.settings.get(PAUSED_KEY, False):
                 return "paused"
             day, _ = self._due(target, now)
@@ -186,6 +251,11 @@ class DailyBriefService:
             if last is not None and after_last:
                 start = last  # what the last brief listed is not listed again
             sent = await repos.reports.sent_items(chat_id, start, now, after_start=after_last)
+            # D-60: the copies this channel shows (a routed channel, or a main one that also
+            # takes copies) are its news too
+            copies = await repos.copies.sent_to(
+                target.channel.id, start, now, after_start=after_last
+            )
             posts: dict[uuid.UUID, TelegramPost] = {}
             articles: dict[uuid.UUID, Article] = {}
             for entry in sent:
@@ -197,10 +267,29 @@ class DailyBriefService:
                     article = await repos.articles.get(entry.article_id)
                     if article is not None:
                         articles[article.id] = article
+            posts.update(
+                await repos.feed.posts(
+                    [
+                        c.telegram_post_id
+                        for c in copies
+                        if c.telegram_post_id is not None and c.telegram_post_id not in posts
+                    ]
+                )
+            )
+            articles.update(
+                await repos.feed.articles(
+                    [
+                        c.article_id
+                        for c in copies
+                        if c.article_id is not None and c.article_id not in articles
+                    ]
+                )
+            )
             event_of = await repos.reports.event_of_items(list(posts), list(articles))
             events = await repos.reports.events(list(event_of.values()))
             sources = {c.chat_id: c for c in await repos.channels.sources()}
         lines: list[BriefLine] = []
+        listed: set[uuid.UUID] = set()
         for entry in sent:
             item: TelegramPost | Article | None = None
             if entry.post_id is not None:
@@ -220,6 +309,7 @@ class DailyBriefService:
             if not headline:
                 continue  # a post with media only: nothing to list
             event = events.get(event_of.get(item.id, -1))
+            listed.add(item.id)
             lines.append(
                 BriefLine(
                     headline=headline,
@@ -228,6 +318,38 @@ class DailyBriefService:
                     source=source,
                     importance=int(event.importance or 0) if event is not None else 0,
                     published_at=entry.published_at,
+                    event_id=event.id if event is not None else None,
+                )
+            )
+        for copy in copies:  # D-60
+            copied: TelegramPost | Article | None = (
+                posts.get(copy.telegram_post_id)
+                if copy.telegram_post_id is not None
+                else articles.get(copy.article_id)
+                if copy.article_id is not None
+                else None
+            )
+            if (
+                copied is None
+                or copied.withdrawn_at is not None
+                or copied.id in listed
+                or not copy.message_ids
+                or copy.sent_at is None
+            ):
+                continue
+            headline = copy_headline(copy, copied, pack, cfg.headline_chars)
+            if not headline:
+                continue
+            listed.add(copied.id)
+            event = events.get(event_of.get(copied.id, -1))
+            lines.append(
+                BriefLine(
+                    headline=headline,
+                    url=message_link(target.channel.username, chat_id, int(copy.message_ids[0])),
+                    status=brief_status(copied, event, pack, icons),
+                    source=item_source(copied, sources),
+                    importance=int(event.importance or 0) if event is not None else 0,
+                    published_at=copy.sent_at,
                     event_id=event.id if event is not None else None,
                 )
             )

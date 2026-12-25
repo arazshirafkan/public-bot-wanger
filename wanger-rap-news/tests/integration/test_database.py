@@ -259,6 +259,76 @@ async def test_phase_1_rows_survive_the_phase_2_migrations_on_postgres() -> None
     await _check_phase_1_rows_survive(POSTGRES_URL)
 
 
+def _fill_terms(conn: sa.Connection, now: datetime) -> None:
+    """A term as Phase 6 wrote it (revision 0007): one per key, no language."""
+    meta = sa.MetaData()
+    meta.reflect(conn, only=["terminology"])
+    conn.execute(
+        meta.tables["terminology"]
+        .insert()
+        .values(
+            term="Diss Track",
+            term_key="diss track",
+            fa="دیس ترک",
+            note=None,
+            active=True,
+            updated_by=OWNER,
+            created_at=now,
+            updated_at=now,
+        )
+    )
+
+
+async def _check_terms_get_a_language(url: str) -> None:
+    """D-62 (0008): a Phase 6 term becomes a Persian term; then the same term has a Russian
+    form beside it; the downgrade keeps the Persian terms only."""
+    await asyncio.to_thread(command.upgrade, _alembic(url), "0007")
+    now = datetime(2026, 12, 1, 12, tzinfo=UTC)
+    db = Database.from_url(url)
+    async with db.engine.begin() as conn:
+        await conn.run_sync(_fill_terms, now)
+    await db.dispose()
+
+    await asyncio.to_thread(command.upgrade, _alembic(url), "head")
+    assert await _drift(url) == []
+    db = Database.from_url(url)
+    form = {"term": "Diss Track", "term_key": "diss track", "note": None, "active": True}
+    async with db.tx() as repos:
+        (old,) = await repos.terms.all()
+        assert (old.language, old.term, old.fa) == ("fa", "Diss Track", "دیس ترک")
+        await repos.terms.upsert(**form, fa="дисс-трек", by=OWNER, now=now, language="ru")
+    async with db.tx() as repos:
+        rows = [(t.language, t.fa) for t in await repos.terms.all()]
+        assert rows == [("fa", "دیس ترک"), ("ru", "дисс-трек")]
+        await repos.terms.upsert(**form, fa="дисс", by=OWNER, now=now, language="ru")
+    async with db.tx() as repos:  # the Russian row changed, the Persian one did not
+        rows = [(t.language, t.fa) for t in await repos.terms.all()]
+        assert rows == [("fa", "دیس ترک"), ("ru", "дисс")]
+        assert [t.fa for t in await repos.terms.all("ru")] == ["дисс"]
+        persian = await repos.terms.get("diss track")
+        assert persian is not None and persian.fa == "دیس ترک"
+    await db.dispose()
+
+    await asyncio.to_thread(command.downgrade, _alembic(url), "0007")
+    assert await _count(url, "terminology") == 1
+
+
+async def test_terms_get_a_language_on_sqlite(tmp_path: Path) -> None:
+    await _check_terms_get_a_language(f"sqlite:///{tmp_path / 'terms.db'}")
+
+
+@pytest.mark.postgres
+async def test_terms_get_a_language_on_postgres() -> None:
+    if not POSTGRES_URL:
+        pytest.skip("WANGER_RAPNEWS_TEST_POSTGRES_URL is not set")
+    db = Database.from_url(POSTGRES_URL)
+    async with db.engine.begin() as conn:  # empty it: tables of the other tests go
+        await conn.run_sync(Base.metadata.drop_all)
+        await conn.execute(sa.text("DROP TABLE IF EXISTS alembic_version"))
+    await db.dispose()
+    await _check_terms_get_a_language(POSTGRES_URL)
+
+
 def test_async_url_accepts_what_providers_print() -> None:
     assert async_url("postgres://u:p@h/db").startswith("postgresql+psycopg://")
     assert async_url("postgresql://u:p@h/db?sslmode=require").endswith("sslmode=require")

@@ -110,7 +110,7 @@ async def test_group_messages_are_ignored(h: Harness) -> None:
 
 
 async def test_help_and_unknown_command_are_persian(h: Harness) -> None:
-    help_text = (await h.command(OWNER, "/help"))[0]
+    help_text = "\n".join(await h.command(OWNER, "/help"))  # long: sent in parts (split_reply)
     for command in ("/addsourcechannel", "/setdestination", "/pending", "/approve", "/pause",
                     "/resume", "/markdeleted", "/stats", "/test"):  # fmt: skip
         assert command in help_text

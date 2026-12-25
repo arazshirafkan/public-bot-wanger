@@ -19,6 +19,7 @@ from wanger_rapnews.enums import (
     ChannelRole,
     JobStatus,
     PostStatus,
+    SendKind,
     SendStatus,
     SourceKind,
 )
@@ -119,6 +120,31 @@ class SettingsRepo:
         """``get`` under a row lock (PostgreSQL), for a value two admins' buttons may change."""
         row = await self.s.scalar(sa.select(Setting).where(Setting.key == key).with_for_update())
         return default if row is None else row.value
+
+    async def delete(self, key: str) -> None:
+        await self.s.execute(sa.delete(Setting).where(Setting.key == key))
+
+    async def delete_older(self, prefix: str, before: datetime) -> int:
+        """D-61: rows under ``prefix`` last written before ``before`` (RETURNING, never
+        rowcount)."""
+        stmt = (
+            sa.delete(Setting)
+            .where(Setting.key.startswith(prefix, autoescape=True), Setting.updated_at < before)
+            .returning(Setting.key)
+        )
+        return len((await self.s.execute(stmt)).all())
+
+    async def keep_newest(self, prefix: str, limit: int) -> int:
+        """D-61: only the ``limit`` most recently written rows under ``prefix`` stay."""
+        under = Setting.key.startswith(prefix, autoescape=True)
+        newest = (
+            sa.select(Setting.key)
+            .where(under)
+            .order_by(Setting.updated_at.desc(), Setting.key)
+            .limit(limit)
+        )
+        stmt = sa.delete(Setting).where(under, Setting.key.not_in(newest)).returning(Setting.key)
+        return len((await self.s.execute(stmt)).all())
 
 
 class LockRepo:
@@ -644,6 +670,7 @@ class PublishedRepo:
                 .where(
                     PublishedPost.status == SendStatus.SENT.value,
                     PublishedPost.published_at >= since,
+                    PublishedPost.kind != SendKind.REPORT.value,  # D-59: an admin's chat
                 )
             )
             or 0
@@ -838,6 +865,13 @@ class JobRepo:
                 updated_at=now,
             )
         )
+
+    async def count_with_prefix(self, prefix: str) -> int:
+        """D-56: jobs whose key starts with ``prefix`` (the edits of one item read again)."""
+        stmt = sa.select(sa.func.count(ProcessingJob.id)).where(
+            ProcessingJob.job_key.startswith(prefix, autoescape=True)
+        )
+        return int((await self.s.scalar(stmt)) or 0)
 
     async def cancel_for_post(self, post_id: uuid.UUID, kind: str, now: datetime) -> None:
         await self.s.execute(
@@ -1475,13 +1509,21 @@ class TerminologyRepo:
     def __init__(self, session: AsyncSession) -> None:
         self.s = session
 
-    async def all(self) -> list[TerminologyTerm]:
-        rows = await self.s.scalars(sa.select(TerminologyTerm).order_by(TerminologyTerm.term_key))
+    async def all(self, language: str | None = None) -> list[TerminologyTerm]:
+        """Every language's terms, or one language's (D-62)."""
+        stmt = sa.select(TerminologyTerm).order_by(
+            TerminologyTerm.language, TerminologyTerm.term_key
+        )
+        if language is not None:
+            stmt = stmt.where(TerminologyTerm.language == language)
+        rows = await self.s.scalars(stmt)
         return list(rows.all())
 
-    async def get(self, term_key: str) -> TerminologyTerm | None:
+    async def get(self, term_key: str, language: str = "fa") -> TerminologyTerm | None:
         return await self.s.scalar(
-            sa.select(TerminologyTerm).where(TerminologyTerm.term_key == term_key)
+            sa.select(TerminologyTerm).where(
+                TerminologyTerm.term_key == term_key, TerminologyTerm.language == language
+            )
         )
 
     async def upsert(
@@ -1494,10 +1536,12 @@ class TerminologyRepo:
         active: bool,
         by: int | None,
         now: datetime,
+        language: str = "fa",
     ) -> None:
         stmt = (
             _insert(self.s, TerminologyTerm)
             .values(
+                language=language,
                 term=term,
                 term_key=term_key,
                 fa=fa,
@@ -1508,7 +1552,7 @@ class TerminologyRepo:
                 updated_at=now,
             )
             .on_conflict_do_update(
-                index_elements=["term_key"],
+                index_elements=["language", "term_key"],
                 set_={
                     "term": term,
                     "fa": fa,

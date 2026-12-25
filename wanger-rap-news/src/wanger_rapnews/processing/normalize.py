@@ -55,8 +55,9 @@ def _drop_symbols(text: str) -> str:
     )
 
 
-def normalize(text: str, *, zwnj: str = "") -> str:
-    """The comparison form. ``zwnj``: what a ZWNJ becomes ("" joined, " " split)."""
+def normalize(text: str, *, zwnj: str = "", fold: bool = True) -> str:
+    """The comparison form. ``zwnj``: what a ZWNJ becomes ("" joined, " " split); ``fold``
+    False keeps the letter case (D-63: which words a text writes capitalised)."""
     text = unicodedata.normalize("NFKC", text)
     text = _CONTROL.sub(" ", text)
     text = _URL.sub(" ", text)
@@ -64,7 +65,9 @@ def normalize(text: str, *, zwnj: str = "") -> str:
     text = _DIACRITICS.sub("", text)
     text = _INVISIBLE.sub("", text)
     text = text.replace(ZWNJ, zwnj)
-    text = _drop_symbols(text).casefold()
+    text = _drop_symbols(text)
+    if fold:
+        text = text.casefold()
     return " ".join(text.split())
 
 

@@ -7,12 +7,19 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import logging
+import re
 from datetime import UTC, datetime, timedelta
 
 import pytest
 
 from tests.conftest import make_settings
-from wanger_rapnews.api.dashboard import LoginLimiter, SessionSigner, safe_url
+from wanger_rapnews.api.dashboard import (
+    LoginLimiter,
+    SessionSigner,
+    StoredLoginLimiter,
+    safe_url,
+)
 from wanger_rapnews.ecosystem.mother import batch_body, signature
 from wanger_rapnews.processing.routes import (
     Rule,
@@ -140,6 +147,47 @@ def test_the_login_limiter_locks_an_address_for_its_window() -> None:
     limiter.failed("a")
     limiter.succeeded("a")
     assert limiter.retry_after("a") == 0
+
+
+class DownStore:
+    """D-61: a database that is down (its error has a URL that must never be logged)."""
+
+    async def login_failures(self, name: str) -> list[float]:
+        raise OSError("connection refused: postgresql://rap:secret-pw@db/rap")
+
+    async def add_login_failure(
+        self, name: str, keep: int, window: timedelta, limit: int
+    ) -> list[float]:
+        raise OSError("connection refused: postgresql://rap:secret-pw@db/rap")
+
+    async def clear_login_failures(self, name: str) -> None:
+        raise OSError("connection refused: postgresql://rap:secret-pw@db/rap")
+
+
+async def test_without_the_database_the_login_lock_holds_in_memory(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    clock = Clock()
+    limiter = StoredLoginLimiter(3, timedelta(minutes=15), clock, DownStore(), TOKEN)
+    with caplog.at_level(logging.WARNING, logger="wanger_rapnews.dashboard"):
+        for _ in range(3):
+            assert await limiter.retry_after("a") == 0
+            await limiter.failed("a")
+        assert 0 < await limiter.retry_after("a") <= 15 * 60 + 1
+        assert await limiter.retry_after("b") == 0
+        await limiter.succeeded("a")
+        assert await limiter.retry_after("a") == 0
+    assert [r.getMessage() for r in caplog.records].count("dashboard_login_store_failed") == 10
+    assert all("secret" not in str(r.__dict__) for r in caplog.records)
+
+
+def test_a_stored_address_is_only_an_hmac_keyed_by_the_token() -> None:
+    clock = Clock()
+    one = StoredLoginLimiter(3, timedelta(minutes=15), clock, DownStore(), TOKEN)
+    renewed = StoredLoginLimiter(3, timedelta(minutes=15), clock, DownStore(), TOKEN + "x")
+    name = one.name("10.0.0.1")
+    assert re.fullmatch(r"[0-9a-f]{40}", name) and name == one.name("10.0.0.1")
+    assert name not in (one.name("10.0.0.2"), renewed.name("10.0.0.1"))
 
 
 def test_only_plain_http_links_are_printed() -> None:
