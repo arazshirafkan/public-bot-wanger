@@ -184,6 +184,8 @@ docker compose up -d --build && curl http://127.0.0.1:8080/health
 - **The dashboard is read only** (D-49, `api/dashboard.py`): off without
   `WANGER_RAPNEWS_DASHBOARD_TOKEN`; no action buttons, no script (CSP), autoescape on, the security
   headers on every response, links only http(s). Page data comes from `observability/dashboard.py`.
+  The failed-login lock (D-61) is stored in `settings` (`dashboard.fail.<HMAC of the address>`),
+  never the address itself; a database error falls back to the in-memory count.
 - **The mother bot is one-way** (D-50, `ecosystem/mother.py`): signed HTTPS POSTs of public events,
   at least once with stable ids; nothing listens for it. Never send it a token, a review card or a
   held item.

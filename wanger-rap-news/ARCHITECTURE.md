@@ -450,7 +450,9 @@ The mother bot's cursor and backoff are the `settings` row `mother.feed`; copies
 - Dashboard (D-49): off without `WANGER_RAPNEWS_DASHBOARD_TOKEN` (32–256 characters; then no
   route exists). Login form compared in constant time; a stateless session cookie
   `<expiry>.<HMAC>` keyed from the token (HttpOnly, Secure, SameSite=Strict, Path=/dashboard);
-  failed logins locked out per address (429); a Content-Security-Policy with no script at all,
+  failed logins locked out per address (429), stored in `settings` under an HMAC of the address
+  keyed from the token, so a restart never lifts a lock (D-61; the in-memory count decides when
+  the database fails); a Content-Security-Policy with no script at all,
   nosniff, no referrer, no-store, no framing; Jinja2 autoescape; links only http(s). Read only:
   every decision stays in the bot. The server publishes the app on 127.0.0.1 only: open it
   through an SSH tunnel or a TLS proxy.

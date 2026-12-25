@@ -8,9 +8,11 @@ and ``/dashboard`` is a plain 404. With it:
   token (a new token ends every session): HttpOnly, Secure (``dashboard.secure_cookie``),
   SameSite=Strict, Path=/dashboard, for ``dashboard.session_hours``. The server stores nothing.
 * **Failed logins** per address: ``dashboard.max_failures`` within ``dashboard.lockout_minutes``
-  and that address gets 429 until the oldest failure is older than the window (in memory, per
-  process). ``X-Forwarded-For`` is never trusted: behind a proxy every request shares one
-  address, so the lock is then for everyone — the token still never leaks.
+  and that address gets 429 until the oldest failure is older than the window. D-61: kept in the
+  database (``settings`` rows ``dashboard.fail.<HMAC of the address>``, never the address
+  itself), so a restart never lifts a lock; when the database fails, the in-memory count decides.
+  ``X-Forwarded-For`` is never trusted: behind a proxy every request shares one address, so the
+  lock is then for everyone — the token still never leaks.
 * **Every response** has a strict Content-Security-Policy (no script at all; style from
   ``/dashboard/dashboard.css`` only; forms only to this site; no frames), nosniff, no referrer,
   no-store and DENY framing. Templates (``templates/dashboard/``) are Jinja2 with autoescape on;
@@ -31,7 +33,7 @@ import re
 from collections.abc import Awaitable, Callable
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol
 from urllib.parse import parse_qs
 
 import jinja2
@@ -54,6 +56,8 @@ COOKIE_SHAPE = re.compile(r"[0-9]{1,12}\.[0-9a-f]{64}")
 MAX_FORM_BYTES = 4096
 #: failed-login memory: at most this many addresses (the oldest is forgotten first)
 MAX_ADDRESSES = 1024
+#: D-61: an address is stored as HMAC(key, address); the key is HMAC(token, this)
+LOGIN_CONTEXT = b"wanger-rapnews/dashboard/login/v1"
 CSP = (
     "default-src 'none'; style-src 'self'; img-src 'self'; form-action 'self'; "
     "frame-ancestors 'none'; base-uri 'none'"
@@ -139,6 +143,77 @@ class LoginLimiter:
         return kept
 
 
+class LoginStore(Protocol):
+    """D-61: where failed logins are kept (``DashboardData``: the ``settings`` table)."""
+
+    async def login_failures(self, name: str) -> list[float]: ...
+
+    async def add_login_failure(
+        self, name: str, keep: int, window: timedelta, limit: int
+    ) -> list[float]: ...
+
+    async def clear_login_failures(self, name: str) -> None: ...
+
+
+class StoredLoginLimiter:
+    """D-61: ``LoginLimiter``'s rule, kept in the database so a restart never lifts a lock. An
+    address is stored only as an HMAC keyed by the token (a new token starts afresh). The
+    in-memory limiter counts too: when the database fails, it decides alone (logged, without
+    the error's text)."""
+
+    def __init__(
+        self,
+        max_failures: int,
+        window: timedelta,
+        clock: Clock,
+        store: LoginStore,
+        token: str,
+    ) -> None:
+        self._max = max_failures
+        self._window = window
+        self._clock = clock
+        self._store = store
+        self._key = hmac.new(token.encode(), LOGIN_CONTEXT, hashlib.sha256).digest()
+        self._memory = LoginLimiter(max_failures, window, clock)
+
+    def name(self, address: str) -> str:
+        return hmac.new(self._key, address.encode(), hashlib.sha256).hexdigest()[:40]
+
+    async def retry_after(self, address: str) -> int:
+        """Seconds until this address may try again; 0 = now."""
+        wait = self._memory.retry_after(address)
+        try:
+            recent = await self._recent(address)
+        except Exception as exc:  # the database: the in-memory count decides
+            log.warning("dashboard_login_store_failed", extra={"error": type(exc).__name__})
+            return wait
+        if len(recent) < self._max:
+            return wait
+        until = recent[-self._max] + self._window.total_seconds()
+        return max(wait, 1, int(until - self._clock.now().timestamp()) + 1)
+
+    async def failed(self, address: str) -> None:
+        self._memory.failed(address)
+        try:
+            await self._store.add_login_failure(
+                self.name(address), self._max, self._window, MAX_ADDRESSES
+            )
+        except Exception as exc:
+            log.warning("dashboard_login_store_failed", extra={"error": type(exc).__name__})
+
+    async def succeeded(self, address: str) -> None:
+        self._memory.succeeded(address)
+        try:
+            await self._store.clear_login_failures(self.name(address))
+        except Exception as exc:
+            log.warning("dashboard_login_store_failed", extra={"error": type(exc).__name__})
+
+    async def _recent(self, address: str) -> list[float]:
+        cutoff = (self._clock.now() - self._window).timestamp()
+        moments = await self._store.login_failures(self.name(address))
+        return sorted(moment for moment in moments if moment > cutoff)
+
+
 def safe_url(value: Any) -> str | None:
     """A link the page may print: http(s), short, nothing that could leave the attribute."""
     if not isinstance(value, str) or len(value) > 2000:
@@ -195,8 +270,8 @@ class Dashboard:
         self._data = data
         self._cfg = cfg
         self._signer = SessionSigner(token, cfg.session_hours, clock)
-        self._limiter = LoginLimiter(
-            cfg.max_failures, timedelta(minutes=cfg.lockout_minutes), clock
+        self._limiter = StoredLoginLimiter(  # D-61: kept in the database
+            cfg.max_failures, timedelta(minutes=cfg.lockout_minutes), clock, data, token
         )
         self._languages = languages
         folder = templates_dir / "dashboard"
@@ -236,7 +311,7 @@ class Dashboard:
             if not same_site(request):
                 return secured(Response("forbidden", status_code=403))
             address = request.client.host if request.client else "unknown"
-            wait = self._limiter.retry_after(address)
+            wait = await self._limiter.retry_after(address)
             if wait:
                 minutes = to_persian_digits(str(max(1, -(-wait // 60))))
                 response = self._render(
@@ -248,10 +323,10 @@ class Dashboard:
                 return response
             token = await form_token(request)
             if token is None or not self._signer.token_ok(token):
-                self._limiter.failed(address)
+                await self._limiter.failed(address)
                 log.warning("dashboard_login_refused", extra={"client": address})
                 return self._render("login.html.j2", status=401, error="توکن درست نیست.")
-            self._limiter.succeeded(address)
+            await self._limiter.succeeded(address)
             log.info("dashboard_login", extra={"client": address})
             response = self._redirect(PREFIX)
             response.set_cookie(

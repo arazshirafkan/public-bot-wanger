@@ -8,6 +8,7 @@ from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+import httpx
 import pytest
 
 from tests.conftest import (
@@ -18,6 +19,7 @@ from tests.conftest import (
     STRANGER,
     Harness,
     make_harness,
+    make_settings,
 )
 from tests.integration.test_intelligence import (
     A1,
@@ -34,11 +36,13 @@ from tests.integration.test_intelligence import (
 from tests.integration.test_phase5 import NEWS, TEHRAN_21, briefs, correct, published
 from tests.integration.test_phase6 import (
     ALBUM,
+    DASH_TOKEN,
     ROUTE_FA,
     ROUTE_RU,
     RU_HEADLINE,
     RU_TEXT,
     copies,
+    login,
     said,
     tick,
 )
@@ -54,10 +58,12 @@ from wanger_rapnews.ai.provider import (
     SensitiveOutput,
     TranslateOutput,
 )
+from wanger_rapnews.api.app import create_app
 from wanger_rapnews.bot.texts import ACCESS_DENIED
 from wanger_rapnews.config.models import AppConfig
 from wanger_rapnews.core.telegram_client import TelegramNotSent, TelegramUncertain
 from wanger_rapnews.enums import ClaimKind, ClaimSlot, EntityRole, WorkKind
+from wanger_rapnews.observability.dashboard import LOGIN_FAILURES_PREFIX, DashboardData
 from wanger_rapnews.storage.db import Database
 from wanger_rapnews.storage.models import (
     Album,
@@ -1243,5 +1249,111 @@ async def test_daily_for_a_routed_channel_by_hand_and_off(
         assert len(routed_briefs(h, ROUTE_FA)) == 1
         assert said(await h.command(OWNER, "/daily send @rap_release"), "قبلاً")
         assert len(routed_briefs(h, ROUTE_FA)) == 1
+    finally:
+        await h.rt.close()
+
+
+# ------------------------------------------------- D-61: the dashboard's login lock is stored
+NEW_TOKEN = "another-dash-Token_for-tests-9876543210zyx"
+
+
+def dash_client(h: Harness, address: str = "127.0.0.1") -> httpx.AsyncClient:
+    """The dashboard as one client address sees it."""
+    app = create_app(stats=h.rt.stats, dashboard=h.rt.dashboard)
+    transport = httpx.ASGITransport(app=app, client=(address, 4711))
+    return httpx.AsyncClient(transport=transport, base_url="https://bot")
+
+
+def with_dashboard(db: Database, cfg: AppConfig, token: str = DASH_TOKEN) -> Harness:
+    settings = make_settings(dashboard_token=token, webhook_secret="x" * 20)
+    return make_harness(db, cfg, settings=settings)
+
+
+async def login_failures(h: Harness) -> dict[str, Any]:
+    async with h.rt.db.tx() as repos:
+        return await repos.settings.many(LOGIN_FAILURES_PREFIX)
+
+
+async def test_a_restart_does_not_lift_a_dashboard_lock(db: Database, cfg: AppConfig) -> None:
+    h = with_dashboard(db, cfg)
+    await h.rt.start()
+    again = with_dashboard(db, cfg)  # the same bot after a restart: nothing in its memory
+    await again.rt.start()
+    tries = cfg.pipeline.dashboard.max_failures
+    try:
+        async with dash_client(h) as client:
+            for _ in range(tries):
+                assert (await login(client, "y" * 40)).status_code == 401
+        ((key, moments),) = (await login_failures(h)).items()
+        assert "127.0.0.1" not in key and re.fullmatch(r"dashboard\.fail\.[0-9a-f]{40}", key)
+        assert len(moments) == tries and all(isinstance(m, int | float) for m in moments)
+
+        async with dash_client(again) as client:
+            locked = await login(client)  # even the right token waits after the restart
+            assert locked.status_code == 429 and int(locked.headers["retry-after"]) > 0
+            assert "set-cookie" not in locked.headers
+        async with dash_client(again, "10.1.2.3") as client:
+            assert (await login(client)).status_code == 303  # another address is not locked
+        again.clock.current += timedelta(minutes=cfg.pipeline.dashboard.lockout_minutes + 1)
+        async with dash_client(again) as client:
+            assert (await login(client)).status_code == 303
+        assert await login_failures(h) == {}  # a good login clears its address
+    finally:
+        await again.rt.close()
+        await h.rt.close()
+
+
+async def test_a_new_dashboard_token_starts_afresh_and_old_failures_go(
+    db: Database, cfg: AppConfig
+) -> None:
+    h = with_dashboard(db, cfg)
+    await h.rt.start()
+    renewed = with_dashboard(db, cfg, NEW_TOKEN)
+    await renewed.rt.start()
+    try:
+        async with dash_client(h) as client:
+            for _ in range(cfg.pipeline.dashboard.max_failures):
+                await login(client, "y" * 40)
+        async with dash_client(renewed) as client:
+            assert (await login(client, NEW_TOKEN)).status_code == 303  # a new key, a new name
+        (old,) = await login_failures(h)
+        renewed.clock.current += timedelta(minutes=cfg.pipeline.dashboard.lockout_minutes + 1)
+        async with dash_client(renewed, "10.1.2.3") as client:
+            assert (await login(client, "y" * 40)).status_code == 401
+        now = await login_failures(h)
+        assert old not in now and len(now) == 1  # out of the window: forgotten
+    finally:
+        await renewed.rt.close()
+        await h.rt.close()
+
+
+async def test_at_most_so_many_addresses_are_stored(db: Database, cfg: AppConfig) -> None:
+    h = with_dashboard(db, cfg)
+    await h.rt.start()
+    try:
+        assert h.rt.reports is not None
+        data = DashboardData(h.rt.db, h.rt.cfg, h.clock, h.rt.stats, h.rt.reports)
+        window = timedelta(minutes=15)
+        for n in range(4):
+            assert len(await data.add_login_failure(f"n{n}", 5, window, 3)) == 1
+            h.clock.advance(1)
+        assert sorted(await login_failures(h)) == [
+            LOGIN_FAILURES_PREFIX + f"n{n}" for n in (1, 2, 3)
+        ]
+        for _ in range(7):
+            moments = await data.add_login_failure("n3", 5, window, 3)
+        assert len(moments) == 5 and moments == sorted(moments)  # only the latest ``keep``
+        await data.clear_login_failures("n3")
+        assert LOGIN_FAILURES_PREFIX + "n3" not in await login_failures(h)
+
+        # a prefix is literal ("_" and "%" are no wildcards) and other rows are never touched
+        async with h.rt.db.tx() as repos:
+            for key in ("a_b.1", "a_b.2", "aXb.3", "a%b.4"):
+                await repos.settings.set(key, 1, h.clock.now())
+                h.clock.advance(1)
+            assert await repos.settings.keep_newest("a_b.", 1) == 1
+            assert await repos.settings.delete_older("a%b.", h.clock.now()) == 1
+            assert set(await repos.settings.many("a")) == {"a_b.2", "aXb.3"}
+            assert await repos.settings.get("weekly.last") is None
     finally:
         await h.rt.close()

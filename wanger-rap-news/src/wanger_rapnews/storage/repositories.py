@@ -121,6 +121,31 @@ class SettingsRepo:
         row = await self.s.scalar(sa.select(Setting).where(Setting.key == key).with_for_update())
         return default if row is None else row.value
 
+    async def delete(self, key: str) -> None:
+        await self.s.execute(sa.delete(Setting).where(Setting.key == key))
+
+    async def delete_older(self, prefix: str, before: datetime) -> int:
+        """D-61: rows under ``prefix`` last written before ``before`` (RETURNING, never
+        rowcount)."""
+        stmt = (
+            sa.delete(Setting)
+            .where(Setting.key.startswith(prefix, autoescape=True), Setting.updated_at < before)
+            .returning(Setting.key)
+        )
+        return len((await self.s.execute(stmt)).all())
+
+    async def keep_newest(self, prefix: str, limit: int) -> int:
+        """D-61: only the ``limit`` most recently written rows under ``prefix`` stay."""
+        under = Setting.key.startswith(prefix, autoescape=True)
+        newest = (
+            sa.select(Setting.key)
+            .where(under)
+            .order_by(Setting.updated_at.desc(), Setting.key)
+            .limit(limit)
+        )
+        stmt = sa.delete(Setting).where(under, Setting.key.not_in(newest)).returning(Setting.key)
+        return len((await self.s.execute(stmt)).all())
+
 
 class LockRepo:
     """Lease locks (core): a crashed holder's lock simply expires."""
