@@ -222,7 +222,10 @@ added, D-16).
   `daily`, so the loop guard knows the bot's own message).
 - **Reports** (D-45, D-46): `ReportService` reads only the database. The weekly report is a
   scheduler step to the admins (marker `weekly.last`); `/analytics` and `/sourcehealth` answer
-  on demand.
+  on demand. D-59: each part to each admin is a claim → send → record of its own
+  (`weekly:<week>:<admin>:<part>`, kind `report`, never counted as a channel's): a refused part
+  again after `weekly.retry_minutes`, an unknown outcome never; the week's text is kept in
+  `weekly.parts`. Without a bot token neither the brief nor the report claims anything.
 
 ### 3.5 Phase 6: routed channels, multilingual copies, the dashboard and the mother bot
 

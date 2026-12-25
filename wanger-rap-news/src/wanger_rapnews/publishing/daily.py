@@ -125,6 +125,8 @@ class DailyBriefService:
         cfg = self._cfg.pipeline.daily
         if not cfg.enabled:
             return {"off": "config"}
+        if not self._publisher.can_send:  # D-59: a claim here would lose today's brief
+            return {"off": "no_bot_token"}
         async with self._db.tx() as repos:
             if not await repos.settings.get(DAILY_ENABLED_KEY, True):
                 return {"off": "settings"}

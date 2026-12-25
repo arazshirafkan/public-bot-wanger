@@ -19,6 +19,7 @@ from wanger_rapnews.enums import (
     ChannelRole,
     JobStatus,
     PostStatus,
+    SendKind,
     SendStatus,
     SourceKind,
 )
@@ -644,6 +645,7 @@ class PublishedRepo:
                 .where(
                     PublishedPost.status == SendStatus.SENT.value,
                     PublishedPost.published_at >= since,
+                    PublishedPost.kind != SendKind.REPORT.value,  # D-59: an admin's chat
                 )
             )
             or 0

@@ -5,12 +5,20 @@ from __future__ import annotations
 
 import re
 from collections.abc import AsyncIterator
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
 
-from tests.conftest import OWNER, SOURCE2_ID, SOURCE_ID, STRANGER, Harness, make_harness
+from tests.conftest import (
+    ADMIN2,
+    OWNER,
+    SOURCE2_ID,
+    SOURCE_ID,
+    STRANGER,
+    Harness,
+    make_harness,
+)
 from tests.integration.test_intelligence import (
     A1,
     A2,
@@ -23,7 +31,7 @@ from tests.integration.test_intelligence import (
     rows,
     two,
 )
-from tests.integration.test_phase5 import correct, published
+from tests.integration.test_phase5 import NEWS, TEHRAN_21, briefs, correct, published
 from tests.integration.test_phase6 import (
     ALBUM,
     ROUTE_RU,
@@ -47,6 +55,7 @@ from wanger_rapnews.ai.provider import (
 )
 from wanger_rapnews.bot.texts import ACCESS_DENIED
 from wanger_rapnews.config.models import AppConfig
+from wanger_rapnews.core.telegram_client import TelegramNotSent, TelegramUncertain
 from wanger_rapnews.enums import ClaimKind, ClaimSlot, EntityRole, WorkKind
 from wanger_rapnews.storage.db import Database
 from wanger_rapnews.storage.models import (
@@ -57,6 +66,7 @@ from wanger_rapnews.storage.models import (
     EventEntity,
     EventMember,
     Evidence,
+    PublishedPost,
     SystemLog,
     Translation,
 )
@@ -1021,3 +1031,110 @@ async def test_an_admin_names_the_works_artist(hd: Harness, fake: FakeAIProvider
     assert "✅" in await say(h, f"{ref} artist -")
     (album,) = await rows(h, Album)
     assert album.artist_id == first
+
+
+# ------------------------------------------------- D-59: the weekly report after a send error
+FRIDAY_20 = datetime(2026, 12, 25, 16, 31, tzinfo=UTC)  # Friday (weekday 5), 20:01 in Tehran
+
+
+def blocked() -> TelegramNotSent:
+    return TelegramNotSent(
+        "403 blocked", code=403, description="Forbidden: bot was blocked by the user"
+    )
+
+
+def reports(h: Harness, admin: int) -> list[str]:
+    return [m.get("text", "") for m in h.tg.sent(admin) if "🗓 گزارش هفتگی" in m.get("text", "")]
+
+
+async def weekly_rows(h: Harness) -> list[PublishedPost]:
+    return [r for r in await rows(h, PublishedPost) if r.kind == "report"]
+
+
+async def test_a_refused_weekly_report_goes_again_and_never_twice(ready: Harness) -> None:
+    h = ready
+    await published(h, 50, NEWS[0])
+    h.clock.current = FRIDAY_20
+    h.tg.fail_chat(ADMIN2, blocked())
+    await h.rt.scheduler.tick()
+    assert len(reports(h, OWNER)) == 1 and reports(h, ADMIN2) == []
+    await h.rt.scheduler.tick()  # too soon: weekly.retry_minutes (30)
+    assert reports(h, ADMIN2) == []
+    async with h.rt.db.tx() as repos:
+        assert await repos.settings.get("weekly.last") is None  # not done: one part waits
+
+    h.clock.advance(31 * 60)
+    await h.rt.scheduler.tick()
+    assert len(reports(h, ADMIN2)) == 1 and len(reports(h, OWNER)) == 1  # the owner: once
+    for _ in range(3):
+        h.clock.advance(3600)
+        await h.rt.scheduler.tick()
+    assert len(reports(h, ADMIN2)) == 1 and len(reports(h, OWNER)) == 1
+    async with h.rt.db.tx() as repos:
+        assert await repos.settings.get("weekly.last") == "2026-W52"
+    (log,) = [x for x in await rows(h, SystemLog) if x.event == "weekly_report_sent"]
+    assert log.level == "info" and log.context["counts"] == {"sent": 2}
+    sends = await weekly_rows(h)
+    assert {r.idempotency_key for r in sends} == {
+        f"weekly:2026-W52:{OWNER}:0",
+        f"weekly:2026-W52:{ADMIN2}:0",
+    }
+    report = (await h.command(OWNER, "/analytics"))[0]
+    assert str(ADMIN2) not in report and str(OWNER) not in report  # never «a channel»
+
+
+async def test_a_weekly_report_of_unknown_outcome_is_never_sent_again(ready: Harness) -> None:
+    h = ready
+    await published(h, 50, NEWS[0])
+    h.clock.current = FRIDAY_20
+    h.tg.fail_chat(ADMIN2, TelegramUncertain("sendMessage: ReadTimeout"))
+    await h.rt.scheduler.tick()
+    h.clock.advance(2 * 3600)
+    await h.rt.scheduler.tick()
+    assert reports(h, ADMIN2) == [] and len(reports(h, OWNER)) == 1
+    (log,) = [x for x in await rows(h, SystemLog) if x.event == "weekly_report_sent"]
+    assert log.level == "warning" and log.context["counts"] == {"sent": 1, "uncertain": 1}
+
+
+async def test_a_weekly_report_is_given_up_after_its_attempts(ready: Harness) -> None:
+    h = ready
+    await published(h, 50, NEWS[0])
+    h.clock.current = FRIDAY_20
+    h.tg.fail_chat(ADMIN2, blocked(), times=20)
+    for _ in range(7):
+        await h.rt.scheduler.tick()
+        h.clock.advance(31 * 60)
+    attempts = [r.attempts for r in await weekly_rows(h) if r.destination_chat_id == ADMIN2]
+    assert attempts == [h.rt.cfg.pipeline.publish.max_attempts]
+    (log,) = [x for x in await rows(h, SystemLog) if x.event == "weekly_report_sent"]
+    assert log.context["counts"] == {"sent": 1, "failed": 1}
+    assert len(reports(h, OWNER)) == 1
+
+
+async def test_without_a_bot_token_nothing_is_claimed(db: Database, cfg: AppConfig) -> None:
+    """``run-once --no-telegram`` at the report's or the brief's time claims nothing, so the
+    server still sends them (a claim without a send would turn «uncertain»: never sent)."""
+    h = make_harness(db, cfg)
+    await h.rt.start()
+    bare = make_harness(db, cfg, with_api=False)
+    await bare.rt.start()
+    try:
+        await h.setup_channels()
+        for n, text in enumerate(NEWS):
+            await published(h, 30 + n, text)
+        for moment in (TEHRAN_21 + timedelta(minutes=1), FRIDAY_20):
+            bare.clock.current = moment
+            await bare.rt.scheduler.tick()
+        assert [r.kind for r in await rows(h, PublishedPost) if r.kind in ("daily", "report")] == []
+        async with h.rt.db.tx() as repos:
+            assert await repos.settings.get("weekly.parts") is None
+
+        h.clock.current = TEHRAN_21 + timedelta(minutes=1)
+        await h.rt.scheduler.tick()
+        assert len(briefs(h)) == 1
+        h.clock.current = FRIDAY_20
+        await h.rt.scheduler.tick()
+        assert len(reports(h, OWNER)) == 1 and len(reports(h, ADMIN2)) == 1
+    finally:
+        await bare.rt.close()
+        await h.rt.close()

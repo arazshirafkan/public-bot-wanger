@@ -127,6 +127,12 @@ class PublishService:
         #: Phase 3 (D-33): the status service — set by runtime.py (it needs this service)
         self.gate: PublishGate | None = None
 
+    @property
+    def can_send(self) -> bool:
+        """False without a bot token (``run-once --no-telegram``): then nothing may be claimed,
+        or the claim would turn «uncertain» and its message would never go (D-59)."""
+        return self._api is not None
+
     # ---------------------------------------------------------------- posts
     async def publish(self, post_id: uuid.UUID, version: int | None) -> str:
         async with self._db.tx() as repos:

@@ -96,6 +96,9 @@ class SendKind(StrEnum):
     DAILY = "daily"  # Phase 5: the daily brief of one channel («🎤 Wanger Persian Rap Daily»)
     #: Phase 6 (D-47): a copy of published news in a routed channel (``route:<chat>:<item>``)
     ROUTED = "routed"
+    #: D-59: one part of the weekly report to one admin (``weekly:<week>:<admin>:<part>``) —
+    #: never a channel: left out of /analytics' channels and the metrics' "sent this week"
+    REPORT = "report"
 
 
 class JobKind(StrEnum):

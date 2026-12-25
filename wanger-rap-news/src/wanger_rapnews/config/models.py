@@ -751,6 +751,9 @@ class WeeklyConfig(_Strict):
     time: str = "20:00"
     #: how many events, artists and sources each list shows
     top: int = Field(5, ge=1, le=20)
+    #: D-59: a part Telegram refused is tried again this much later, until the week ends and
+    #: at most ``publish.max_attempts`` times; one whose outcome is unknown never is
+    retry_minutes: float = Field(30, ge=1, le=1440)
 
     @field_validator("time")
     @classmethod

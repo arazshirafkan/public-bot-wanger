@@ -160,6 +160,9 @@ docker compose up -d --build && curl http://127.0.0.1:8080/health
   with each headline as published, its source and its «📌» line; no AI. One a day per channel under
   `daily:<chat>:<local date>:0`. Reports (`observability/reports.py`, D-45, D-46) only read the
   database and go to the admins, never to a channel. Periodic work goes in `Scheduler.steps`.
+  The weekly report (D-59): each part to each admin under `weekly:<week>:<admin>:<part>` (kind
+  `report`, left out of channel counts); without a bot token (`PublishService.can_send`) a step
+  claims nothing.
 
 ## Phase 6 rules (routed channels, multilingual copies, the dashboard, the mother bot)
 
