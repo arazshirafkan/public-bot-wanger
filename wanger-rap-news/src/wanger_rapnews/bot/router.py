@@ -658,7 +658,7 @@ class BotRouter:
     async def _release(self, cmd: Command) -> Reply:
         if self._rap is None:
             return Reply(NOT_AVAILABLE)
-        return await self._rap.release(cmd.args)
+        return await self._rap.release(cmd.args, cmd.user_id)
 
     async def _disses(self, cmd: Command) -> Reply:
         if self._rap is None:

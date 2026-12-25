@@ -139,6 +139,8 @@ docker compose up -d --build && curl http://127.0.0.1:8080/health
 - Release fields: verbatim inside the work's own quote; a column only when official / confirmed;
   only full dates are parsed (D-40). A quote with an `upcoming` word (classification.yaml, D-57)
   never makes a work «released» nor keeps a release claim «happened» — dropped, never turned.
+  An admin's `/release <a12> <field> <value>` (D-58) lives in `facts.admin` and `apply_admin` runs
+  after every consolidation: a source never undoes it; the title, kind and `work_key` never change.
   A diss only from a diss / beef claim; «تأییدنشده» unless that claim is official / confirmed;
   sides never guessed (D-41).
 

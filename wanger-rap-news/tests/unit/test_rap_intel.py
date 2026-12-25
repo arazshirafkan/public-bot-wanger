@@ -30,6 +30,7 @@ from wanger_rapnews.enums import (
     Verification,
     WorkKind,
 )
+from wanger_rapnews.intelligence.rap import apply_admin
 from wanger_rapnews.processing.classify import KeywordSet
 from wanger_rapnews.processing.disses import (
     ClaimLine,
@@ -53,6 +54,7 @@ from wanger_rapnews.processing.releases import (
     platform_of_url,
 )
 from wanger_rapnews.processing.trending import Count, trends
+from wanger_rapnews.storage.models import Album
 
 IMPORTANCE = ImportanceConfig(category_scores={"death": 100, "single": 50})
 INTEL = IntelligenceConfig()
@@ -441,3 +443,33 @@ def test_a_release_claim_whose_quote_says_soon_is_dropped() -> None:
     # without the word list (a config without it) nothing changes
     plain = check_facts(FactsOutput(claims=claims), text, rumor_in_text=False, cfg=INTEL)
     assert [c.kind for c in plain.claims] == [ClaimKind.RELEASE, ClaimKind.ANNOUNCEMENT]
+
+
+# ---------------------------------------------------------------- D-58: an admin's own values
+def test_an_admins_values_win_and_a_broken_one_changes_nothing() -> None:
+    admin = {
+        "release_date": {"value": "2026-12-16"},
+        "status": {"value": "announced"},
+        "official_url": {"value": None},
+        "featured": {"value": ["یاس", "Hichkas"]},
+        "artist_id": {"value": 9},
+        "title": {"value": "not a field an admin sets"},
+    }
+    work = Album(
+        title="سکوت",
+        status="released",
+        release_date=None,
+        official_url="https://example.com/x",
+        featured=["یاس"],
+        producers=["X"],
+        platforms=[],
+        artist_id=3,
+        facts={"admin": admin},
+    )
+    apply_admin(work)
+    assert str(work.release_date) == "2026-12-16" and work.status == "announced"
+    assert work.official_url is None and work.featured == ["یاس", "Hichkas"]
+    assert work.producers == ["X"] and work.artist_id == 9 and work.title == "سکوت"
+    work.facts = {"admin": {"release_date": {"value": "2026-13-45"}, "status": {"value": "maybe"}}}
+    apply_admin(work)
+    assert str(work.release_date) == "2026-12-16" and work.status == "announced"

@@ -19,11 +19,11 @@ from __future__ import annotations
 
 import logging
 import re
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from typing import Any
 
 from wanger_rapnews.config.models import AppConfig
-from wanger_rapnews.enums import EntityKind, EntityRole
+from wanger_rapnews.enums import EntityKind, EntityRole, ReleaseStatus
 from wanger_rapnews.ports import Clock
 from wanger_rapnews.processing.disses import (
     ClaimLine,
@@ -63,6 +63,47 @@ TRENDING_SNAPSHOT_KEY = "trending.last_snapshot"
 #: evidence entries kept per work (the oldest go first)
 MAX_WORK_EVIDENCE = 50
 _URL = re.compile(r"https?://[^\s<>\"'«»]+", re.IGNORECASE)
+#: D-58: the columns of a work an admin can set by hand (``/release <a12> <field> <value>``);
+#: kept in ``facts.admin`` and applied after every consolidation, so a source never undoes them
+ADMIN_FIELDS = (
+    "release_date",
+    "status",
+    "official_url",
+    "featured",
+    "producers",
+    "platforms",
+    "artist_id",
+)
+ADMIN_LISTS = ("featured", "producers", "platforms")
+
+
+def _iso_day(value: Any) -> date | None:
+    try:
+        return date.fromisoformat(value) if isinstance(value, str) else None
+    except ValueError:
+        return None
+
+
+def apply_admin(work: Album | Track) -> None:
+    """D-58: an admin's own values win over what the sources said (the work's title, kind and
+    key never change: they are what later news is matched by)."""
+    for name, entry in ((work.facts or {}).get("admin") or {}).items():
+        if name not in ADMIN_FIELDS or not isinstance(entry, dict):
+            continue
+        value = entry.get("value")
+        if name == "release_date":
+            day = _iso_day(value)
+            if day is not None or value is None:  # a broken value changes nothing
+                work.release_date = day
+        elif name == "status":
+            if value in {s.value for s in ReleaseStatus}:
+                work.status = str(value)
+        elif name == "official_url":
+            work.official_url = str(value) if value else None
+        elif name in ADMIN_LISTS:
+            setattr(work, name, [str(v) for v in value] if isinstance(value, list) else [])
+        elif name == "artist_id":
+            work.artist_id = int(value) if isinstance(value, int) else None
 
 
 def _ai_importance(item: TelegramPost | Article | None) -> int | None:
@@ -370,6 +411,7 @@ class RapIntel:
                 if key in labels:
                     work.label_id = labels[key].id
             work.facts = {**(work.facts or {}), "fields": view.facts()}
+            apply_admin(work)  # D-58
             work.updated_at = now
 
 

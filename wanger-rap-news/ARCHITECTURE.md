@@ -480,7 +480,8 @@ The mother bot's cursor and backoff are the `settings` row `mother.feed`; copies
 - **Phase 4 — rap-specific (built, §3.3, D-37 … D-41):** importance score (0–100, configurable
   weights), breaking news (🚨), trending windows, artist timelines, release intelligence, diss /
   beef timelines (a diss is never declared without sources: `Unconfirmed`); `/trending`,
-  `/timeline`, `/releases`, `/release`, `/disses`, `/beef`.
+  `/timeline`, `/releases`, `/release`, `/disses`, `/beef`. (0.6.2: `/release <a12> <field> <value>`
+  sets a field by hand, D-58; a quote saying «به‌زودی» / soon never makes a work released, D-57.)
 - **Phase 5 — quality and reports (built, §3.4, D-42 … D-46):** review level per category
   (automatic / semi / manual; sensitive ones always manual), the correction system (`/correct`
   edit / delete / «⚠️ اصلاح خبر», `/corrections`), the daily brief «🎤 Wanger Persian Rap Daily»,

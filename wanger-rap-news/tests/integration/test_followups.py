@@ -10,7 +10,7 @@ from typing import Any
 
 import pytest
 
-from tests.conftest import OWNER, SOURCE2_ID, SOURCE_ID, Harness, make_harness
+from tests.conftest import OWNER, SOURCE2_ID, SOURCE_ID, STRANGER, Harness, make_harness
 from tests.integration.test_intelligence import (
     A1,
     A2,
@@ -33,7 +33,7 @@ from tests.integration.test_phase6 import (
     said,
     tick,
 )
-from tests.integration.test_rap import diss_facts, star, start
+from tests.integration.test_rap import album_facts, diss_facts, star, start
 from wanger_rapnews.ai.fake import FakeAIProvider
 from wanger_rapnews.ai.provider import (
     AIFailed,
@@ -45,6 +45,7 @@ from wanger_rapnews.ai.provider import (
     SensitiveOutput,
     TranslateOutput,
 )
+from wanger_rapnews.bot.texts import ACCESS_DENIED
 from wanger_rapnews.config.models import AppConfig
 from wanger_rapnews.enums import ClaimKind, ClaimSlot, EntityRole, WorkKind
 from wanger_rapnews.storage.db import Database
@@ -889,3 +890,134 @@ async def test_a_coming_album_the_ai_calls_released_is_not(
     assert await rows(h, Claim) == []  # «منتشر شد» is not what the source said
     (found,) = [log.context for log in await rows(h, SystemLog) if log.event == "facts"]
     assert any("coming" in d for d in found["found"]["dropped"]), found
+
+
+# ------------------------------------------------- D-58: an admin's own value for a work's field
+R1 = "آلبوم «سکوت» از هیچ‌کس با همکاری یاس ۲۰ آذر ۱۴۰۵ در اسپاتیفای منتشر شد"
+R2 = "هیچ‌کس «سکوت» را با همکاری یاس ۲۰ آذر ۱۴۰۵ منتشر کرد"
+
+
+async def an_album(h: Harness, fake: FakeAIProvider) -> Album:
+    """The album «سکوت» from one source: every field only «گزارش» so far."""
+    await rewrite_both(h)
+    await star(h)
+    fake.vectors = {"سکوت": SAME}
+    fake.outputs["extract_facts"] = album_facts(
+        {"اسپاتیفای": R1, "را با همکاری": R2},
+        status="released",
+        featured=["یاس"],
+        release_date="۲۰ آذر ۱۴۰۵",
+        platforms=["اسپاتیفای"],
+    )
+    await h.deliver(h.u.post(h.source(), 1, text=R1))
+    await h.run()
+    await h.collect()
+    (album,) = await rows(h, Album)
+    return album
+
+
+async def say(h: Harness, args: str) -> str:
+    return (await h.command(OWNER, f"/release {args}"))[0]
+
+
+async def test_an_admins_date_stays_whatever_the_sources_say_later(
+    hd: Harness, fake: FakeAIProvider
+) -> None:
+    h = hd
+    album = await an_album(h, fake)
+    ref = f"a{album.id}"
+    assert album.release_date is None and album.status == "unconfirmed"
+    reply = await say(h, f"{ref} date ۱۴۰۵/۰۹/۲۵")
+    assert "✅" in reply and "2026-12-16" in reply and f"/release {ref} date -" in reply
+    (album,) = await rows(h, Album)
+    assert str(album.release_date) == "2026-12-16"
+    assert album.facts["admin"]["release_date"]["by"] == OWNER
+
+    # a second source confirms 20 Azar: the sources' other fields move, the date stays the admin's
+    await h.deliver(h.u.post(two(h), 2, text=R2))
+    await h.run()
+    await h.collect()
+    (album,) = await rows(h, Album)
+    assert album.status == "released" and album.featured == ["یاس"]
+    assert str(album.release_date) == "2026-12-16"
+    details = await say(h, ref)
+    assert "اصلاح ادمین" in details and "تاریخ انتشار: 2026-12-16" in details
+    assert "«2026-12-11» — 🔵 تأییدشده" in details  # what the sources said, still listed
+
+    # back to the sources
+    assert "منبع‌ها" in await say(h, f"{ref} date -")
+    (album,) = await rows(h, Album)
+    assert str(album.release_date) == "2026-12-11" and not album.facts["admin"]
+    assert "اصلاح ادمین" not in await say(h, ref)
+    logs = [log.context for log in await rows(h, SystemLog) if log.event == "release_edited"]
+    assert [(c["field"], c.get("cleared", False)) for c in logs] == [
+        ("release_date", False),
+        ("release_date", True),
+    ]
+
+
+async def test_an_admins_status_link_and_names(hd: Harness, fake: FakeAIProvider) -> None:
+    h = hd
+    album = await an_album(h, fake)
+    ref = f"a{album.id}"
+    assert "✅" in await say(h, f"{ref} status announced")
+    assert "همین حالا همین است" in await say(h, f"{ref} status اعلام‌شده")
+    assert "✅" in await say(h, f"{ref} url https://example.com/sokoot")
+    assert "✅" in await say(h, f"{ref} feat یاس، Hichkas, یاس")
+    assert "✅" in await say(h, f"{ref} producer none")
+    (album,) = await rows(h, Album)
+    assert album.status == "announced" and album.official_url == "https://example.com/sokoot"
+    assert album.featured == ["یاس", "Hichkas"] and album.producers == []
+    details = await say(h, ref)
+    assert "• وضعیت انتشار: «اعلام‌شده»" in details and "• پرودیوسر: ندارد" in details
+
+    # the second source: «منتشرشده» from two origins, still the admin's «اعلام‌شده»
+    await h.deliver(h.u.post(two(h), 2, text=R2))
+    await h.run()
+    await h.collect()
+    (album,) = await rows(h, Album)
+    assert album.status == "announced" and str(album.release_date) == "2026-12-11"
+    assert "✅" in await say(h, f"{ref} url none")
+    assert "✅" in await say(h, f"{ref} status -")
+    (album,) = await rows(h, Album)
+    assert album.official_url is None and album.status == "released"
+
+
+async def test_release_edits_are_checked(hd: Harness, fake: FakeAIProvider) -> None:
+    h = hd
+    album = await an_album(h, fake)
+    ref = f"a{album.id}"
+    assert "مثل" in await say(h, f"{ref} date")
+    assert "مثل" in await say(h, f"{ref} colour red")
+    assert "مثل" in await say(h, "x12 date 2026-12-20")
+    assert "تاریخ کامل" in await say(h, f"{ref} date آذر")
+    assert "وضعیت یکی از" in await say(h, f"{ref} status maybe")
+    assert "unconfirmed" in await say(h, f"{ref} status none")
+    for bad in ("javascript:alert(1)", "ftp://example.com/a", "https://", "https://a b.com"):
+        assert "http" in await say(h, f"{ref} url {bad}"), bad
+    assert "http" in await say(h, f"{ref} url https://example.com/" + "a" * 2100)
+    assert "نویسه" in await say(h, f"{ref} feat " + "ی" * 101)
+    assert "نام بنویسید" in await say(h, f"{ref} feat " + "، ".join(f"n{i}" for i in range(13)))
+    assert "چنین اثری نیست" in await say(h, "a999 date 2026-12-20")
+    assert "اصلاح ادمین ندارد" in await say(h, f"{ref} url -")
+    assert "پیدا نشد" in await say(h, f"{ref} artist کسی‌که‌نیست")
+    assert await h.command(STRANGER, f"/release {ref} status released") == [ACCESS_DENIED]
+    (album,) = await rows(h, Album)
+    assert not (album.facts or {}).get("admin") and album.status == "unconfirmed"
+    assert not [log for log in await rows(h, SystemLog) if log.event == "release_edited"]
+
+
+async def test_an_admin_names_the_works_artist(hd: Harness, fake: FakeAIProvider) -> None:
+    h = hd
+    album = await an_album(h, fake)
+    ref = f"a{album.id}"
+    first = album.artist_id
+    yas = await star(h, "یاس", 60)
+    reply = await say(h, f"{ref} artist یاس")
+    assert "✅" in reply and "«یاس»" in reply
+    (album,) = await rows(h, Album)
+    assert album.artist_id == yas.id and album.facts["admin"]["artist_id"]["was"] == first
+    assert "سکوت" in (await h.command(OWNER, f"/artist {yas.id}"))[0]
+    assert "✅" in await say(h, f"{ref} artist -")
+    (album,) = await rows(h, Album)
+    assert album.artist_id == first

@@ -11,7 +11,7 @@ MAX_ARGS_CHARS = 500
 #: Phase 2: a command whose argument is a link keeps more, so a link up to the URL limit
 #: (2048) arrives whole and a longer one is refused as too long, never cut into another link
 LONG_ARGS_CHARS = 2400
-LONG_ARGS_COMMANDS = frozenset({"addsource", "publish"})
+LONG_ARGS_COMMANDS = frozenset({"addsource", "publish", "release"})  # D-58: /release … url
 #: Phase 5: /correct carries a whole corrected text, which is never cut: a Telegram message has
 #: at most 4096 characters, and CorrectionService refuses one over corrections.max_text_chars
 TEXT_ARGS_CHARS = 4096

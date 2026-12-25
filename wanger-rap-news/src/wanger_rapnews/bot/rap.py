@@ -3,15 +3,18 @@
 - ``/trending [زبان] [ساعت]`` — names talked about far more than usual (window 1–168 h);
 - ``/timeline <هنرمند> [روز]`` — the artist's news in time order (Artist Timeline);
 - ``/releases [زبان]``, ``/release <a12 | t7>`` — release intelligence, every field with its
-  status and sources (a reported date stays «گزارش»);
+  status and sources (a reported date stays «گزارش»); ``/release <a12> date|status|url|artist
+  <value | none | ->`` — an admin's own value (D-58), which the sources never undo;
 - ``/disses [زبان]``, ``/beef <هنرمند> [| هنرمند دوم]`` — the diss timeline; a diss is
   «تأییدنشده» (Unconfirmed) unless its own claim is official or confirmed.
 """
 
 from __future__ import annotations
 
-from datetime import timedelta
+import re
+from datetime import date, timedelta
 from typing import Any
+from urllib.parse import urlsplit
 
 from wanger_rapnews.bot import texts
 from wanger_rapnews.bot.channels import Reply
@@ -20,9 +23,10 @@ from wanger_rapnews.channel_settings import SettingError, parse_language
 from wanger_rapnews.config.models import AppConfig
 from wanger_rapnews.core.telegram_html import esc
 from wanger_rapnews.core.text import truncate
-from wanger_rapnews.enums import EntityKind
-from wanger_rapnews.intelligence.rap import TrendService
+from wanger_rapnews.enums import EntityKind, ReleaseStatus
+from wanger_rapnews.intelligence.rap import ADMIN_FIELDS, ADMIN_LISTS, TrendService, apply_admin
 from wanger_rapnews.ports import Clock
+from wanger_rapnews.processing.releases import consolidate, parse_date
 from wanger_rapnews.processing.similarity import name_key
 from wanger_rapnews.storage.db import Database
 from wanger_rapnews.storage.models import Album, Artist, Diss, Event, Track
@@ -39,9 +43,92 @@ RAP_USAGE = (
     "/trending [زبان] [ساعت] — نام‌هایی که بیش از معمول درباره‌شان خبر هست\n"
     "/timeline &lt;id یا نام هنرمند&gt; [روز] — خبرهای یک هنرمند به ترتیب زمان\n"
     "/releases [زبان] — انتشارهای اخیر · /release &lt;a12 یا t7&gt; — جزئیات یک اثر\n"
+    "/release &lt;a12&gt; date|status|url|feat|producer|platform|artist &lt;مقدار | none | -&gt; "
+    "— اصلاح دستی یک فیلد\n"
     "/disses [زبان] — دیس‌ها و بیف‌های اخیر\n"
     "/beef &lt;هنرمند&gt; [| هنرمند دوم] — دیس‌های یک هنرمند یا میان دو هنرمند"
 )
+
+
+#: D-58: ``/release <a12> <field> <value>`` — the field as an admin writes it → its column
+RELEASE_EDIT_FIELDS = {
+    "date": "release_date",
+    "تاریخ": "release_date",
+    "status": "status",
+    "وضعیت": "status",
+    "url": "official_url",
+    "link": "official_url",
+    "لینک": "official_url",
+    "feat": "featured",
+    "featured": "featured",
+    "فیت": "featured",
+    "همکار": "featured",
+    "producer": "producers",
+    "producers": "producers",
+    "پرودیوسر": "producers",
+    "platform": "platforms",
+    "platforms": "platforms",
+    "پلتفرم": "platforms",
+    "artist": "artist_id",
+    "هنرمند": "artist_id",
+}
+RELEASE_EDIT_FA = {
+    "release_date": "تاریخ انتشار",
+    "status": "وضعیت انتشار",
+    "official_url": "لینک رسمی",
+    "featured": "همکار (فیت)",
+    "producers": "پرودیوسر",
+    "platforms": "پلتفرم",
+    "artist_id": "هنرمند",
+}
+#: names in one list field: ``/release t7 feat Hichkas، Yas``
+MAX_LIST_NAMES = 12
+_LIST_SPLIT = re.compile(r"[,،;؛]")
+#: a status as an admin writes it
+RELEASE_STATUS_IN = {
+    "released": ReleaseStatus.RELEASED.value,
+    "منتشرشده": ReleaseStatus.RELEASED.value,
+    "منتشر شده": ReleaseStatus.RELEASED.value,
+    "announced": ReleaseStatus.ANNOUNCED.value,
+    "اعلام‌شده": ReleaseStatus.ANNOUNCED.value,
+    "اعلام شده": ReleaseStatus.ANNOUNCED.value,
+    "unconfirmed": ReleaseStatus.UNCONFIRMED.value,
+    "تأییدنشده": ReleaseStatus.UNCONFIRMED.value,
+    "تاییدنشده": ReleaseStatus.UNCONFIRMED.value,
+    "تأیید نشده": ReleaseStatus.UNCONFIRMED.value,
+}
+#: "no value" (the admin's own: no date, no link, no artist) and "back to the sources"
+RELEASE_NONE = frozenset({"none", "هیچ", "خالی"})
+RELEASE_CLEAR = "-"
+MAX_URL = 2048
+RELEASE_EDIT_USAGE = (
+    "مثل <code>/release a12 date 2026-12-20</code> (یا <code>۱۴۰۵/۰۹/۲۹</code>)، "
+    "<code>/release a12 status released</code> (released، announced یا unconfirmed)، "
+    "<code>/release a12 url https://…</code>، <code>/release t7 feat Hichkas، Yas</code> "
+    "(همچنین producer و platform) یا <code>/release a12 artist 15</code>.\n"
+    "<code>none</code> یعنی «ندارد» (نظر ادمین) و <code>-</code> یعنی برگشت به آنچه منبع‌ها می‌گویند."
+)
+
+
+def _shown(name: str, value: Any, artist: Artist | None) -> str:
+    """D-58: an admin's value as the reply and ``/release`` show it."""
+    if value is None or value == []:
+        return "ندارد"
+    if name == "status":
+        return f"«{texts.RELEASE_STATUS_FA.get(str(value), str(value))}»"
+    if name == "artist_id":
+        return f"«{esc(artist.stage_name)}»" if artist is not None else f"<code>{value}</code>"
+    if isinstance(value, list):
+        return "، ".join(f"«{esc(str(v))}»" for v in value)
+    return f"<code>{esc(str(value))}</code>"
+
+
+def _work_table(raw: str) -> tuple[type[Album] | type[Track] | None, int | None]:
+    raw = raw.strip().lower()
+    table: type[Album] | type[Track] | None = (
+        Album if raw.startswith("a") else Track if raw.startswith("t") else None
+    )
+    return table, (_id(raw[1:]) if table is not None else None)
 
 
 def _number(raw: str, low: int, high: int, what: str) -> int:
@@ -202,7 +289,10 @@ class RapAdmin:
         lines.append("\nجزئیات: <code>/release a12</code> (a = آلبوم، t = آهنگ)")
         return Reply("\n".join(lines))
 
-    async def release(self, args: str) -> Reply:
+    async def release(self, args: str, admin_id: int | None = None) -> Reply:
+        parts = args.split(maxsplit=2)
+        if len(parts) >= 2:  # D-58: an admin's own value for one field
+            return await self._edit_release(parts, admin_id)
         raw = args.strip().lower()
         table: type[Album] | type[Track] | None = (
             Album if raw.startswith("a") else Track if raw.startswith("t") else None
@@ -219,6 +309,141 @@ class RapAdmin:
             artist = await repos.artists.get(work.artist_id) if work.artist_id else None
         return Reply(self._release_text(work, artist))
 
+    async def _edit_release(self, parts: list[str], admin_id: int | None) -> Reply:
+        """D-58: one field of a work set by hand. Kept in ``facts.admin`` with who and when (and
+        the artist it replaced), applied after every consolidation: a later source never undoes
+        it. ``none`` = the admin says there is none; ``-`` = back to what the sources say."""
+        if len(parts) < 3:
+            return Reply(RELEASE_EDIT_USAGE)
+        table, work_id = _work_table(parts[0])
+        name = RELEASE_EDIT_FIELDS.get(parts[1].lower())
+        if table is None or work_id is None or name is None:
+            return Reply(RELEASE_EDIT_USAGE)
+        raw = parts[2].strip()
+        now = self._clock.now()
+        async with self._db.tx() as repos:
+            work = await repos.works.get_for_update(table, work_id)
+            if work is None:
+                return Reply("چنین اثری نیست. فهرست: /releases")
+            facts = dict(work.facts or {})
+            admin = dict(facts.get("admin") or {})
+            ref = work_ref(work)
+            label = RELEASE_EDIT_FA[name]
+            if raw == RELEASE_CLEAR:
+                entry = admin.pop(name, None)
+                if entry is None:
+                    return Reply(f"{label} اثر <code>{ref}</code> اصلاح ادمین ندارد.")
+                facts["admin"] = admin
+                work.facts = facts
+                self._from_sources(work, name, entry)
+                work.updated_at = now
+                await repos.logs.add(
+                    "release_edited", now, work=ref, field=name, cleared=True, by=admin_id
+                )
+                return Reply(
+                    f"✅ {label} اثر <code>{ref}</code> دوباره همان است که منبع‌ها می‌گویند.\n"
+                    f"جزئیات: <code>/release {ref}</code>"
+                )
+            value = await self._admin_value(repos, work, name, raw)
+            if isinstance(value, Reply):
+                return value
+            if value == admin.get(name, {}).get("value", ...) and name in admin:
+                return Reply(f"{label} اثر <code>{ref}</code> همین حالا همین است.")
+            was = admin.get(name, {}).get("was") if name in admin else getattr(work, name)
+            admin[name] = {
+                "value": value,
+                "by": admin_id,
+                "at": now.isoformat(),
+                "was": was.isoformat() if isinstance(was, date) else was,
+            }
+            facts["admin"] = admin
+            work.facts = facts
+            apply_admin(work)
+            work.updated_at = now
+            await repos.logs.add(
+                "release_edited", now, work=ref, field=name, value=value, by=admin_id
+            )
+            artist = await repos.artists.get(work.artist_id) if work.artist_id else None
+            shown = _shown(name, value, artist)
+        return Reply(
+            f"✅ {label} اثر <code>{ref}</code>: {shown} (اصلاح ادمین؛ منبع‌های بعدی عوضش "
+            "نمی‌کنند).\n"
+            f"برگشت به منبع‌ها: <code>/release {ref} {parts[1].lower()} -</code>"
+        )
+
+    async def _admin_value(
+        self, repos: Repos, work: Album | Track, name: str, raw: str
+    ) -> str | int | list[str] | Reply | None:
+        """The admin's value, validated (a Reply when it is not one)."""
+        if raw.lower() in RELEASE_NONE:
+            if name == "status":
+                return Reply("وضعیت «ندارد» نمی‌شود؛ <code>unconfirmed</code> بنویسید.")
+            return [] if name in ADMIN_LISTS else None
+        if name in ADMIN_LISTS:
+            names: list[str] = []
+            for part in _LIST_SPLIT.split(raw):
+                part = " ".join(part.split())
+                if not part:
+                    continue
+                if len(part) > MAX_NAME:
+                    return Reply(f"هر نام حداکثر {fa(MAX_NAME)} نویسه است.")
+                if all(name_key(part) != name_key(n) for n in names):
+                    names.append(part)
+            if not names or len(names) > MAX_LIST_NAMES:
+                return Reply(f"یک تا {fa(MAX_LIST_NAMES)} نام بنویسید، جدا با «،» یا «,».")
+            return names
+        if name == "release_date":
+            day = parse_date(raw)
+            if day is None:
+                return Reply(
+                    "تاریخ کامل بنویسید، مثل <code>2026-12-20</code> یا <code>۱۴۰۵/۰۹/۲۹</code>."
+                )
+            return day.isoformat()
+        if name == "status":
+            status = RELEASE_STATUS_IN.get(raw.lower())
+            if status is None:
+                return Reply(
+                    "وضعیت یکی از <code>released</code>، <code>announced</code> یا "
+                    "<code>unconfirmed</code> است."
+                )
+            return status
+        if name == "official_url":
+            parts = urlsplit(raw)
+            if (
+                len(raw) > MAX_URL
+                or parts.scheme.lower() not in ("http", "https")
+                or not parts.hostname
+                or any(c.isspace() for c in raw)
+            ):
+                return Reply("لینک باید با http:// یا https:// شروع شود (حداکثر ۲۰۴۸ نویسه).")
+            return raw
+        artist = await find_artist(repos, raw)
+        if isinstance(artist, str):
+            return Reply(artist)
+        if artist.scene != work.scene:
+            return Reply("هنرمند و اثر باید از یک زبان باشند.")
+        return artist.id
+
+    def _from_sources(self, work: Album | Track, name: str, entry: dict[str, Any]) -> None:
+        """D-58, an override taken back: the column as the sources' evidence gives it (the
+        artist the override replaced)."""
+        if name == "artist_id":
+            was = entry.get("was")
+            work.artist_id = int(was) if isinstance(was, int) else None
+            apply_admin(work)
+            return
+        evidence = list((work.facts or {}).get("evidence") or [])
+        view = consolidate(evidence, self._cfg.pipeline.intelligence) if evidence else None
+        if name == "release_date":
+            work.release_date = view.release_date if view is not None else None
+        elif name == "status":
+            work.status = view.status.value if view is not None else ReleaseStatus.UNCONFIRMED.value
+        elif name == "official_url":
+            work.official_url = view.official_url if view is not None else None
+        elif name in ADMIN_LISTS:
+            setattr(work, name, list(getattr(view, name)) if view is not None else [])
+        apply_admin(work)
+
     def _release_text(self, work: Album | Track, artist: Artist | None) -> str:
         facts: dict[str, Any] = work.facts or {}
         fields: dict[str, list[dict[str, Any]]] = facts.get("fields") or {}
@@ -231,6 +456,12 @@ class RapAdmin:
             lines.append(f"تاریخ انتشار: {work.release_date:%Y-%m-%d}")
         if work.official_url:
             lines.append(f"لینک رسمی: {esc(work.official_url)}")
+        admin = {k: v for k, v in (facts.get("admin") or {}).items() if k in ADMIN_FIELDS}
+        if admin:  # D-58
+            lines.append("✍️ <b>اصلاح ادمین</b> (منبع‌ها عوضش نمی‌کنند)")
+            for name, entry in admin.items():
+                value = entry.get("value") if isinstance(entry, dict) else None
+                lines.append(f"• {RELEASE_EDIT_FA.get(name, name)}: {_shown(name, value, artist)}")
         lines.append("\n<b>آنچه منبع‌ها گفته‌اند</b> (هر مورد با وضعیت خودش)")
         if not fields:
             lines.append("جزئیاتی از انتشار در خبرها نیامده.")

@@ -304,6 +304,12 @@ class WorkRepo:
     async def get(self, table: type[Album] | type[Track], work_id: int) -> Album | Track | None:
         return await self.s.get(table, work_id)
 
+    async def get_for_update(
+        self, table: type[Album] | type[Track], work_id: int
+    ) -> Album | Track | None:
+        """D-58: an admin's edit (the collector's release update locks the same rows)."""
+        return await self.s.get(table, work_id, with_for_update=True)
+
     async def of_artist(
         self, table: type[Album] | type[Track], artist_id: int, limit: int
     ) -> list[Any]:
